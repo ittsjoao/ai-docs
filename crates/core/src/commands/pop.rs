@@ -41,17 +41,33 @@ fn fase<S: SessionStore>(store: &S, id: &str) -> CommandResult<Option<PopFase>> 
     Ok(store.facts(id)?.pop.map(|p| p.fase))
 }
 
+/// Gerar e refazer pedem a gravação processada e um POP ainda não publicado (gerar de novo
+/// reescreveria a página sem o "ok").
+fn pode_gerar<S: SessionStore>(store: &S, id: &str) -> CommandResult<()> {
+    let facts = store.facts(id)?;
+    if !facts.has_candidates {
+        return Err(CommandError::InvalidState(
+            "processe a gravação antes de gerar o POP",
+        ));
+    }
+    if matches!(
+        facts.pop.map(|p| p.fase),
+        Some(PopFase::Publicado | PopFase::Aplicado)
+    ) {
+        return Err(CommandError::InvalidState(
+            "o POP já está publicado; para mudar, grave uma atualização",
+        ));
+    }
+    Ok(())
+}
+
 pub fn gerar_pop<S: SessionStore, A: PopAgent>(
     store: &S,
     agent: &A,
     id: &str,
     progress: &mut dyn FnMut(&str),
 ) -> CommandResult<AgentOutcome> {
-    if !store.facts(id)?.has_candidates {
-        return Err(CommandError::InvalidState(
-            "processe a gravação antes de gerar o POP",
-        ));
-    }
+    pode_gerar(store, id)?;
     let acao = match store.meta(id)?.tipo {
         PopTipo::Criar => PopAcao::Criar,
         PopTipo::Editar => PopAcao::Editar,
@@ -101,27 +117,14 @@ pub fn publicar_pop<S: SessionStore, A: PopAgent>(
 }
 
 /// Descarta o que a IA produziu e gera de novo a partir da gravação. Confere tudo antes de
-/// apagar; POP já publicado fica como está (refazer reescreveria a página sem o "ok").
+/// apagar; POP já publicado fica como está.
 pub fn refazer_pop<S: SessionStore, A: PopAgent>(
     store: &S,
     agent: &A,
     id: &str,
     progress: &mut dyn FnMut(&str),
 ) -> CommandResult<AgentOutcome> {
-    let facts = store.facts(id)?;
-    if !facts.has_candidates {
-        return Err(CommandError::InvalidState(
-            "processe a gravação antes de gerar o POP",
-        ));
-    }
-    if matches!(
-        facts.pop.map(|p| p.fase),
-        Some(PopFase::Publicado | PopFase::Aplicado)
-    ) {
-        return Err(CommandError::InvalidState(
-            "o POP já está publicado; para mudar, grave uma atualização",
-        ));
-    }
+    pode_gerar(store, id)?;
     store.clear_ia(id)?;
     gerar_pop(store, agent, id, progress)
 }

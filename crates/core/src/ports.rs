@@ -56,6 +56,11 @@ pub enum AgentOutcome {
     Perguntas(Perguntas),
 }
 
+/// O Cancelar da UI interrompeu o agente. Não é falha da sessão: nada é gravado como erro.
+#[derive(Debug, thiserror::Error)]
+#[error("Geração cancelada.")]
+pub struct Cancelada;
+
 pub trait PopAgent {
     fn run(
         &self,

@@ -174,6 +174,16 @@ pub struct FakeAgent {
     pub acoes: Mutex<Vec<PopAcao>>,
 }
 
+const CANCELADA: &str = "cancelada";
+
+fn erro(msg: String) -> anyhow::Error {
+    if msg == CANCELADA {
+        Cancelada.into()
+    } else {
+        anyhow!(msg)
+    }
+}
+
 pub fn pronto() -> AgentOutcome {
     AgentOutcome::Pronto(PopResult {
         fase: PopFase::Rascunho,
@@ -219,6 +229,10 @@ impl FakeAgent {
             acoes: Mutex::default(),
         }
     }
+    /// O Cancelar da UI: `run` e `continuar` devolvem `Cancelada`.
+    pub fn cancelado() -> Self {
+        Self::failing(CANCELADA)
+    }
     pub fn asking() -> Self {
         Self {
             result: Ok(AgentOutcome::Perguntas(perguntas())),
@@ -237,11 +251,11 @@ impl PopAgent for FakeAgent {
     ) -> Result<AgentOutcome> {
         progress("trabalhando");
         self.acoes.lock().unwrap().push(acao);
-        self.result.clone().map_err(|e| anyhow!(e))
+        self.result.clone().map_err(erro)
     }
     fn continuar(&self, _dir: &Path, progress: &mut dyn FnMut(&str)) -> Result<AgentOutcome> {
         progress("continuando");
-        self.continued.clone().map_err(|e| anyhow!(e))
+        self.continued.clone().map_err(erro)
     }
 }
 

@@ -51,6 +51,31 @@ fn gerar_sem_candidatos_e_estado_invalido() {
 }
 
 #[test]
+fn gerar_recusa_pop_ja_publicado() {
+    for fase in [PopFase::Publicado, PopFase::Aplicado] {
+        let store = sessao(PopTipo::Criar, Some(fase));
+        let agent = FakeAgent::ok();
+        let err = gerar_pop(&store, &agent, "s1", &mut |_| {}).unwrap_err();
+        assert!(matches!(err, CommandError::InvalidState(_)), "{fase:?}");
+        assert!(acoes(&agent).is_empty(), "a skill não roda");
+    }
+}
+
+#[test]
+fn cancelar_nao_grava_erro_e_mantem_o_estado() {
+    let store = sessao(PopTipo::Criar, Some(PopFase::Rascunho));
+    let err = ajustar_pop(&store, &FakeAgent::cancelado(), "s1", "x", &mut |_| {}).unwrap_err();
+    assert_eq!(err.to_string(), "Geração cancelada.");
+    assert_eq!(store.get("s1").error, None);
+    let status = derive_status(&store.facts("s1").unwrap(), None);
+    assert_eq!(status, SessionStatus::Draft);
+    // um erro anterior continua lá: o cancelar não apaga nem troca
+    store.edit_sess("s1", |s| s.error = Some("antes".into()));
+    gerar_pop(&store, &FakeAgent::cancelado(), "s1", &mut |_| {}).unwrap_err();
+    assert_eq!(store.get("s1").error.as_deref(), Some("antes"));
+}
+
+#[test]
 fn ajustar_grava_o_pedido_e_roda_ajustar() {
     let store = sessao(PopTipo::Criar, Some(PopFase::Rascunho));
     let agent = FakeAgent::ok();
