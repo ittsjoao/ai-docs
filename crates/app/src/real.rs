@@ -19,7 +19,7 @@ pub struct RealDeps {
     claude_exe: Option<PathBuf>,
     /// Versão, ou o motivo de o Claude Code não estar disponível.
     claude: Result<String, String>,
-    /// Pasta do screenmanual-cli.exe: a mesma do executável do app (sidecar no plano 07).
+    /// Pasta do pops-cli.exe: a mesma do executável do app (sidecar no plano 07).
     cli_dir: PathBuf,
     /// `%USERPROFILE%`, onde fica `.claude\skills\`.
     home: PathBuf,
@@ -96,9 +96,9 @@ impl Deps for RealDeps {
             .claude_exe
             .clone()
             .context("Claude Code não encontrado")?;
-        if !self.cli_dir.join("screenmanual-cli.exe").is_file() {
+        if !self.cli_dir.join("pops-cli.exe").is_file() {
             bail!(
-                "screenmanual-cli.exe não está em {}; rode cargo build -p screenmanual-cli",
+                "pops-cli.exe não está em {}; rode cargo build -p pops-cli",
                 self.cli_dir.display()
             );
         }

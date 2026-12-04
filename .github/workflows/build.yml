@@ -37,7 +37,7 @@ jobs:
           name: screenManual-windows
           path: |
             target/release/screenManual.exe
-            target/release/screenmanual-cli.exe
+            target/release/pops-cli.exe
             target/release/bundle/nsis/*.exe
 
       - name: release

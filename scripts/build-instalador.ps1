@@ -15,7 +15,7 @@ try {
 
 Push-Location $raiz
 try {
-    cargo build --release -p screenmanual-cli
+    cargo build --release -p pops-cli
     if ($LASTEXITCODE) { throw 'build do CLI falhou' }
 } finally { Pop-Location }
 

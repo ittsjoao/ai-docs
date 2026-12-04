@@ -1,5 +1,5 @@
 //! Gera ou melhora o manual de uma sessão com o Claude Code real, como o app fará (plano 06):
-//!   cargo build -p screenmanual-cli --release
+//!   cargo build -p pops-cli --release
 //!   cargo run -p screenmanual-agent --example manual --release -- <pasta-da-sessão> gerar [id-da-coleção]
 //!   cargo run -p screenmanual-agent --example manual --release -- <pasta-da-sessão> melhoria "<pedido>" [--sobrescrever]
 //!   cargo run -p screenmanual-agent --example manual --release -- <qualquer-pasta> colecoes
@@ -74,9 +74,9 @@ fn main() -> Result<()> {
         .and_then(|p| p.parent())
         .context("pasta do example inesperada")?
         .to_path_buf();
-    if !cli_dir.join("screenmanual-cli.exe").is_file() {
+    if !cli_dir.join("pops-cli.exe").is_file() {
         bail!(
-            "screenmanual-cli.exe não está em {}; rode cargo build -p screenmanual-cli --release",
+            "pops-cli.exe não está em {}; rode cargo build -p pops-cli --release",
             cli_dir.display()
         );
     }

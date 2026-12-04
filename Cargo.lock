@@ -3459,6 +3459,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "pops-cli"
+version = "0.1.0"
+dependencies = [
+ "reqwest 0.12.28",
+]
+
+[[package]]
 name = "portable-atomic"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4037,18 +4044,6 @@ dependencies = [
  "uiautomation",
  "windows 0.61.3",
  "xcap",
-]
-
-[[package]]
-name = "screenmanual-cli"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "image",
- "screenmanual-core",
- "screenmanual-outline",
- "screenmanual-store",
- "serde_json",
 ]
 
 [[package]]

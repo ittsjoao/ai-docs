@@ -36,7 +36,7 @@
       "icons/icon.ico"
     ],
     "resources": {
-      "../../target/release/screenmanual-cli.exe": "screenmanual-cli.exe"
+      "../../target/release/pops-cli.exe": "pops-cli.exe"
     },
     "windows": {
       "nsis": {
