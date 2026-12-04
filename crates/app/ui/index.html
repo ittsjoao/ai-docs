@@ -2,66 +2,75 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>Pops</title>
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="app.js"></script>
   </head>
   <body>
-    <aside id="lateral" class="vidro">
-      <div class="marca"><span class="orbe"></span><b>Pops</b></div>
-      <div id="acoes-gravacao"></div>
-      <p class="rotulo">Gravações</p>
-      <ul id="lista"></ul>
-      <p class="rotulo">Outros</p>
-      <button data-acao="config" class="nav"><span data-icone="settings"></span> Configurações</button>
-    </aside>
+    <nav id="trilho" aria-label="Pops">
+      <p class="marca">Pops</p>
+      <div class="acoes" id="acoes-gravacao"></div>
+      <p class="rot" id="rot-lista">Seus POPs</p>
+      <ul id="lista" class="lista" aria-labelledby="rot-lista"></ul>
+      <button type="button" class="ir-config" data-acao="config"><span data-icone="settings"></span>Configurações</button>
+    </nav>
     <main id="principal">
       <div id="faixa"></div>
-      <section id="painel"></section>
+      <section id="painel" aria-live="polite"></section>
     </main>
-    <dialog id="titulo">
-      <form data-form="titulo">
-        <h3>O que você vai documentar?</h3>
-        <input name="titulo" class="campo" required autofocus />
+    <aside id="registro" aria-labelledby="reg-titulo"></aside>
+
+    <dialog id="print" aria-labelledby="print-legenda">
+      <header class="print-cab">
+        <p id="print-legenda"></p>
+        <time id="print-hora"></time>
+        <button type="button" class="btn sec icone" data-fechar aria-label="Fechar"><span data-icone="x"></span></button>
+      </header>
+      <div id="print-corpo"></div>
+    </dialog>
+
+    <!-- Diálogos provisórios: a Task 12 troca pelos definitivos. -->
+    <dialog id="nova" aria-labelledby="nova-rot">
+      <form data-form="nova">
+        <label id="nova-rot" for="nova-titulo" class="pergunta">O que você vai documentar?</label>
+        <input id="nova-titulo" name="titulo" required autofocus />
+        <div data-so="editar" hidden>
+          <label for="nova-alvo" class="pergunta">Qual POP? (nome ou código)</label>
+          <input id="nova-alvo" name="alvo" />
+        </div>
         <menu>
-          <button type="button" data-acao="cancelar-titulo">Cancelar</button>
-          <button value="ok" class="primario">● Gravar</button>
+          <button type="button" class="btn sec" data-acao="fechar-dialogo">Cancelar</button>
+          <button class="btn pri">Começar a gravar</button>
         </menu>
       </form>
     </dialog>
-    <dialog id="pergunta">
-      <p></p>
-      <menu>
-        <button value="nao">Não</button>
-        <button value="sim" class="primario">Sim</button>
-      </menu>
-    </dialog>
-    <dialog id="imagens">
-      <h3 id="imagens-titulo">Imagem do passo</h3>
-      <div id="galeria"></div>
-      <label id="soltar" class="soltar">
-        <span data-icone="upload"></span>
-        Arraste um print aqui, <b>escolha um arquivo</b> ou cole com <b>Ctrl+V</b>
-        <input type="file" id="arquivo" accept="image/png,image/jpeg" hidden />
-      </label>
-      <p class="dica">Imagens escolhidas aqui não passam pela revisão de dados sensíveis. Confira se não mostram senha ou dado de cliente.</p>
-      <menu>
-        <button value="sem"><span data-icone="image-off"></span> Sem imagem</button>
-        <button value="fechar">Fechar</button>
-      </menu>
-    </dialog>
-    <dialog id="zoom">
-      <img id="zoom-img" alt="" />
-      <div class="zoom-rodape"><span id="zoom-legenda"></span><button value="fechar"><span data-icone="x"></span> Fechar</button></div>
-    </dialog>
-    <dialog id="duvidas">
-      <form data-form="duvidas">
-        <h3>A IA tem dúvidas</h3>
-        <div id="lista-duvidas"></div>
+    <dialog id="ajuste" aria-labelledby="ajuste-rot">
+      <form data-form="ajuste">
+        <label id="ajuste-rot" for="ajuste-texto" class="pergunta">O que precisa mudar no POP?</label>
+        <textarea id="ajuste-texto" name="texto" rows="4" required></textarea>
         <menu>
-          <button type="button" data-acao="cancelar-perguntas">Cancelar</button>
-          <button type="button" data-acao="pular">Pular</button>
-          <button value="ok" class="primario">Responder</button>
+          <button type="button" class="btn sec" data-acao="fechar-dialogo">Cancelar</button>
+          <button class="btn pri">Pedir ajuste</button>
+        </menu>
+      </form>
+    </dialog>
+    <dialog id="pergunta" aria-labelledby="pergunta-texto">
+      <p id="pergunta-texto"></p>
+      <menu>
+        <button type="button" class="btn sec" value="nao">Não</button>
+        <button type="button" class="btn pri" value="sim">Sim</button>
+      </menu>
+    </dialog>
+    <dialog id="duvidas" aria-labelledby="duvidas-titulo">
+      <form data-form="duvidas">
+        <h2 id="duvidas-titulo">A IA tem perguntas</h2>
+        <div id="lista-duvidas"></div>
+        <p class="dica" id="duvidas-aviso" role="alert"></p>
+        <menu>
+          <button type="button" class="btn sec" data-acao="cancelar-perguntas">Cancelar</button>
+          <button type="button" class="btn sec" data-acao="pular">Pular</button>
+          <button class="btn pri">Responder</button>
         </menu>
       </form>
     </dialog>

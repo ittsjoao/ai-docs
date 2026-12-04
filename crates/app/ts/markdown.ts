@@ -1,0 +1,128 @@
+// O pop.md em HTML para o painel: só o Markdown que o padrão do POP usa, sempre escapado.
+import { esc } from "./texto.js";
+
+type Lista = "ol" | "ul";
+
+const RE_ITEM = /^( *)(\d+\.|[-*]) +(.*)$/;
+const RE_TITULO = /^(#{1,6}) +(.*)$/;
+const RE_LINHA = /^ {0,3}([-*_])( *\1){2,} *$/;
+const RE_SEPARADOR = /^\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/;
+const RE_INLINE = /!\[([^\]]*)\]\(([^)\s]*)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|`([^`]+)`/g;
+
+/** Negrito, código, links e imagens; o resto do texto escapado. */
+function inline(s: string): string {
+  let out = "";
+  let i = 0;
+  for (const m of s.matchAll(RE_INLINE)) {
+    out += esc(s.slice(i, m.index));
+    i = m.index! + m[0].length;
+    const [, alt, , rotulo, url, negrito, codigo] = m;
+    if (alt !== undefined) out += `<span class="img-ref">Imagem: ${esc(alt || "sem descrição")}</span>`;
+    else if (rotulo !== undefined) {
+      // só http(s): o clique vai para o abrir_link, que recusa o resto
+      out += /^https?:\/\//.test(url) ? `<a data-link="${esc(url)}" href="${esc(url)}">${inline(rotulo)}</a>` : inline(rotulo);
+    } else if (negrito !== undefined) out += `<strong>${inline(negrito)}</strong>`;
+    else out += `<code>${esc(codigo)}</code>`;
+  }
+  return out + esc(s.slice(i));
+}
+
+const celulas = (l: string) => l.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => c.trim());
+
+/** Campo → valor da tabela de campos do POP (primeira tabela), sem a marcação. */
+export function camposPop(md: string): Record<string, string> {
+  const out: Record<string, string> = {};
+  const linhas = md.split(/\r?\n/);
+  const ini = linhas.findIndex((l) => l.trim().startsWith("|"));
+  if (ini < 0) return out;
+  for (let i = ini + 2; i < linhas.length && linhas[i].trim().startsWith("|"); i++) {
+    const [k, v] = celulas(linhas[i]).map((c) => c.replace(/\*\*/g, ""));
+    if (k) out[k] = v ?? "";
+  }
+  return out;
+}
+
+/** HTML escapado do pop.md: citação, tabela, `---`, títulos, listas aninhadas (4 espaços), negrito e links. */
+export function markdownPop(md: string): string {
+  const linhas = md.replace(/\r\n?/g, "\n").split("\n");
+  const out: string[] = [];
+  const pilha: Lista[] = [];
+  let paragrafo: string[] = [];
+
+  const fecharParagrafo = () => {
+    if (paragrafo.length) out.push(`<p>${paragrafo.map(inline).join("<br>")}</p>`);
+    paragrafo = [];
+  };
+  const fecharListas = (ate = 0) => {
+    while (pilha.length > ate) out.push(`</li></${pilha.pop()}>`);
+  };
+
+  const item = (nivel: number, tipo: Lista, numero: number, texto: string) => {
+    if (pilha.length > nivel + 1) fecharListas(nivel + 1);
+    if (pilha.length === nivel + 1) {
+      if (pilha[nivel] === tipo) {
+        out.push(`</li><li>${inline(texto)}`);
+        return;
+      }
+      fecharListas(nivel);
+    }
+    while (pilha.length < nivel + 1) {
+      const t: Lista = pilha.length === nivel ? tipo : "ul";
+      // lista numerada interrompida (imagem, recado) recomeça no número escrito
+      const inicio = t === "ol" && pilha.length === nivel && numero > 1 ? ` start="${numero}"` : "";
+      out.push(`<${t}${inicio}>`);
+      pilha.push(t);
+      if (pilha.length < nivel + 1) out.push("<li>");
+    }
+    out.push(`<li>${inline(texto)}`);
+  };
+
+  for (let i = 0; i < linhas.length; i++) {
+    const l = linhas[i];
+    if (!l.trim()) { fecharParagrafo(); continue; }
+
+    const it = RE_ITEM.exec(l);
+    if (it && !RE_LINHA.test(l)) {
+      fecharParagrafo();
+      const nivel = Math.round(it[1].length / 4);
+      const numerada = /\d/.test(it[2]);
+      const numero = numerada ? parseInt(it[2], 10) : 0;
+      item(nivel, numerada ? "ol" : "ul", numero, it[3]);
+      continue;
+    }
+    // linha recuada dentro de uma lista: continua o item aberto
+    if (pilha.length && /^\s/.test(l)) {
+      out.push(`<br>${inline(l.trim())}`);
+      continue;
+    }
+
+    fecharParagrafo();
+    fecharListas();
+
+    const t = RE_TITULO.exec(l);
+    if (t) {
+      const n = Math.min(Math.max(t[1].length, 2), 4); // o h1 é o título da página, fora do corpo
+      out.push(`<h${n}>${inline(t[2])}</h${n}>`);
+    } else if (RE_LINHA.test(l)) {
+      out.push("<hr>");
+    } else if (l.startsWith(">")) {
+      const citacao: string[] = [];
+      for (; i < linhas.length && linhas[i].startsWith(">"); i++) citacao.push(linhas[i].replace(/^> ?/, ""));
+      i--;
+      out.push(`<blockquote>${citacao.filter((c) => c.trim()).map((c) => `<p>${inline(c)}</p>`).join("")}</blockquote>`);
+    } else if (l.trim().startsWith("|")) {
+      const tab: string[] = [];
+      for (; i < linhas.length && linhas[i].trim().startsWith("|"); i++) tab.push(linhas[i]);
+      i--;
+      const temCabecalho = tab.length > 1 && RE_SEPARADOR.test(tab[1].trim());
+      const linha = (cs: string[], tag: "td" | "th") => `<tr>${cs.map((c) => `<${tag}>${inline(c)}</${tag}>`).join("")}</tr>`;
+      const corpo = (temCabecalho ? tab.slice(2) : tab).map((x) => linha(celulas(x), "td")).join("");
+      out.push(`<table>${temCabecalho ? `<thead>${linha(celulas(tab[0]), "th")}</thead>` : ""}<tbody>${corpo}</tbody></table>`);
+    } else {
+      paragrafo.push(l.trim());
+    }
+  }
+  fecharParagrafo();
+  fecharListas();
+  return out.join("");
+}

@@ -18,6 +18,15 @@ export type PopFase = "rascunho" | "publicado" | "edicao-pronta" | "aplicado" | 
 export interface PopResult { fase: PopFase; doc_id: string | null; url: string | null; codigo: string | null; titulo: string | null; departamento: string | null; pdf: string | null; mensagem: string | null; }
 export interface NovaGravacao { titulo: string; tipo: PopTipo; alvo: string | null; escopo: Escopo; o_que_mudou: string | null; }
 export interface Resumo { id: string; title: string; started_at: string; duration_ms: number | null; status: Status; url: string | null; codigo: string | null; tipo: PopTipo; error: string | null; }
+/** Um passo montado da gravação (`candidates.json`); `t` em ms desde o início. */
+export type TipoCandidato = "click" | "double_click" | "fill" | "drag" | "key" | "switch";
+export type Marca = "important" | "no_change" | "possible_error" | "noise" | "after_auto_pause";
+export interface Elemento { name: string; role: string; is_password?: boolean; }
+export interface Candidato {
+  id: string; t: number; kind: TipoCandidato; app: string; window: string; url: string | null;
+  el: Elemento | null; input: { chars: number; password: boolean; text: string } | null;
+  keys: string[]; flags: Marca[]; crop: string | null; context_shot: string | null;
+}
 export interface Detalhe extends Resumo { candidatos: number | null; pop: PopResult | null; alvo: string | null; escopo: Escopo | null; o_que_mudou: string | null; pasta: string; }
 export interface Inicio {
   claude_versao: string | null; claude_erro: string | null; configurado: boolean;
@@ -31,8 +40,6 @@ export type Passo = { id: PassoId } & (
   | { estado: "falta"; detalhe: string; acao: AcaoPasso }
   | { estado: "bloqueado" }
   | { estado: "erro"; mensagem: string });
-export interface Colecao { id: string; name: string; }
-export interface DocNode { id: string; title: string; children: DocNode[]; }
 export interface Config { modelo_claude: string; python: string | null; [k: string]: unknown; }
 export interface ApiError { kind: string; mensagem: string; }
 export interface Pergunta { id: string; pergunta: string; opcoes: string[]; multipla: boolean; }
