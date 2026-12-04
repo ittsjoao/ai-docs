@@ -16,14 +16,21 @@ screenManual: app Windows (Tauri v2 + Rust) que grava um procedimento e gera com
 - whisper-rs-sys precisa de cmake e LLVM; fora do Developer Prompt o cmake nao esta no PATH (o script acha o do VS pelo vswhere). Flags de build em `.cargo/config.toml`
 - `cargo tauri build` extrai o NSIS em `%LOCALAPPDATA%\tauri`; no sandbox do Claude Code isso da "Acesso negado (os error 5)"
 
+<!-- hooks:start — gerenciado por ~/.claude/scripts; edite la, nao aqui -->
 ## Tarefa, branch e commit
 
 - Branch: `feat|fix|chore|docs/<assunto-em-kebab-case>`
-- Nao commitar direto em: main, master — master e a branch publicada (nao existe main)
-- Commit: `tipo(escopo): assunto`, so assunto, sem corpo
+- Nao commitar direto em: main, master — main e a branch publicada
+- Commit: `tipo(escopo): assunto`, so assunto, sem corpo, sem Co-Authored-By
 
-## Wiki
+## Documentacao viva
 
-Conhecimento deste repo vive em `C:\Users\joao.silva\Documents\wiki\pessoal-wiki`, dominio `projects`.
-Consulte pelo `llms.txt` antes de perguntar; escreva la o que a
-sessao apurou, seguindo o AGENTS.md da wiki.
+- Schema, env, rota/contrato ou deploy que muda atualiza a doc do repo no mesmo trabalho (`.env.example`, doc da API, doc de deploy).
+- Regra de negocio, armadilha ou comando que nao se deduz do codigo: este arquivo (fora do bloco) e a wiki, sem perguntar ao usuario o que registrar.
+- Wiki `~/Documents/wiki/pessoal-wiki`, dominio `projects`: consulte o `llms.txt` antes de perguntar; escreva seguindo o AGENTS.md dela, com entrada no `log.md`. O Stop cobra commit e push.
+
+## Qualidade
+
+- Antes de fechar: `/code-review` e `/simplify` no diff; `/security-review` quando tocar auth, segredo, permissao ou exposicao.
+- UI, texto, acessibilidade, layout mobile ou comentarios: skills `antislop*` (modo `during`, com o Delivery Gate antes de entregar).
+<!-- hooks:end -->
