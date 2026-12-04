@@ -102,6 +102,9 @@ fn py_recusa_argumento_fora_da_pasta() {
         r"..\x",
         "../x",
         "material/../../x",
+        r"--saida=C:\x.pdf",
+        r"--saida=..\x.pdf",
+        r"--reservados=C:\x.json",
     ] {
         assert_eq!(
             run(&args(&["py", "pop_md", "validar", arg]), &e).0,
@@ -114,6 +117,7 @@ fn py_recusa_argumento_fora_da_pasta() {
     assert!(ok(&["normalizar", "pop.md", "--pops-wiki", "pops.json"]));
     assert!(ok(&[r"material\imagens-x", "https://x/y"]));
     assert!(ok(&["--titulo", "Conferir notas... e enviar"]));
+    assert!(ok(&["--titulo=Apuração do ICMS", "--saida=pop.pdf"]));
 }
 
 /// Roda um script de verdade; sem Python no PATH o teste sai sem falhar.

@@ -36,7 +36,11 @@ pub fn run(args: &[String], env: &CliEnv) -> (i32, String) {
 fn fora_da_pasta(arg: &str) -> bool {
     let b = arg.as_bytes();
     let unidade = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
-    unidade || arg.starts_with(['\\', '/']) || arg.split(['\\', '/']).any(|p| p == "..")
+    let sai = unidade || arg.starts_with(['\\', '/']) || arg.split(['\\', '/']).any(|p| p == "..");
+    // `--opcao=valor` (argparse): o valor depois do primeiro `=` também não pode sair
+    sai || arg
+        .split_once('=')
+        .is_some_and(|(_, valor)| fora_da_pasta(valor))
 }
 
 /// Monta `python <skill>\scripts\<script>.py <args>`; o nome do script só aceita `[a-z_]+` e
