@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="pt-BR"><head><meta charset="utf-8"><title>Pops · Formulário Contínuo · âmbar</title>
+<style>
+:root{--papel:#fff;--faixa:#e4f0e1;--trilho:#23443a;--trilho-2:#2f574a;--tinta:#1d2a22;--tinta-2:#4f5f55;--fio:#c9d6cc;--vivo:#d08a00;--ui:"Segoe UI Variable Text","Segoe UI",system-ui,sans-serif;--dado:"Cascadia Mono",Consolas,monospace}
+*{box-sizing:border-box;margin:0}
+body{width:1440px;height:900px;overflow:hidden;display:grid;grid-template-columns:288px 1fr 452px;font:14px/1.5 var(--ui);color:var(--tinta);background:var(--papel)}
+nav{background:var(--trilho);color:#e9f1ec;display:flex;flex-direction:column;padding:20px 0}
+.marca{font-weight:700;font-size:19px;letter-spacing:-.01em;padding:0 22px 18px}
+.acoes{display:grid;gap:8px;padding:0 18px 18px}
+.btn{font:600 14px var(--ui);border-radius:6px;padding:10px 14px;border:1px solid transparent;text-align:left}
+.gravar{background:#fff;color:var(--trilho)}
+.gravar::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--vivo);margin-right:9px}
+.atualizar{background:transparent;color:#e9f1ec;border-color:#4d7366}
+.rot{font:600 11px var(--ui);letter-spacing:.08em;text-transform:uppercase;color:#9fbcb0;padding:10px 22px 6px}
+.lista a{display:grid;grid-template-columns:62px 1fr;gap:2px 10px;padding:9px 22px;color:inherit;text-decoration:none;border-left:3px solid transparent}
+.lista a:nth-child(even){background:var(--trilho-2)}
+.lista a.sel{background:#fff;color:var(--tinta);border-left-color:var(--vivo)}
+.cod{font:600 13px var(--dado)}
+.nome{font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sit{grid-column:2;font-size:12px;color:#b9d0c6}
+.sel .sit{color:var(--tinta-2)}
+.sit.aguarda{color:#ffd28a}
+main{padding:26px 36px;overflow:hidden;border-right:1px dashed var(--fio)}
+.placa{display:flex;gap:14px;align-items:baseline;font:600 12px var(--dado);color:var(--tinta-2);letter-spacing:.04em}
+h1{font-size:26px;letter-spacing:-.015em;margin:6px 0 4px}
+h1 .cod{font-size:24px;margin-right:10px}
+.estado{display:flex;gap:10px;align-items:center;margin:10px 0 20px}
+.selo{font:600 12px var(--ui);padding:3px 9px;border-radius:4px;background:var(--faixa);color:var(--trilho)}
+.estado .btn{padding:7px 13px;font-size:13px}
+.sec{background:#fff;border-color:#b9c7bd;color:var(--tinta)}
+.pri{background:var(--trilho);color:#fff}
+blockquote{border-left:3px solid var(--trilho);padding:2px 0 2px 14px;font-size:16px;margin-bottom:16px}
+table{border-collapse:collapse;width:100%;margin-bottom:18px;font-size:13.5px}
+td{padding:6px 10px;border-bottom:1px solid var(--fio)}
+td:first-child{color:var(--tinta-2);width:38%}
+h2{font:700 12px var(--ui);letter-spacing:.08em;text-transform:uppercase;color:var(--trilho);margin:4px 0 8px}
+ol{padding-left:22px}ol li{margin-bottom:5px}
+aside{display:flex;flex-direction:column;background:var(--papel);position:relative}
+aside::before{content:"";position:absolute;left:0;top:0;bottom:0;width:14px;background:radial-gradient(circle at 7px 12px,#f1f4f2 3.5px,transparent 4px) 0 0/14px 24px;border-right:1px dashed var(--fio)}
+.cab{padding:24px 22px 12px 36px}
+.cab h3{font-size:15px}
+.cab p{font-size:12.5px;color:var(--tinta-2)}
+.reg{font:12.5px/1.35 var(--dado);flex:1;overflow:hidden}
+.reg div{display:grid;grid-template-columns:1fr 54px;gap:10px;padding:7px 22px 7px 36px}
+.reg div:nth-child(4n+1),.reg div:nth-child(4n+2){background:var(--faixa)}
+.reg b{font-weight:600}
+.reg span{color:var(--tinta-2)}
+.reg time{text-align:right;font-variant-numeric:tabular-nums;color:var(--tinta-2)}
+.reg em{font-style:normal;background:#fff;border:1px solid var(--fio);padding:0 4px}
+.rodape{padding:10px 22px 14px 36px;font:12px var(--dado);color:var(--tinta-2);border-top:1px dashed var(--fio)}
+</style></head><body>
+<nav>
+  <div class="marca">Pops</div>
+  <div class="acoes"><button class="btn gravar">Gravar novo POP</button><button class="btn atualizar">Atualizar um POP publicado</button></div>
+  <div class="rot">Seus POPs</div>
+  <div class="lista">
+    <a class="sel"><span class="cod">FIS-33</span><span class="nome">Apuração do ICMS</span><span class="sit">Rascunho na wiki</span></a>
+    <a><span class="cod">———</span><span class="nome">Conciliação bancária</span><span class="sit aguarda">3 perguntas esperando você</span></a>
+    <a><span class="cod">CON-07</span><span class="nome">Fechamento mensal</span><span class="sit">Atualizando · gerando texto</span></a>
+    <a><span class="cod">PES-12</span><span class="nome">Admissão de funcionário</span><span class="sit">Publicado · 02/12</span></a>
+    <a><span class="cod">FIS-09</span><span class="nome">Simples Nacional - DAS</span><span class="sit">Publicado · 28/11</span></a>
+    <a><span class="cod">PES-04</span><span class="nome">Férias coletivas</span><span class="sit">Publicado · 21/11</span></a>
+  </div>
+</nav>
+<main>
+  <div class="placa"><span>FISCAL</span><span>MENSAL</span><span>ASSISTENTE</span></div>
+  <h1><span class="cod">FIS-33</span>Apuração do ICMS</h1>
+  <div class="estado"><span class="selo">Rascunho · só você vê</span><button class="btn sec">Pedir ajuste</button><button class="btn sec">Abrir na wiki</button><button class="btn pri">Aprovar e publicar</button></div>
+  <blockquote>Apurar o ICMS do mês no Domínio e gerar a guia de recolhimento para o cliente.</blockquote>
+  <table>
+    <tr><td>Cargo responsável</td><td>Assistente</td></tr>
+    <tr><td>Periodicidade</td><td>Mensal</td></tr>
+    <tr><td>Competência</td><td>Mês anterior</td></tr>
+    <tr><td>Regime tributário</td><td>Lucro Presumido</td></tr>
+    <tr><td>Prazos</td><td>Início: dia 1; Meta: dia 8; Legal: dia 10</td></tr>
+  </table>
+  <h2>Descrição</h2>
+  <ol>
+    <li>Acessar o Domínio no módulo <b>Escrita Fiscal</b>.</li>
+    <li>Clicar em <b>Movimentos &gt; Apuração</b>.</li>
+    <li>Informar a competência no campo <b>Período</b>.</li>
+    <li>Clicar em <b>Processar período</b> e aguardar o fim do cálculo.</li>
+    <li>Clicar em <b>Guia de recolhimento</b> e salvar o PDF na pasta do cliente.</li>
+    <li>Fim do processo.</li>
+  </ol>
+</main>
+<aside>
+  <div class="cab"><h3>Registro da gravação</h3><p>Gravado em 04/12 às 10:31 · base do texto ao lado</p></div>
+  <div class="reg">
+    <div><span><b>Domínio Escrita Fiscal</b> · janela aberta</span><time>00:00</time></div>
+    <div><span>clique · menu <b>Movimentos</b></span><time>00:04</time></div>
+    <div><span>clique · <b>Apuração</b></span><time>00:06</time></div>
+    <div><span>digitou <em>11/2026</em> · campo Período</span><time>00:11</time></div>
+    <div><span>tecla · Enter</span><time>00:12</time></div>
+    <div><span>clique · <b>Processar período</b></span><time>00:15</time></div>
+    <div><span>janela · Cálculo concluído</span><time>00:38</time></div>
+    <div><span>clique · <b>OK</b></span><time>00:40</time></div>
+    <div><span>clique · <b>Guia de recolhimento</b></span><time>00:44</time></div>
+    <div><span><b>Salvar como</b> · janela do Windows</span><time>00:49</time></div>
+    <div><span>digitou <em>ICMS 11-2026</em> · Nome do arquivo</span><time>00:55</time></div>
+    <div><span>clique · <b>Salvar</b></span><time>00:58</time></div>
+    <div><span>gravação encerrada</span><time>01:02</time></div>
+  </div>
+  <div class="rodape">13 eventos · 9 prints · 1 min 02 s</div>
+</aside>
+</body></html>
