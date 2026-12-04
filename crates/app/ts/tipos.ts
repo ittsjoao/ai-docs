@@ -24,6 +24,13 @@ export interface Inicio {
   gravacao: Gravacao; gravando: string | null; gerando: string | null;
   skill: SkillStatus;
 }
+export type PassoId = "claude" | "skill" | "wiki" | "python" | "libreoffice";
+export type AcaoPasso = "instalar" | "conectar" | "entrar";
+export type Passo = { id: PassoId } & (
+  | { estado: "ok"; detalhe: string }
+  | { estado: "falta"; detalhe: string; acao: AcaoPasso }
+  | { estado: "bloqueado" }
+  | { estado: "erro"; mensagem: string });
 export interface Colecao { id: string; name: string; }
 export interface DocNode { id: string; title: string; children: DocNode[]; }
 export interface Config { modelo_claude: string; python: string | null; [k: string]: unknown; }

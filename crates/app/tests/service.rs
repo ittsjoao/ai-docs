@@ -228,6 +228,7 @@ fn inicio_mostra_claude_ausente() {
     let (app, _rx) = app("inicio");
     assert!(app.inicio().unwrap().configurado);
     *app.deps().claude.lock().unwrap() = Err("Claude Code não encontrado".into());
+    app.configuracao();
     let i = app.inicio().unwrap();
     assert_eq!(i.claude_versao, None);
     assert_eq!(i.claude_erro.as_deref(), Some("Claude Code não encontrado"));
@@ -333,12 +334,15 @@ fn parar_com_a_ia_ocupada_deixa_a_sessao_pronta() {
     *app.deps().plano.lock().unwrap() = Plano::EsperaCancelar;
     let (app2, a2) = (app.clone(), a.clone());
     let t = std::thread::spawn(move || app2.gerar(&a2));
+    let mut achou = false;
     for _ in 0..500 {
         if app.inicio().unwrap().gerando.is_some() {
+            achou = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+    assert!(achou, "a geração não começou");
     eventos(&rx);
     app.gravar(&nova("Segunda"), QUANDO).unwrap();
     let b = app.parar().unwrap();
@@ -367,12 +371,15 @@ fn publicar_duas_vezes_recusa_a_segunda() {
     *app.deps().plano.lock().unwrap() = Plano::Segura;
     let (app2, id2) = (app.clone(), id.clone());
     let t = std::thread::spawn(move || app2.publicar(&id2));
+    let mut achou = false;
     for _ in 0..500 {
         if app.deps().acoes().len() == 2 {
+            achou = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+    assert!(achou, "a publicação não começou");
     assert_eq!(app.publicar(&id).unwrap_err().kind, "ocupado");
     app.deps().portao.store(true, Ordering::SeqCst);
     let AgentOutcome::Pronto(r) = t.join().unwrap().unwrap() else {
@@ -702,12 +709,15 @@ fn responder_duas_vezes_ao_mesmo_tempo_da_ocupado() {
     *app.deps().plano.lock().unwrap() = Plano::EsperaCancelar;
     let (a, i) = (app.clone(), id.clone());
     let t = std::thread::spawn(move || a.responder(&i, &erp()));
+    let mut achou = false;
     for _ in 0..200 {
         if app.inicio().unwrap().gerando.is_some() {
+            achou = true;
             break;
         }
         std::thread::sleep(Duration::from_millis(5));
     }
+    assert!(achou, "a geração não começou");
     assert_eq!(app.responder(&id, &erp()).unwrap_err().kind, "ocupado");
     app.cancelar();
     assert!(t.join().unwrap().is_err());
@@ -752,4 +762,81 @@ fn excluir_durante_gravacao_e_ocupado() {
     assert_eq!(app.excluir(&id).unwrap_err().kind, "ocupado");
     assert!(app.deps().store.dir(&id).exists());
     app.parar().unwrap();
+}
+
+#[test]
+fn gravar_antes_da_configuracao_e_recusado() {
+    let (app, _rx) = app("gravar-sem-config");
+    app.deps().passos.lock().unwrap().insert(
+        PassoId::Wiki,
+        EstadoPasso::Falta {
+            detalhe: "x".into(),
+            acao: AcaoPasso::Conectar,
+        },
+    );
+    let e = app.gravar(&nova("Manual"), QUANDO).unwrap_err();
+    assert_eq!(e.kind, "configuracao");
+    assert_eq!(
+        e.mensagem,
+        "Termine a configuração inicial antes de gravar."
+    );
+    assert!(!app.inicio().unwrap().configurado);
+    assert!(!app.ocupado());
+}
+
+#[test]
+fn executar_passo_reconfere() {
+    let (app, _rx) = app("executar-passo");
+    {
+        let mut p = app.deps().passos.lock().unwrap();
+        p.insert(
+            PassoId::Wiki,
+            EstadoPasso::Falta {
+                detalhe: "x".into(),
+                acao: AcaoPasso::Conectar,
+            },
+        );
+        p.insert(
+            PassoId::Python,
+            EstadoPasso::Falta {
+                detalhe: "y".into(),
+                acao: AcaoPasso::Instalar,
+            },
+        );
+    }
+    let passos = app.configuracao();
+    assert_eq!(passos[4].estado, EstadoPasso::Bloqueado);
+    assert_eq!(
+        app.executar_passo(PassoId::Python).unwrap_err().kind,
+        "configuracao",
+        "passo bloqueado não executa"
+    );
+    let passos = app.executar_passo(PassoId::Wiki).unwrap();
+    assert_eq!(*app.deps().instalados.lock().unwrap(), [PassoId::Wiki]);
+    assert!(matches!(passos[3].estado, EstadoPasso::Falta { .. }));
+    assert!(!app.inicio().unwrap().configurado);
+    let passos = app.executar_passo(PassoId::Python).unwrap();
+    assert!(passos
+        .iter()
+        .all(|p| matches!(p.estado, EstadoPasso::Ok { .. })));
+    assert!(app.inicio().unwrap().configurado);
+    app.gravar(&nova("Manual"), QUANDO).unwrap();
+}
+
+#[test]
+fn executar_passo_entrar_abre_o_login() {
+    let (app, _rx) = app("executar-login");
+    app.deps().passos.lock().unwrap().insert(
+        PassoId::Claude,
+        EstadoPasso::Falta {
+            detalhe: "x".into(),
+            acao: AcaoPasso::Entrar,
+        },
+    );
+    let passos = app.executar_passo(PassoId::Claude).unwrap();
+    assert_eq!(*app.deps().logins.lock().unwrap(), 1);
+    assert!(app.deps().instalados.lock().unwrap().is_empty());
+    assert!(passos
+        .iter()
+        .all(|p| matches!(p.estado, EstadoPasso::Ok { .. })));
 }

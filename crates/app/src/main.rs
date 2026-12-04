@@ -247,6 +247,8 @@ fn main() {
             commands::abrir_link,
             commands::abrir_pasta,
             commands::fazer_login,
+            commands::configuracao,
+            commands::executar_passo,
             commands::sair,
         ])
         .run(tauri::generate_context!())

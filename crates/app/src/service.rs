@@ -21,6 +21,8 @@ use screenmanual_core::queries::{get_session, list_sessions, SessionSummary};
 use screenmanual_settings::AppConfig;
 use serde::Serialize;
 
+use crate::setup::{conferir_todos, tudo_ok, AcaoPasso, EstadoPasso, Passo, PassoId};
+
 /// Os adapters do app; `RealDeps` no bin, fakes nos testes.
 pub trait Deps: Send + Sync + 'static {
     type Store: SessionStore + Send + Sync;
@@ -41,6 +43,12 @@ pub trait Deps: Send + Sync + 'static {
     fn editar_skill(&self) -> anyhow::Result<()>;
     /// Apaga a cópia personalizada; a próxima geração usa a embutida.
     fn restaurar_skill(&self) -> anyhow::Result<()>;
+    /// Confere um passo da configuração inicial, sem instalar nada.
+    fn conferir(&self, p: PassoId) -> EstadoPasso;
+    /// Instala ou conecta o que falta no passo (só a pedido da pessoa).
+    fn instalar(&self, p: PassoId) -> anyhow::Result<()>;
+    /// Abre o console do Claude para a pessoa entrar na conta.
+    fn abrir_login(&self) -> anyhow::Result<()>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -197,7 +205,7 @@ impl From<anyhow::Error> for ApiError {
 pub struct Inicio {
     pub claude_versao: Option<String>,
     pub claude_erro: Option<String>,
-    /// Pronto para gravar e gerar. Por ora, o Claude Code foi achado.
+    /// Todos os passos da configuração inicial estão ok (pronto para gravar e gerar).
     pub configurado: bool,
     pub gravacao: EstadoGravacao,
     pub gravando: Option<String>,
@@ -232,6 +240,8 @@ struct Estado<H> {
     gravacao: Option<Gravando<H>>,
     /// Lock global da skill (spec §7.1): sessão e o Cancelar do agente.
     geracao: Option<(String, Arc<AtomicBool>)>,
+    /// `tudo_ok` da última conferência da configuração; `None` = ainda não conferiu.
+    configurado: Option<bool>,
 }
 
 pub struct App<D: Deps> {
@@ -280,6 +290,7 @@ impl<D: Deps> App<D> {
                 atividade: HashMap::new(),
                 gravacao: None,
                 geracao: None,
+                configurado: None,
             }),
         }
     }
@@ -322,12 +333,52 @@ impl<D: Deps> App<D> {
             || st.atividade.values().any(|a| *a == Activity::Processing)
     }
 
+    /// Confere os cinco passos e guarda se está tudo ok.
+    pub fn configuracao(&self) -> Vec<Passo> {
+        let passos = conferir_todos(|p| self.deps.conferir(p));
+        self.st().configurado = Some(tudo_ok(&passos));
+        passos
+    }
+
+    /// Resultado da última conferência; confere agora se ainda não houve nenhuma.
+    fn configurado(&self) -> bool {
+        let guardado = self.st().configurado;
+        guardado.unwrap_or_else(|| tudo_ok(&self.configuracao()))
+    }
+
+    /// Faz o que o botão do passo promete e confere tudo de novo.
+    pub fn executar_passo(&self, p: PassoId) -> Result<Vec<Passo>, ApiError> {
+        let atual = self.configuracao();
+        let estado = atual.iter().find(|x| x.id == p).map(|x| &x.estado);
+        let feito = match estado {
+            Some(EstadoPasso::Falta {
+                acao: AcaoPasso::Instalar | AcaoPasso::Conectar,
+                ..
+            }) => self.deps.instalar(p),
+            Some(EstadoPasso::Falta {
+                acao: AcaoPasso::Entrar,
+                ..
+            }) => self.deps.abrir_login(),
+            Some(EstadoPasso::Bloqueado) => {
+                return Err(ApiError::new(
+                    "configuracao",
+                    "Termine o passo anterior primeiro.",
+                ))
+            }
+            _ => return Ok(atual),
+        };
+        // só a mensagem de cima: o detalhe (caminhos, comandos) fica nos adapters
+        feito.map_err(|e| ApiError::new("configuracao", e.to_string()))?;
+        Ok(self.configuracao())
+    }
+
     pub fn inicio(&self) -> Result<Inicio, ApiError> {
         let claude = self.deps.claude();
+        let configurado = self.configurado();
         let st = self.st();
         Ok(Inicio {
             claude_versao: claude.as_ref().ok().cloned(),
-            configurado: claude.is_ok(),
+            configurado,
             claude_erro: claude.err(),
             gravacao: estado_gravacao(st.gravacao.as_ref().map(|g| g.pausado)),
             gravando: st.gravacao.as_ref().map(|g| g.id.clone()),
@@ -400,6 +451,12 @@ impl<D: Deps> App<D> {
     pub fn gravar(&self, nova: &NovaGravacao, quando: &str) -> Result<String, ApiError> {
         nova.validar()
             .map_err(|m| ApiError::new("estado_invalido", m))?;
+        if !self.configurado() {
+            return Err(ApiError::new(
+                "configuracao",
+                "Termine a configuração inicial antes de gravar.",
+            ));
+        }
         let cfg = self.config()?;
         let mut st = self.st();
         if st.gravacao.is_some() {
@@ -458,8 +515,9 @@ impl<D: Deps> App<D> {
         }
     }
 
-    /// Para, processa e gera o POP em seguida, na mesma thread. Devolve o id assim que a
-    /// gravação está salva e processada; o resultado da IA chega pelos eventos.
+    /// Para, processa e gera o POP em seguida, na mesma thread: só devolve o id depois de
+    /// parar, processar e a IA terminar. Falha da geração não vira `Err` aqui; chega pelo
+    /// evento `Fim`.
     pub fn parar(&self) -> Result<String, ApiError> {
         // Recording -> Processing -> Generating sem instante livre: a sessão nunca fica sem Activity.
         let id = self.parar_gravacao(Some(Activity::Processing))?;

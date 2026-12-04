@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::{bail, Result};
 use screenmanual_agent::{AmbienteFaltando, LoginRequired};
-use screenmanual_app::Deps;
+use screenmanual_app::{AcaoPasso, Deps, EstadoPasso, PassoId};
 use screenmanual_core::domain::{CaptureConfig, CropSpec, Perguntas, PopAcao, SkillStatus};
 use screenmanual_core::ports::*;
 use screenmanual_settings::AppConfig;
@@ -35,6 +35,12 @@ pub struct FakeDeps {
     pub skill: Arc<Mutex<SkillStatus>>,
     /// Quantas vezes o editor da skill foi aberto.
     pub skill_aberta: Arc<Mutex<usize>>,
+    /// Estado de cada passo da configuração; ausente = ok.
+    pub passos: Mutex<std::collections::HashMap<PassoId, EstadoPasso>>,
+    /// Passos que `instalar` recebeu, em ordem.
+    pub instalados: Mutex<Vec<PassoId>>,
+    /// Quantas vezes o console de login foi aberto.
+    pub logins: Mutex<usize>,
 }
 
 impl FakeDeps {
@@ -49,6 +55,9 @@ impl FakeDeps {
             portao: Arc::default(),
             skill: Arc::default(),
             skill_aberta: Arc::default(),
+            passos: Mutex::default(),
+            instalados: Mutex::default(),
+            logins: Mutex::default(),
         }
     }
 
@@ -97,6 +106,38 @@ impl Deps for FakeDeps {
     }
     fn restaurar_skill(&self) -> Result<()> {
         *self.skill.lock().unwrap() = SkillStatus::default();
+        Ok(())
+    }
+    fn conferir(&self, p: PassoId) -> EstadoPasso {
+        if let Some(e) = self.passos.lock().unwrap().get(&p) {
+            return e.clone();
+        }
+        match (p, self.claude()) {
+            (PassoId::Claude, Err(e)) => EstadoPasso::Falta {
+                detalhe: e,
+                acao: AcaoPasso::Instalar,
+            },
+            _ => EstadoPasso::Ok {
+                detalhe: "ok".into(),
+            },
+        }
+    }
+    fn instalar(&self, p: PassoId) -> Result<()> {
+        self.instalados.lock().unwrap().push(p);
+        self.passos.lock().unwrap().remove(&p);
+        Ok(())
+    }
+    fn abrir_login(&self) -> Result<()> {
+        *self.logins.lock().unwrap() += 1;
+        self.passos.lock().unwrap().retain(|_, e| {
+            !matches!(
+                e,
+                EstadoPasso::Falta {
+                    acao: AcaoPasso::Entrar,
+                    ..
+                }
+            )
+        });
         Ok(())
     }
 }

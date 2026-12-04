@@ -1,5 +1,7 @@
 //! `#[tauri::command]` finos: cada um chama o `App` numa thread de bloqueio (spec 2026-10-05 §3).
-use screenmanual_app::{validar_id, ApiError, App, Deps, Detalhe, EstadoGravacao, Inicio};
+use screenmanual_app::{
+    validar_id, ApiError, App, Deps, Detalhe, EstadoGravacao, Inicio, Passo, PassoId,
+};
 use screenmanual_core::domain::{Candidate, NovaGravacao, Perguntas, Respostas};
 use screenmanual_core::ports::{AgentOutcome, SessionStore};
 use screenmanual_core::queries::SessionSummary;
@@ -153,19 +155,17 @@ pub fn abrir_pasta(app: AppHandle, st: St<'_>, id: String) -> Result<(), ApiErro
 /// Abre um console visível com `claude` para o operador fazer login (spec §7.2).
 #[tauri::command]
 pub fn fazer_login(st: St<'_>) -> Result<(), ApiError> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-    let exe = st
-        .deps()
-        .claude_exe()
-        .ok_or_else(|| ApiError::new("estado_invalido", "Claude Code não instalado"))?;
-    std::process::Command::new("cmd")
-        .arg("/k")
-        .arg(exe)
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .map_err(|e| falha(format!("falha ao abrir o terminal: {e}")))?;
-    Ok(())
+    st.deps().abrir_login().map_err(falha)
+}
+
+#[tauri::command]
+pub async fn configuracao(st: St<'_>) -> Result<Vec<Passo>, ApiError> {
+    bloq(&st, |a| Ok(a.configuracao())).await
+}
+
+#[tauri::command]
+pub async fn executar_passo(st: St<'_>, passo: PassoId) -> Result<Vec<Passo>, ApiError> {
+    bloq(&st, move |a| a.executar_passo(passo)).await
 }
 
 #[tauri::command]
