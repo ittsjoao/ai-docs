@@ -10,13 +10,14 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use screenmanual_core::domain::Perguntas;
 use screenmanual_core::domain::{PopAcao, PopFase, PopResult};
+pub use screenmanual_core::ports::Cancelada;
 use screenmanual_core::ports::{AgentOutcome, PopAgent, PortResult};
 use serde_json::Value;
 
@@ -56,13 +57,23 @@ const ALLOWED_TOOLS: [&str; 27] = [
 pub const MCP_CONFIG: &str =
     r#"{"mcpServers":{"Wiki_Auster":{"type":"http","url":"https://wiki.auster.local/mcp"}}}"#;
 
+// Frases para o funcionário: sem nome de arquivo, programa, caminho nem código de saída.
+const LOGIN: &str = "Sua sessão do Claude expirou. Clique em Fazer login.";
+const NAO_TERMINOU: &str = "A IA não terminou o POP. Tente de novo.";
+const NAO_ABRIU: &str = "Não consegui abrir o Claude. Refaça a configuração inicial.";
+const DEMOROU: &str = "A IA demorou demais. Tente de novo.";
+const PERGUNTAS_DEMAIS: &str = "A IA fez perguntas demais. Tente refazer o POP.";
+
+/// Rodadas de perguntas numa mesma execução; passou disso, a IA está andando em círculos.
+const MAX_RODADAS: u32 = 10;
+
 /// O Claude Code não está logado; a UI oferece "Fazer login" (spec §7.2).
 #[derive(Debug)]
 pub struct LoginRequired;
 
 impl std::fmt::Display for LoginRequired {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("o Claude Code não está logado: abra um terminal, rode `claude` e faça login")
+        f.write_str(LOGIN)
     }
 }
 
@@ -81,6 +92,118 @@ impl std::fmt::Display for AmbienteFaltando {
 
 impl std::error::Error for AmbienteFaltando {}
 
+/// Falhas com frase própria em `simplificar`; o `Display` é o detalhe que vai para o log.
+#[derive(Debug)]
+enum Falha {
+    NaoAbriu,
+    Demorou(u64),
+    /// Já é frase para a pessoa (mensagem de erro da skill, perguntas demais).
+    Aviso(String),
+}
+
+impl std::fmt::Display for Falha {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NaoAbriu => f.write_str("o Claude Code não abriu"),
+            Self::Demorou(s) => write!(f, "passou do tempo limite ({s} s); geração interrompida"),
+            Self::Aviso(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for Falha {}
+
+/// O único lugar que decide o que o funcionário lê de uma falha da IA: sobe uma frase simples
+/// (com o tipo que a UI usa para "Fazer login" ou para reabrir a configuração inicial) e o
+/// detalhe técnico vai para `logs/erros.log`.
+fn simplificar(dir: &Path, e: anyhow::Error) -> anyhow::Error {
+    if e.downcast_ref::<Cancelada>().is_some() {
+        return Cancelada.into();
+    }
+    registrar(dir, &e);
+    if e.downcast_ref::<LoginRequired>().is_some() {
+        return LoginRequired.into();
+    }
+    if let Some(AmbienteFaltando(m)) = e.downcast_ref() {
+        return AmbienteFaltando(m.clone()).into();
+    }
+    match e.downcast_ref::<Falha>() {
+        Some(Falha::NaoAbriu) => AmbienteFaltando(NAO_ABRIU.into()).into(),
+        Some(Falha::Demorou(_)) => anyhow!(DEMOROU),
+        Some(Falha::Aviso(m)) => anyhow!(m.clone()),
+        None => anyhow!(NAO_TERMINOU),
+    }
+}
+
+/// Acrescenta a cadeia inteira do erro a `logs/erros.log` (se a pasta já existe: um cancelar
+/// antes de começar não cria nada) e ao stderr.
+fn registrar(dir: &Path, e: &anyhow::Error) {
+    eprintln!("falha da IA em {}: {e:#}", dir.display());
+    let logs = dir.join("logs");
+    if logs.is_dir() {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(logs.join("erros.log"))
+        {
+            let _ = writeln!(f, "{} {e:#}", stamp());
+        }
+    }
+}
+
+/// Saída de um comando curto (conferências e instalações da configuração inicial).
+#[derive(Debug, Clone)]
+pub struct Saida {
+    pub stdout: String,
+    pub stderr: String,
+    pub code: i32,
+}
+
+fn ler_tudo<R: Read + Send + 'static>(r: Option<R>) -> Receiver<Vec<u8>> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = r {
+            let _ = r.read_to_end(&mut buf);
+        }
+        let _ = tx.send(buf);
+    });
+    rx
+}
+
+/// Roda sem janela, com stdout e stderr separados. Passado o `limite`, mata a árvore do processo
+/// (`taskkill /T /F`) e devolve erro: um `claude mcp get` sem VPN ou um instalador travado não
+/// seguram o app.
+pub fn saida_com_limite(cmd: &mut Command, limite: Duration) -> Result<Saida> {
+    let mut child = no_window(
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .spawn()?;
+    let (out, err) = (ler_tudo(child.stdout.take()), ler_tudo(child.stderr.take()));
+    let fim = Instant::now() + limite;
+    let status = loop {
+        if let Some(s) = child.try_wait()? {
+            break s;
+        }
+        if Instant::now() >= fim {
+            kill_tree(&mut child);
+            bail!("demorou demais ({} s) e foi interrompido", limite.as_secs());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // neto segurando o pipe não trava: passado o GRACE, fica o que veio
+    let texto = |rx: Receiver<Vec<u8>>| {
+        String::from_utf8_lossy(&rx.recv_timeout(GRACE).unwrap_or_default()).into_owned()
+    };
+    Ok(Saida {
+        stdout: texto(out),
+        stderr: texto(err),
+        code: status.code().unwrap_or(-1),
+    })
+}
+
 /// `claude.exe` ou `claude.cmd` (npm) no PATH; senão o instalador nativo (`~/.local/bin`).
 pub fn find_claude(path_var: &OsStr, home: &Path) -> Option<PathBuf> {
     std::env::split_paths(path_var)
@@ -91,8 +214,11 @@ pub fn find_claude(path_var: &OsStr, home: &Path) -> Option<PathBuf> {
 
 /// `claude --version`; falha = Claude Code ausente (spec §7.2).
 pub fn check_claude(claude: &Path) -> Result<String> {
-    match no_window(Command::new(claude).arg("--version")).output() {
-        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
+    match saida_com_limite(
+        Command::new(claude).arg("--version"),
+        Duration::from_secs(20),
+    ) {
+        Ok(o) if o.code == 0 => Ok(o.stdout.trim().to_string()),
         _ => bail!(
             "Claude Code não instalado ou não encontrado ({}); instale e faça login com `claude`",
             claude.display()
@@ -359,7 +485,8 @@ impl ClaudeAgent {
                 .stderr(Stdio::piped()),
         )
         .spawn()
-        .with_context(|| format!("falha ao iniciar o Claude Code ({})", self.claude.display()))?;
+        .with_context(|| format!("falha ao iniciar o Claude Code ({})", self.claude.display()))
+        .context(Falha::NaoAbriu)?;
 
         let (tx, rx) = channel::<String>();
         let stdout = child
@@ -421,14 +548,11 @@ impl ClaudeAgent {
             }
             if self.cancel.load(Ordering::Relaxed) {
                 kill_tree(&mut child);
-                bail!("geração cancelada");
+                return Err(Cancelada.into());
             }
             if Instant::now() >= deadline {
                 kill_tree(&mut child);
-                bail!(
-                    "o Claude Code passou do tempo limite ({} s); geração interrompida",
-                    self.timeout.as_secs()
-                );
+                return Err(Falha::Demorou(self.timeout.as_secs()).into());
             }
         }
         // sobrou processo (neto segurando o pipe, claude lento para sair): mata a árvore, que também espera
@@ -475,11 +599,17 @@ fn stamp() -> u128 {
 /// Move perguntas.json/respostas.json para logs/ (histórico), se existirem.
 fn arquivar(dir: &Path) {
     let s = stamp();
-    for (f, prefixo) in [(PERGUNTAS, "perguntas"), (RESPOSTAS, "respostas")] {
-        let from = dir.join(f);
-        if from.is_file() {
-            let _ = std::fs::rename(&from, dir.join("logs").join(format!("{prefixo}-{s}.json")));
-        }
+    for f in [PERGUNTAS, RESPOSTAS] {
+        mover_para_logs(dir, f, s);
+    }
+}
+
+/// `perguntas.json` vira `logs/perguntas-<s>.json`; arquivo ausente não é erro.
+fn mover_para_logs(dir: &Path, arquivo: &str, s: u128) {
+    let from = dir.join(arquivo);
+    if from.is_file() {
+        let nome = arquivo.trim_end_matches(".json");
+        let _ = std::fs::rename(&from, dir.join("logs").join(format!("{nome}-{s}.json")));
     }
 }
 
@@ -503,7 +633,7 @@ fn ler_resultado(dir: &Path, bytes: &[u8]) -> Result<AgentOutcome> {
     };
     match r.fase {
         PopFase::ErroAmbiente => Err(AmbienteFaltando(mensagem()).into()),
-        PopFase::Erro => bail!(mensagem()),
+        PopFase::Erro => Err(Falha::Aviso(mensagem()).into()),
         PopFase::Rascunho | PopFase::Publicado | PopFase::EdicaoPronta | PopFase::Aplicado => {
             std::fs::write(dir.join("pop.json"), bytes).context("falha ao gravar pop.json")?;
             Ok(AgentOutcome::Pronto(r))
@@ -511,8 +641,9 @@ fn ler_resultado(dir: &Path, bytes: &[u8]) -> Result<AgentOutcome> {
     }
 }
 
-/// result.json → Pronto; perguntas.json novo → Perguntas (com sessão e modo); senão, erro.
-fn concluir(dir: &Path, modo: &str, e: Exec, pode_perguntar: bool) -> Result<AgentOutcome> {
+/// result.json → Pronto; perguntas.json novo → Perguntas (com sessão, modo e `rodada`, a
+/// contagem desta execução); senão, erro.
+fn concluir(dir: &Path, modo: &str, e: Exec, rodada: u32) -> Result<AgentOutcome> {
     if (e.is_error || e.text.is_none())
         && (is_login_error(e.text.as_deref().unwrap_or("")) || is_login_error(&e.stderr))
     {
@@ -541,9 +672,9 @@ fn concluir(dir: &Path, modo: &str, e: Exec, pode_perguntar: bool) -> Result<Age
     let Ok(b) = std::fs::read(dir.join(PERGUNTAS)) else {
         bail!("a skill terminou sem gravar result.json: {text}");
     };
-    if !pode_perguntar {
+    if rodada > MAX_RODADAS {
         arquivar(dir);
-        bail!("a IA fez novas perguntas depois das respostas; gere de novo");
+        return Err(Falha::Aviso(PERGUNTAS_DEMAIS.into()).into());
     }
     let mut p: Perguntas = match serde_json::from_slice(&b) {
         Ok(p) => p,
@@ -558,8 +689,12 @@ fn concluir(dir: &Path, modo: &str, e: Exec, pode_perguntar: bool) -> Result<Age
     }
     p.session_id = e.session;
     p.modo = Some(modo.to_string());
+    p.rodada = rodada;
     std::fs::write(dir.join(PERGUNTAS), serde_json::to_vec_pretty(&p)?)
         .context("falha ao gravar perguntas.json")?;
+    // as respostas da rodada anterior já estão em conversa.jsonl; sem elas a sessão volta a
+    // esperar respostas
+    mover_para_logs(dir, RESPOSTAS, stamp());
     Ok(AgentOutcome::Perguntas(p))
 }
 
@@ -571,28 +706,45 @@ impl PopAgent for ClaudeAgent {
         progress: &mut dyn FnMut(&str),
     ) -> PortResult<AgentOutcome> {
         let dir = long_dir(dir);
-        let dir = dir.as_path();
+        self.rodar(&dir, acao, progress)
+            .map_err(|e| simplificar(&dir, e))
+    }
+
+    fn continuar(&self, dir: &Path, progress: &mut dyn FnMut(&str)) -> PortResult<AgentOutcome> {
+        let dir = long_dir(dir);
+        self.continuar_em(&dir, progress)
+            .map_err(|e| simplificar(&dir, e))
+    }
+}
+
+impl ClaudeAgent {
+    fn rodar(
+        &self,
+        dir: &Path,
+        acao: PopAcao,
+        progress: &mut dyn FnMut(&str),
+    ) -> Result<AgentOutcome> {
         if self.cancel.load(Ordering::Relaxed) {
-            bail!("geração cancelada");
+            return Err(Cancelada.into());
         }
         remover_result(dir)?;
         std::fs::create_dir_all(dir.join("logs")).context("falha ao criar logs/")?;
         arquivar(dir); // perguntas de uma rodada anterior não valem para esta
         let e = self.exec(dir, &prompt_of(acao), None, progress)?;
-        concluir(dir, acao.as_str(), e, true)
+        concluir(dir, acao.as_str(), e, 1)
     }
 
-    fn continuar(&self, dir: &Path, progress: &mut dyn FnMut(&str)) -> PortResult<AgentOutcome> {
-        let dir = long_dir(dir);
-        let dir = dir.as_path();
-        if self.cancel.load(Ordering::Relaxed) {
-            bail!("geração cancelada");
-        }
+    fn continuar_em(&self, dir: &Path, progress: &mut dyn FnMut(&str)) -> Result<AgentOutcome> {
         let bytes = std::fs::read(dir.join(PERGUNTAS)).context("não há perguntas pendentes")?;
         let p: Perguntas = serde_json::from_slice(&bytes).context("perguntas.json inválido")?;
         let modo = p.modo.clone().unwrap_or_else(|| "criar".into());
         let acao = PopAcao::from_str(&modo).unwrap_or(PopAcao::Criar);
+        // perguntas.json de antes da contagem conta como a 1ª rodada
+        let rodada = p.rodada.max(1) + 1;
         let r = (|| {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err(Cancelada.into());
+            }
             remover_result(dir)?;
             std::fs::create_dir_all(dir.join("logs")).context("falha ao criar logs/")?;
             // as perguntas já foram lidas; um perguntas.json depois disto é pergunta nova
@@ -610,16 +762,23 @@ impl PopAgent for ClaudeAgent {
                     && !is_login_error(e.text.as_deref().unwrap_or(""))
                     && !is_login_error(&e.stderr);
                 if !falhou_resume {
-                    return concluir(dir, &modo, e, false);
+                    return concluir(dir, &modo, e, rodada);
                 }
             }
             // sem sessão ou resume recusado: do zero, no mesmo modo; a skill lê respostas.json
             let e = self.exec(dir, &prompt_of(acao), None, progress)?;
-            concluir(dir, &modo, e, false)
+            concluir(dir, &modo, e, rodada)
         })();
-        // falhou com as respostas ainda lá: as perguntas voltam e "Tentar de novo" responde de novo
-        if r.is_err() && !dir.join(PERGUNTAS).exists() && dir.join(RESPOSTAS).exists() {
-            let _ = std::fs::write(dir.join(PERGUNTAS), &bytes);
+        if let Err(err) = &r {
+            // falhou com as respostas ainda lá: as perguntas voltam e "Tentar de novo" responde de novo
+            if !dir.join(PERGUNTAS).exists() && dir.join(RESPOSTAS).exists() {
+                let _ = std::fs::write(dir.join(PERGUNTAS), &bytes);
+            }
+            // cancelado: a sessão volta a esperar respostas (as dadas ficam no histórico)
+            if err.downcast_ref::<Cancelada>().is_some() {
+                let _ = std::fs::create_dir_all(dir.join("logs"));
+                mover_para_logs(dir, RESPOSTAS, stamp());
+            }
         }
         r
     }

@@ -12,7 +12,8 @@ pub struct Pergunta {
     pub multipla: bool,
 }
 
-/// `perguntas.json`: escrito pela skill; `session_id` e `modo` são acrescentados pelo agente.
+/// `perguntas.json`: escrito pela skill; `session_id`, `modo` e `rodada` são acrescentados pelo
+/// agente.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Perguntas {
     pub perguntas: Vec<Pergunta>,
@@ -20,6 +21,9 @@ pub struct Perguntas {
     pub session_id: Option<String>,
     #[serde(default)]
     pub modo: Option<String>,
+    /// Quantas rodadas de perguntas esta execução já fez (1 na primeira); o agente limita.
+    #[serde(default)]
+    pub rodada: u32,
 }
 
 impl Perguntas {

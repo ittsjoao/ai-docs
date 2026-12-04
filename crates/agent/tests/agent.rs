@@ -3,11 +3,11 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use screenmanual_agent::{
-    check_claude, install_skill_dir, AmbienteFaltando, ClaudeAgent, LoginRequired, MCP_CONFIG,
-    SKILL_FILES, SKILL_MD,
+    check_claude, install_skill_dir, saida_com_limite, AmbienteFaltando, ClaudeAgent,
+    LoginRequired, MCP_CONFIG, SKILL_FILES, SKILL_MD,
 };
 use screenmanual_core::domain::{PopAcao, PopFase, PopResult};
-use screenmanual_core::ports::{AgentOutcome, PopAgent};
+use screenmanual_core::ports::{AgentOutcome, Cancelada, PopAgent};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake_claude");
 const STALE: &str = r#"{"fase":"rascunho","url":"velho"}"#;
@@ -115,6 +115,10 @@ fn gerar_runs_claude_in_the_session_and_reads_result_json() {
         .contains(r#""type":"result""#));
 }
 
+fn log_de_erros(dir: &Path) -> String {
+    std::fs::read_to_string(dir.join("logs").join("erros.log")).unwrap_or_default()
+}
+
 #[test]
 fn missing_result_json_is_an_error_and_the_stale_one_is_gone() {
     let dir = session("noresult", "noresult");
@@ -123,9 +127,11 @@ fn missing_result_json_is_an_error_and_the_stale_one_is_gone() {
         .0
         .unwrap_err()
         .to_string();
+    assert_eq!(err, "A IA não terminou o POP. Tente de novo.");
+    let log = log_de_erros(&dir);
     assert!(
-        err.contains("sem gravar result.json") && err.contains("OUTLINE_API_TOKEN inválido"),
-        "{err}"
+        log.contains("sem gravar result.json") && log.contains("OUTLINE_API_TOKEN inválido"),
+        "o detalhe técnico fica no log: {log}"
     );
     assert!(
         !dir.join("result.json").exists(),
@@ -139,6 +145,61 @@ fn login_errors_are_typed_for_the_ui() {
         .0
         .unwrap_err();
     assert!(err.downcast_ref::<LoginRequired>().is_some(), "{err}");
+    assert_eq!(
+        err.to_string(),
+        "Sua sessão do Claude expirou. Clique em Fazer login."
+    );
+}
+
+/// O que chega ao funcionário nunca traz nome de arquivo, programa, caminho nem código.
+fn frase_simples(m: &str) {
+    for proibido in [
+        "json",
+        ".exe",
+        "\\",
+        "claude",
+        "skill",
+        "MCP",
+        "exit code",
+        "stderr",
+    ] {
+        assert!(!m.contains(proibido), "{proibido:?} em {m:?}");
+    }
+}
+
+#[test]
+fn erros_viram_frases_simples_e_o_detalhe_vai_para_o_log() {
+    for modo in [
+        "noresult",
+        "sempre_falha",
+        "login",
+        "erro_skill",
+        "erro_ambiente",
+    ] {
+        let dir = session(&format!("frase-{modo}"), modo);
+        let err = run(&agent(), &dir, PopAcao::Criar).0.unwrap_err();
+        frase_simples(&format!("{err:#}"));
+        assert!(!log_de_erros(&dir).is_empty(), "{modo}: sem log");
+    }
+
+    let mut a = agent();
+    a.timeout = Duration::from_secs(1);
+    let err = run(&a, &session("frase-timeout", "sleep"), PopAcao::Criar)
+        .0
+        .unwrap_err();
+    assert_eq!(format!("{err:#}"), "A IA demorou demais. Tente de novo.");
+
+    // não abriu: ambiente faltando, para a UI reabrir a configuração inicial
+    let mut a = agent();
+    a.claude = PathBuf::from(r"C:\nao-existe\claude.exe");
+    let dir = session("frase-spawn", "ok");
+    let err = run(&a, &dir, PopAcao::Criar).0.unwrap_err();
+    assert!(err.downcast_ref::<AmbienteFaltando>().is_some(), "{err}");
+    assert_eq!(
+        format!("{err:#}"),
+        "Não consegui abrir o Claude. Refaça a configuração inicial."
+    );
+    assert!(log_de_erros(&dir).contains("nao-existe"));
 }
 
 #[test]
@@ -150,7 +211,7 @@ fn timeout_kills_claude() {
         .0
         .unwrap_err()
         .to_string();
-    assert!(err.contains("tempo limite"), "{err}");
+    assert!(err.contains("demorou demais"), "{err}");
     assert!(started.elapsed() < Duration::from_secs(20));
 }
 
@@ -161,8 +222,8 @@ fn cancel_set_before_run_cancels_without_starting_claude() {
     let dir = session("precancel", "sleep");
     std::fs::write(dir.join("result.json"), STALE).unwrap();
     let started = Instant::now();
-    let err = run(&a, &dir, PopAcao::Criar).0.unwrap_err().to_string();
-    assert!(err.contains("cancelada"), "{err}");
+    let err = run(&a, &dir, PopAcao::Criar).0.unwrap_err();
+    assert!(err.downcast_ref::<Cancelada>().is_some(), "{err}");
     assert!(started.elapsed() < Duration::from_secs(2));
     assert!(
         !dir.join("logs").exists(),
@@ -182,9 +243,8 @@ fn cancel_kills_claude() {
     let started = Instant::now();
     let err = run(&a, &session("cancel", "sleep"), PopAcao::Criar)
         .0
-        .unwrap_err()
-        .to_string();
-    assert!(err.contains("cancelada"), "{err}");
+        .unwrap_err();
+    assert!(err.downcast_ref::<Cancelada>().is_some(), "{err}");
     assert!(started.elapsed() < Duration::from_secs(20));
 }
 
@@ -213,6 +273,24 @@ fn check_claude_reports_the_version_or_a_missing_install() {
         .unwrap_err()
         .to_string();
     assert!(err.contains("não instalado"), "{err}");
+}
+
+#[test]
+fn comando_que_passa_do_limite_e_morto() {
+    let ok = saida_com_limite(
+        std::process::Command::new(FAKE).arg("--version"),
+        Duration::from_secs(20),
+    )
+    .unwrap();
+    assert_eq!((ok.stdout.trim(), ok.code), ("9.9.9 (Claude Code)", 0));
+    let started = Instant::now();
+    let err = saida_com_limite(
+        std::process::Command::new(FAKE).arg("--hold"),
+        Duration::from_secs(1),
+    )
+    .unwrap_err();
+    assert!(err.to_string().contains("demorou demais"), "{err}");
+    assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 fn args_vistos(dir: &Path) -> Vec<String> {
@@ -292,20 +370,67 @@ fn resume_que_falha_roda_do_zero() {
 }
 
 #[test]
-fn perguntar_de_novo_depois_das_respostas_e_erro() {
+fn perguntar_de_novo_depois_das_respostas_abre_outra_rodada() {
     let dir = session("de-novo", "pergunta_de_novo");
-    std::fs::write(dir.join("perguntas.json"), r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"criar"}"#).unwrap();
+    std::fs::write(dir.join("perguntas.json"), r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"editar","rodada":1}"#).unwrap();
+    std::fs::write(dir.join("respostas.json"), r#"{"pular":true}"#).unwrap();
+    let AgentOutcome::Perguntas(p) = agent().continuar(&dir, &mut |_| {}).unwrap() else {
+        panic!("esperava a 2ª rodada de perguntas")
+    };
+    assert_eq!(p.perguntas[0].id, "q2");
+    let salvo: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("perguntas.json")).unwrap())
+            .unwrap();
+    assert_eq!(
+        (
+            salvo["session_id"].as_str(),
+            salvo["modo"].as_str(),
+            salvo["rodada"].as_u64()
+        ),
+        (Some("sess-2"), Some("editar"), Some(2)),
+        "a sessão nova vale para o próximo --resume"
+    );
+    assert!(
+        !dir.join("respostas.json").exists(),
+        "as respostas da rodada anterior vão para o histórico: a sessão fica esperando respostas"
+    );
+}
+
+#[test]
+fn perguntas_demais_viram_erro_simples() {
+    let dir = session("demais", "pergunta_de_novo");
+    std::fs::write(dir.join("perguntas.json"), r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"criar","rodada":10}"#).unwrap();
     std::fs::write(dir.join("respostas.json"), r#"{"pular":true}"#).unwrap();
     let e = agent().continuar(&dir, &mut |_| {}).unwrap_err();
-    assert!(
-        e.to_string()
-            .contains("novas perguntas depois das respostas"),
-        "{e}"
+    assert_eq!(
+        e.to_string(),
+        "A IA fez perguntas demais. Tente refazer o POP."
     );
     assert!(
         !dir.join("perguntas.json").exists(),
         "não fica em aguardando para sempre"
     );
+}
+
+#[test]
+fn cancelar_no_meio_do_continuar_volta_a_esperar_respostas() {
+    let a = agent();
+    let cancel = a.cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_secs(1));
+        cancel.store(true, Ordering::Relaxed);
+    });
+    let dir = session("cancel-meio", "sleep");
+    let perguntas = r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"criar"}"#;
+    std::fs::write(dir.join("perguntas.json"), perguntas).unwrap();
+    std::fs::write(dir.join("respostas.json"), r#"{"pular":true}"#).unwrap();
+    let e = a.continuar(&dir, &mut |_| {}).unwrap_err();
+    assert!(e.downcast_ref::<Cancelada>().is_some(), "{e}");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("perguntas.json")).unwrap(),
+        perguntas
+    );
+    assert!(!dir.join("respostas.json").exists());
 }
 
 #[test]
@@ -401,9 +526,14 @@ fn cancelar_antes_do_continuar_mantem_as_perguntas() {
         r#"{"perguntas":[],"modo":"criar"}"#,
     )
     .unwrap();
+    std::fs::write(dir.join("respostas.json"), r#"{"pular":true}"#).unwrap();
     let e = a.continuar(&dir, &mut |_| {}).unwrap_err();
-    assert!(e.to_string().contains("cancelada"), "{e}");
+    assert!(e.downcast_ref::<Cancelada>().is_some(), "{e}");
     assert!(dir.join("perguntas.json").exists());
+    assert!(
+        !dir.join("respostas.json").exists(),
+        "volta a esperar respostas"
+    );
 }
 
 const POP_BOM: &str = r#"{"fase":"rascunho","doc_id":"a","url":"https://wiki.x/doc/a"}"#;
