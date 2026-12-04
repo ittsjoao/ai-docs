@@ -9,7 +9,10 @@ use std::time::Duration;
 use fakes::*;
 use screenmanual_app::*;
 use screenmanual_core::commands::CommandError;
-use screenmanual_core::domain::{Respostas, SessionStatus, SkillStatus};
+use screenmanual_core::domain::{
+    Escopo, NovaGravacao, PopAcao, PopFase, PopResult, PopTipo, Respostas, SessionStatus,
+    SkillStatus,
+};
 use screenmanual_core::ports::{AgentOutcome, SessionStore};
 use screenmanual_settings::AppConfig;
 
@@ -25,16 +28,11 @@ fn temp(nome: &str) -> PathBuf {
     dir
 }
 
-/// App sobre fakes, com Outline configurado e token "tok"; os eventos caem no `Receiver`.
+/// App sobre fakes; os eventos caem no `Receiver`.
 fn app(nome: &str) -> (Arc<App<FakeDeps>>, Receiver<Evento>) {
     let root = temp(nome);
     let config_file = root.join("config.json");
-    AppConfig {
-        outline_url: "http://wiki".into(),
-        ..AppConfig::default()
-    }
-    .save(&config_file)
-    .unwrap();
+    AppConfig::default().save(&config_file).unwrap();
     let (tx, rx) = channel();
     let tx = Mutex::new(tx);
     let app = App::new(
@@ -55,25 +53,48 @@ fn status(app: &App<FakeDeps>, id: &str) -> SessionStatus {
     app.detalhe(id).unwrap().resumo.status
 }
 
-/// Grava e para: a sessão sai processada (`pronta`).
-fn pronta(app: &App<FakeDeps>, titulo: &str) -> String {
-    app.gravar(titulo, QUANDO).unwrap();
+fn nova(titulo: &str) -> NovaGravacao {
+    NovaGravacao {
+        titulo: titulo.into(),
+        tipo: PopTipo::Criar,
+        alvo: None,
+        escopo: Escopo::Inteiro,
+        o_que_mudou: None,
+    }
+}
+
+/// Grava e para: a sessão sai processada e com o rascunho do POP.
+fn rascunho(app: &App<FakeDeps>, titulo: &str) -> String {
+    app.gravar(&nova(titulo), QUANDO).unwrap();
     app.parar().unwrap()
 }
 
+fn pop(fase: PopFase) -> PopResult {
+    PopResult {
+        fase,
+        doc_id: Some("doc".into()),
+        url: Some("http://w/d".into()),
+        codigo: Some("FIS-33".into()),
+        titulo: None,
+        departamento: None,
+        pdf: None,
+        mensagem: None,
+    }
+}
+
 #[test]
-fn grava_pausa_marca_e_para_ate_pronta() {
+fn grava_pausa_marca_e_para_ate_o_rascunho() {
     let (app, rx) = app("grava");
-    let id = app.gravar("Emitir NFS-e", QUANDO).unwrap();
+    let id = app.gravar(&nova("Emitir NFS-e"), QUANDO).unwrap();
     assert_eq!(id, "2026-10-05_1430_emitir-nfs-e");
     assert_eq!(status(&app, &id), SessionStatus::Recording);
+    assert_eq!(app.registro(&id).unwrap(), vec![]);
     assert_eq!(app.pausar().unwrap(), EstadoGravacao::Pausado);
     assert_eq!(app.marcar().unwrap_err().kind, "estado_invalido");
     assert_eq!(app.pausar().unwrap(), EstadoGravacao::Gravando);
     app.marcar().unwrap();
     assert_eq!(app.parar().unwrap(), id);
-    assert_eq!(status(&app, &id), SessionStatus::Ready);
-    assert_eq!(app.detalhe(&id).unwrap().candidatos, Some(0));
+    assert_eq!(status(&app, &id), SessionStatus::Draft);
     assert_eq!(
         *app.deps().recorder.chamadas.lock().unwrap(),
         ["pause", "resume", "marker"]
@@ -91,46 +112,104 @@ fn grava_pausa_marca_e_para_ate_pronta() {
     });
     let montando =
         pos(&|e| matches!(e, Evento::Progresso { texto, .. } if texto == "montando os passos"));
-    let fim = pos(&|e| matches!(e, Evento::Fim { erro: None, .. }));
+    let lendo = pos(&|e| matches!(e, Evento::Progresso { texto, .. } if texto == "lendo"));
+    let fim = pos(&|e| {
+        matches!(
+            e,
+            Evento::Fim {
+                acao: Acao::Gerar,
+                pop: Some(_),
+                erro: None,
+                ..
+            }
+        )
+    });
     assert!(
-        parado < montando && montando < fim && fim < usize::MAX,
+        parado < montando && montando < lendo && lendo < fim && fim < usize::MAX,
         "{ev:?}"
     );
+    assert_eq!(
+        ev.iter()
+            .filter(|e| matches!(e, Evento::Fim { .. }))
+            .count(),
+        1,
+        "processar e gerar notificam uma vez só: {ev:?}"
+    );
+}
+
+#[test]
+fn parar_processa_e_gera_em_seguida() {
+    let (app, _rx) = app("parar-gera");
+    let id = rascunho(&app, "Emitir NFS-e");
+    assert!(app.deps().store.dir(&id).join("candidates.json").is_file());
+    assert_eq!(app.deps().acoes(), vec![PopAcao::Criar]);
+    let d = app.detalhe(&id).unwrap();
+    assert_eq!(d.resumo.status, SessionStatus::Draft);
+    assert_eq!(d.candidatos, Some(0));
+    assert_eq!(d.pop.unwrap().fase, PopFase::Rascunho);
+    assert_eq!(d.resumo.codigo.as_deref(), Some("FIS-33"));
+    assert!(app.texto_pop(&id).unwrap().unwrap().contains("DESCRIÇÃO"));
+    assert!(!app.ocupado());
+    assert_eq!(app.inicio().unwrap().gerando, None);
+}
+
+#[test]
+fn parar_em_editar_gera_com_editar() {
+    let (app, _rx) = app("parar-editar");
+    let pedido = NovaGravacao {
+        tipo: PopTipo::Editar,
+        alvo: Some("FIS-33".into()),
+        escopo: Escopo::Parte,
+        o_que_mudou: Some("o botão mudou de lugar".into()),
+        ..nova("Emitir NFS-e")
+    };
+    app.gravar(&pedido, QUANDO).unwrap();
+    let id = app.parar().unwrap();
+    assert_eq!(app.deps().acoes(), vec![PopAcao::Editar]);
+    let d = app.detalhe(&id).unwrap();
+    assert_eq!(d.resumo.status, SessionStatus::EditReady);
+    assert_eq!(d.resumo.tipo, PopTipo::Editar);
+    assert_eq!(
+        (d.alvo.as_deref(), d.escopo, d.o_que_mudou.as_deref()),
+        (
+            Some("FIS-33"),
+            Some(Escopo::Parte),
+            Some("o botão mudou de lugar")
+        )
+    );
+}
+
+#[test]
+fn gravar_pedido_incompleto_e_recusado_antes_de_gravar() {
+    let (app, _rx) = app("gravar-incompleto");
+    let pedido = NovaGravacao {
+        tipo: PopTipo::Editar,
+        alvo: Some("FIS-33".into()),
+        escopo: Escopo::Parte,
+        o_que_mudou: None,
+        ..nova("Emitir NFS-e")
+    };
+    assert_eq!(
+        app.gravar(&pedido, QUANDO).unwrap_err().kind,
+        "estado_invalido"
+    );
+    assert_eq!(
+        app.gravar(&nova("  "), QUANDO).unwrap_err().kind,
+        "estado_invalido"
+    );
+    assert!(app.sessoes().unwrap().is_empty());
+    assert!(!app.ocupado());
 }
 
 #[test]
 fn uma_gravacao_por_vez() {
     let (app, _rx) = app("ocupado");
-    app.gravar("A", QUANDO).unwrap();
+    app.gravar(&nova("A"), QUANDO).unwrap();
     assert!(app.ocupado());
-    assert_eq!(app.gravar("B", QUANDO).unwrap_err().kind, "ocupado");
+    assert_eq!(app.gravar(&nova("B"), QUANDO).unwrap_err().kind, "ocupado");
     app.parar().unwrap();
     assert!(!app.ocupado());
     assert_eq!(app.parar().unwrap_err().kind, "estado_invalido");
-    assert_eq!(
-        app.gravar("  ", QUANDO).unwrap_err().kind,
-        "estado_invalido"
-    );
-}
-
-#[test]
-fn conectar_outline_grava_token_e_url_so_se_der_certo() {
-    let (app, _rx) = app("conectar");
-    *app.deps().token.lock().unwrap() = None;
-    assert!(!app.inicio().unwrap().configurado);
-    assert!(app.conectar_outline("http://outro/", "ruim").is_err());
-    assert_eq!(*app.deps().token.lock().unwrap(), None);
-    assert_eq!(
-        app.conectar_outline("http://outro", "").unwrap_err().kind,
-        "estado_invalido"
-    );
-    let c = app.conectar_outline(" http://outro/ ", " novo ").unwrap();
-    assert_eq!(c[0].id, "col");
-    assert_eq!(app.deps().token.lock().unwrap().as_deref(), Some("novo"));
-    assert_eq!(app.config().unwrap().outline_url, "http://outro");
-    assert!(app.inicio().unwrap().configurado);
-    // token vazio = mantém o guardado
-    app.conectar_outline("http://outro", "").unwrap();
 }
 
 #[test]
@@ -147,29 +226,23 @@ fn skill_personalizada_aparece_no_inicio_e_volta_ao_padrao() {
 #[test]
 fn inicio_mostra_claude_ausente() {
     let (app, _rx) = app("inicio");
+    assert!(app.inicio().unwrap().configurado);
     *app.deps().claude.lock().unwrap() = Err("Claude Code não encontrado".into());
     let i = app.inicio().unwrap();
     assert_eq!(i.claude_versao, None);
     assert_eq!(i.claude_erro.as_deref(), Some("Claude Code não encontrado"));
+    assert!(!i.configurado);
     assert_eq!(i.gravacao, EstadoGravacao::Parado);
     assert_eq!(i.skill, SkillStatus::default());
 }
 
 #[test]
 fn erros_viram_kinds_que_a_ui_entende() {
-    let e = ApiError::from(CommandError::EditedManually {
-        local: 1,
-        remote: 2,
-    });
-    assert_eq!(
-        (e.kind, e.local, e.remote),
-        ("editado_manualmente", Some(1), Some(2))
-    );
     let login = || anyhow::Error::from(screenmanual_agent::LoginRequired);
     assert_eq!(ApiError::from(CommandError::Unknown(login())).kind, "login");
-    assert_eq!(ApiError::from(login()).kind, "login");
+    assert_eq!(ApiError::from(login().context("camada")).kind, "login");
     assert_eq!(
-        ApiError::from(CommandError::NoSteps).kind,
+        ApiError::from(CommandError::InvalidState("x")).kind,
         "estado_invalido"
     );
     let e = ApiError::from(anyhow::anyhow!("raiz").context("camada"));
@@ -182,52 +255,48 @@ fn erros_viram_kinds_que_a_ui_entende() {
 }
 
 #[test]
-fn processar_sessao_gravando_e_ocupado() {
-    let (app, _rx) = app("proc-gravando");
-    let id = app.gravar("A", QUANDO).unwrap();
-    assert_eq!(app.processar(&id).unwrap_err().kind, "ocupado");
-    assert_eq!(app.parar().unwrap(), id);
-    assert_eq!(status(&app, &id), SessionStatus::Ready);
+fn erro_de_ambiente_chega_como_kind_ambiente() {
+    let (app, _rx) = app("ambiente");
+    *app.deps().plano.lock().unwrap() = Plano::Ambiente;
+    let id = rascunho(&app, "Manual");
+    assert_eq!(status(&app, &id), SessionStatus::Error);
+    let e = app.gerar(&id).unwrap_err();
+    assert_eq!(
+        (e.kind, e.mensagem.as_str()),
+        ("ambiente", "A wiki da Auster não respondeu.")
+    );
+    // a fase `erro-ambiente` do result.json vira `CommandError::Ambiente` no core
+    let e = ApiError::from(CommandError::Ambiente("Instale o Python.".into()));
+    assert_eq!(
+        (e.kind, e.mensagem.as_str()),
+        ("ambiente", "Instale o Python.")
+    );
+    let cadeia = anyhow::Error::from(screenmanual_agent::AmbienteFaltando("VPN".into()))
+        .context("ao gerar o POP");
+    assert_eq!(
+        ApiError::from(CommandError::Unknown(cadeia)).kind,
+        "ambiente"
+    );
 }
 
 #[test]
-fn gera_e_mostra_os_avisos() {
-    let (app, rx) = app("gerar");
-    let id = pronta(&app, "Emitir NFS-e");
-    let r = app.gerar(&id, "col", None, false).unwrap();
-    assert_eq!(r.url().unwrap(), "http://wiki/doc/manual");
-    assert!(
-        !app.deps().store.dir(&id).join("instrucoes.txt").exists(),
-        "a instrução extra não existe mais"
-    );
-    let d = app.detalhe(&id).unwrap();
-    assert_eq!(d.resumo.status, SessionStatus::Draft);
-    assert_eq!(d.colecao.as_deref(), Some("col"));
-    assert_eq!(d.validacao[0].tipo, "aviso");
-    let ev = eventos(&rx);
-    assert!(ev
-        .iter()
-        .any(|e| matches!(e, Evento::Progresso { texto, .. } if texto == "lendo")));
-    assert!(ev.iter().any(|e| matches!(
-        e,
-        Evento::Fim {
-            acao: Acao::Gerar,
-            url: Some(_),
-            erro: None,
-            ..
-        }
-    )));
+fn processar_sessao_gravando_e_ocupado() {
+    let (app, _rx) = app("proc-gravando");
+    let id = app.gravar(&nova("A"), QUANDO).unwrap();
+    assert_eq!(app.processar(&id).unwrap_err().kind, "ocupado");
+    assert_eq!(app.parar().unwrap(), id);
+    assert_eq!(app.processar(&id).unwrap(), 0);
 }
 
 #[test]
 fn uma_geracao_por_vez_e_cancelar() {
     let (app, rx) = app("cancelar");
-    let a = pronta(&app, "Primeira");
-    let b = pronta(&app, "Segunda");
+    let a = rascunho(&app, "Primeira");
+    let b = rascunho(&app, "Segunda");
     eventos(&rx);
     *app.deps().plano.lock().unwrap() = Plano::EsperaCancelar;
     let (app2, a2) = (app.clone(), a.clone());
-    let t = std::thread::spawn(move || app2.gerar(&a2, "col", None, false));
+    let t = std::thread::spawn(move || app2.refazer(&a2));
     loop {
         if let Evento::Progresso { texto, .. } = rx
             .recv_timeout(Duration::from_secs(5))
@@ -241,11 +310,13 @@ fn uma_geracao_por_vez_e_cancelar() {
     assert_eq!(status(&app, &a), SessionStatus::Generating);
     assert_eq!(app.inicio().unwrap().gerando.as_deref(), Some(a.as_str()));
     assert!(app.ocupado());
-    let e = app.gerar(&b, "col", None, false).unwrap_err();
+    let e = app.gerar(&b).unwrap_err();
     assert_eq!(e.kind, "ocupado");
     assert!(e.mensagem.contains("Primeira"), "{}", e.mensagem);
-    assert_eq!(app.melhorar(&b, "x", false).unwrap_err().kind, "ocupado");
+    assert_eq!(app.ajustar(&b, "x").unwrap_err().kind, "ocupado");
+    assert_eq!(app.publicar(&b).unwrap_err().kind, "ocupado");
     assert_eq!(app.processar(&a).unwrap_err().kind, "ocupado");
+    assert_eq!(app.excluir(&a).unwrap_err().kind, "ocupado");
 
     app.cancelar();
     let e = t.join().unwrap().unwrap_err();
@@ -256,188 +327,201 @@ fn uma_geracao_por_vez_e_cancelar() {
 }
 
 #[test]
-fn melhoria_sobre_edicao_manual_pede_confirmacao() {
-    let (app, _rx) = app("d9");
-    let id = pronta(&app, "Manual");
-    app.gerar(&id, "col", None, false).unwrap();
-    app.deps().remota.store(2, Ordering::SeqCst);
-    let e = app.melhorar(&id, "troque o título", false).unwrap_err();
-    assert_eq!(
-        (e.kind, e.local, e.remote),
-        ("editado_manualmente", Some(1), Some(2))
-    );
-    let feedback = app.deps().store.dir(&id).join("feedback.jsonl");
-    assert!(!feedback.exists());
-    app.melhorar(&id, "troque o título", true).unwrap();
-    assert_eq!(
-        std::fs::read_to_string(&feedback).unwrap().lines().count(),
-        1
-    );
+fn parar_com_a_ia_ocupada_deixa_a_sessao_pronta() {
+    let (app, rx) = app("parar-ia-ocupada");
+    let a = rascunho(&app, "Primeira");
+    *app.deps().plano.lock().unwrap() = Plano::EsperaCancelar;
+    let (app2, a2) = (app.clone(), a.clone());
+    let t = std::thread::spawn(move || app2.gerar(&a2));
+    for _ in 0..500 {
+        if app.inicio().unwrap().gerando.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    eventos(&rx);
+    app.gravar(&nova("Segunda"), QUANDO).unwrap();
+    let b = app.parar().unwrap();
+    assert_eq!(status(&app, &b), SessionStatus::Ready);
+    assert!(eventos(&rx).iter().any(|e| matches!(
+        e,
+        Evento::Fim { id, acao: Acao::Gerar, erro: Some(m), .. } if *id == b && m.contains("Primeira")
+    )));
+    app.cancelar();
+    assert!(t.join().unwrap().is_err());
+    assert!(!app.ocupado());
 }
 
 #[test]
-fn gerar_sobrescrevendo_aceita_a_revisao_remota() {
-    let (app, _rx) = app("sobrescrever");
-    let id = pronta(&app, "Manual");
-    app.gerar(&id, "col", None, false).unwrap();
-    app.deps().remota.store(3, Ordering::SeqCst);
-    *app.deps().plano.lock().unwrap() = Plano::Editado;
-    let r = app.gerar(&id, "col", None, false).unwrap();
-    let AgentOutcome::Pronto(r) = r else {
+fn login_vira_kind_login() {
+    let (app, _rx) = app("login");
+    let id = rascunho(&app, "Manual");
+    *app.deps().plano.lock().unwrap() = Plano::Login;
+    assert_eq!(app.gerar(&id).unwrap_err().kind, "login");
+}
+
+#[test]
+fn publicar_duas_vezes_recusa_a_segunda() {
+    let (app, _rx) = app("publicar-duplo");
+    let id = rascunho(&app, "Manual");
+    *app.deps().plano.lock().unwrap() = Plano::Segura;
+    let (app2, id2) = (app.clone(), id.clone());
+    let t = std::thread::spawn(move || app2.publicar(&id2));
+    for _ in 0..500 {
+        if app.deps().acoes().len() == 2 {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(app.publicar(&id).unwrap_err().kind, "ocupado");
+    app.deps().portao.store(true, Ordering::SeqCst);
+    let AgentOutcome::Pronto(r) = t.join().unwrap().unwrap() else {
         panic!("esperava Pronto")
     };
-    assert_eq!(r.validacao[0].tipo, "editado_manualmente");
-    assert_eq!(*app.deps().revisao_vista.lock().unwrap(), Some(1));
-    *app.deps().plano.lock().unwrap() = Plano::Ok;
-    app.gerar(&id, "col", None, true).unwrap();
-    assert_eq!(*app.deps().revisao_vista.lock().unwrap(), Some(3));
-}
-
-#[test]
-fn login_colecao_e_credenciais() {
-    let (app, _rx) = app("login");
-    let id = pronta(&app, "Manual");
-    *app.deps().plano.lock().unwrap() = Plano::Login;
+    assert_eq!(r.fase, PopFase::Publicado);
     assert_eq!(
-        app.gerar(&id, "col", None, false).unwrap_err().kind,
-        "login"
+        app.deps().acoes(),
+        vec![PopAcao::Criar, PopAcao::Publicar],
+        "a skill publicou uma vez"
     );
-    assert_eq!(
-        app.gerar(&id, " ", None, false).unwrap_err().kind,
-        "estado_invalido"
-    );
-    *app.deps().token.lock().unwrap() = None;
-    assert_eq!(
-        app.gerar(&id, "col", None, false).unwrap_err().kind,
-        "estado_invalido"
-    );
-}
-
-#[test]
-fn aprovar_publica_o_rascunho() {
-    let (app, _rx) = app("aprovar");
-    let id = pronta(&app, "Manual");
-    assert_eq!(app.aprovar(&id).unwrap_err().kind, "estado_invalido");
-    app.gerar(&id, "col", None, false).unwrap();
-    app.aprovar(&id).unwrap();
     assert_eq!(status(&app, &id), SessionStatus::Published);
+}
+
+#[test]
+fn publicar_fora_de_rascunho_e_recusado() {
+    let (app, _rx) = app("publicar-fora");
+    // a geração falhou: não há POP
+    *app.deps().plano.lock().unwrap() = Plano::Login;
+    let sem_pop = rascunho(&app, "Sem POP");
+    *app.deps().plano.lock().unwrap() = Plano::Ok;
+    assert_eq!(app.publicar(&sem_pop).unwrap_err().kind, "estado_invalido");
+    // já publicado
+    let id = rascunho(&app, "Manual");
+    app.publicar(&id).unwrap();
+    assert_eq!(app.publicar(&id).unwrap_err().kind, "estado_invalido");
+    assert_eq!(app.refazer(&id).unwrap_err().kind, "estado_invalido");
+    assert_eq!(
+        app.deps()
+            .acoes()
+            .iter()
+            .filter(|a| **a == PopAcao::Publicar)
+            .count(),
+        1
+    );
+    assert_eq!(status(&app, &id), SessionStatus::Published);
+    assert!(!app.ocupado());
+}
+
+#[test]
+fn edicao_pronta_e_aplicada() {
+    let (app, _rx) = app("aplicar");
+    app.gravar(
+        &NovaGravacao {
+            tipo: PopTipo::Editar,
+            alvo: Some("FIS-33".into()),
+            ..nova("Manual")
+        },
+        QUANDO,
+    )
+    .unwrap();
+    let id = app.parar().unwrap();
+    let AgentOutcome::Pronto(r) = app.publicar(&id).unwrap() else {
+        panic!("esperava Pronto")
+    };
+    assert_eq!(r.fase, PopFase::Aplicado);
+    assert_eq!(app.deps().acoes().last(), Some(&PopAcao::Aplicar));
+}
+
+#[test]
+fn ajustar_roda_a_skill_e_notifica() {
+    let (app, rx) = app("ajustar");
+    let id = rascunho(&app, "Manual");
+    eventos(&rx);
+    assert_eq!(app.ajustar(&id, "  ").unwrap_err().kind, "estado_invalido");
+    assert!(eventos(&rx).is_empty(), "texto vazio não reserva a sessão");
+    app.ajustar(&id, "junte os passos 3 e 4").unwrap();
+    assert_eq!(app.deps().acoes().last(), Some(&PopAcao::Ajustar));
+    let ajustes = std::fs::read_to_string(app.deps().store.dir(&id).join("ajustes.jsonl")).unwrap();
+    assert!(ajustes.contains("junte os passos 3 e 4"));
+    assert!(eventos(&rx).iter().any(|e| matches!(
+        e,
+        Evento::Fim {
+            acao: Acao::Ajustar,
+            pop: Some(_),
+            erro: None,
+            ..
+        }
+    )));
+}
+
+#[test]
+fn refazer_gera_de_novo_do_zero() {
+    let (app, _rx) = app("refazer");
+    let id = rascunho(&app, "Manual");
+    app.ajustar(&id, "x").unwrap();
+    app.refazer(&id).unwrap();
+    assert!(!app.deps().store.dir(&id).join("ajustes.jsonl").exists());
+    assert_eq!(app.deps().acoes().last(), Some(&PopAcao::Criar));
+    assert_eq!(status(&app, &id), SessionStatus::Draft);
 }
 
 #[test]
 fn encerrar_para_a_gravacao_sem_processar() {
     let (app, _rx) = app("encerrar");
-    let id = app.gravar("Manual", QUANDO).unwrap();
+    let id = app.gravar(&nova("Manual"), QUANDO).unwrap();
     app.encerrar().unwrap();
     assert!(!app.ocupado());
     assert_eq!(status(&app, &id), SessionStatus::Stopped);
+    assert!(app.deps().acoes().is_empty());
     app.encerrar().unwrap(); // sem gravação: nada a fazer
 }
 
 #[test]
-fn aprovar_reserva_a_sessao_e_emite_fim() {
-    let (app, rx) = app("aprovar-reserva");
-    let id = pronta(&app, "Manual");
-    app.gerar(&id, "col", None, false).unwrap();
-    eventos(&rx);
-    app.aprovar(&id).unwrap();
-    let ev = eventos(&rx);
-    let sessoes = ev
-        .iter()
-        .filter(|e| matches!(e, Evento::Sessao { .. }))
-        .count();
-    assert_eq!(sessoes, 2, "reserva e liberação: {ev:?}");
-    assert!(
-        ev.iter().any(|e| matches!(
-            e,
-            Evento::Fim {
-                acao: Acao::Aprovar,
-                url: Some(_),
-                erro: None,
-                ..
-            }
-        )),
-        "{ev:?}"
-    );
-    assert_eq!(app.aprovar(&id).unwrap_err().kind, "estado_invalido");
-    assert!(
-        eventos(&rx).iter().any(|e| matches!(
-            e,
-            Evento::Fim {
-                acao: Acao::Aprovar,
-                erro: Some(_),
-                ..
-            }
-        )),
-        "a falha também notifica"
-    );
-}
-
-#[test]
-fn textos_da_notificacao() {
+fn notificacao_de_cada_fase() {
+    let t = |fase| texto_notificacao(Acao::Gerar, "NFS-e", Some(&pop(fase)), None);
     assert_eq!(
-        texto_notificacao(Acao::Aprovar, "NFS-e", Some("http://w/d"), None),
-        ("Manual publicado: NFS-e".into(), "http://w/d".into())
+        t(PopFase::Rascunho),
+        ("POP pronto para revisar: NFS-e".into(), "http://w/d".into())
     );
     assert_eq!(
-        texto_notificacao(Acao::Gerar, "NFS-e", Some("http://w/d"), None),
-        ("Manual pronto: NFS-e".into(), "http://w/d".into())
+        t(PopFase::EdicaoPronta),
+        (
+            "Alterações prontas para revisar: NFS-e".into(),
+            "http://w/d".into()
+        )
+    );
+    assert_eq!(
+        t(PopFase::Publicado),
+        ("POP publicado: NFS-e".into(), "http://w/d".into())
+    );
+    assert_eq!(
+        t(PopFase::Aplicado),
+        ("Alterações aplicadas: NFS-e".into(), "http://w/d".into())
+    );
+    assert_eq!(
+        texto_notificacao(Acao::Ajustar, "NFS-e", None, Some("A wiki não respondeu.")),
+        ("Falhou: NFS-e".into(), "A wiki não respondeu.".into())
+    );
+    assert_eq!(
+        texto_perguntas("NFS-e"),
+        (
+            "A IA tem perguntas: NFS-e".into(),
+            "Abra o Pops para responder.".into()
+        )
     );
     assert_eq!(
         texto_notificacao(Acao::Processar, "NFS-e", None, None),
         (
-            "Sessão processada: NFS-e".into(),
-            "pronta para gerar o manual".into()
+            "Gravação processada: NFS-e".into(),
+            "Pronta para gerar o POP.".into()
         )
     );
-    assert_eq!(
-        texto_notificacao(Acao::Melhorar, "NFS-e", None, Some("401")),
-        ("Falhou: NFS-e".into(), "401".into())
-    );
-}
-
-#[test]
-fn aprovar_sessao_ocupada_nao_toca_no_error_txt() {
-    let (app, _rx) = app("aprovar-ocupada");
-    let id = app.gravar("A", QUANDO).unwrap();
-    assert_eq!(app.aprovar(&id).unwrap_err().kind, "ocupado");
-    assert!(!app.deps().store.dir(&id).join("error.txt").exists());
-    app.parar().unwrap();
-    assert_eq!(status(&app, &id), SessionStatus::Ready);
-}
-
-#[test]
-fn id_invalido_e_recusado() {
-    let (app, _rx) = app("id-invalido");
-    let fora = format!("..{}x", char::from(92u8));
-    let e = app.gerar(&fora, "col", None, false).unwrap_err();
-    assert_eq!(
-        (e.kind, e.mensagem.as_str()),
-        ("estado_invalido", "sessão inválida")
-    );
-    assert_eq!(app.detalhe("C:").unwrap_err().kind, "estado_invalido");
-    assert_eq!(app.detalhe("a/b").unwrap_err().kind, "estado_invalido");
-    assert_eq!(app.detalhe("").unwrap_err().kind, "estado_invalido");
-    assert_eq!(
-        app.processar("..").unwrap_err().kind,
-        "estado_invalido"
-    );
-    assert_eq!(
-        app.melhorar("..", "x", false).unwrap_err().kind,
-        "estado_invalido"
-    );
-    assert_eq!(app.aprovar("..").unwrap_err().kind, "estado_invalido");
 }
 
 #[test]
 fn ocupado_vale_durante_o_processamento() {
     let root = temp("ocupado-proc");
     let config_file = root.join("config.json");
-    AppConfig {
-        outline_url: "http://wiki".into(),
-        ..AppConfig::default()
-    }
-    .save(&config_file)
-    .unwrap();
     let (tx, rx) = channel();
     let (go_tx, go_rx) = channel::<()>();
     let (tx, go_rx) = (Mutex::new(tx), Mutex::new(go_rx));
@@ -453,7 +537,7 @@ fn ocupado_vale_durante_o_processamento() {
             }
         }),
     ));
-    app.gravar("Ocupada", QUANDO).unwrap();
+    app.gravar(&nova("Ocupada"), QUANDO).unwrap();
     let app2 = app.clone();
     let t = std::thread::spawn(move || app2.parar());
     loop {
@@ -479,108 +563,78 @@ fn parar_sem_gravacao_nao_emite_nada() {
 }
 
 #[test]
-fn gerar_em_subpagina_grava_o_pai() {
-    let (app, _rx) = app("pai");
-    let id = pronta(&app, "Manual");
-    let arvore = app.documentos("col").unwrap();
-    assert_eq!(arvore[0].children[0].id, "filho");
-    app.gerar(&id, "col", Some("filho"), false).unwrap();
-    assert_eq!(app.detalhe(&id).unwrap().pai.as_deref(), Some("filho"));
-}
-
-#[test]
-fn pai_que_sumiu_do_outline_e_recusado() {
-    let (app, _rx) = app("pai-sumiu");
-    let id = pronta(&app, "Manual");
-    let e = app.gerar(&id, "col", Some("apagado"), false).unwrap_err();
+fn id_invalido_e_recusado() {
+    let (app, _rx) = app("id-invalido");
+    let fora = format!("..{}x", char::from(92u8));
+    let e = app.gerar(&fora).unwrap_err();
     assert_eq!(
         (e.kind, e.mensagem.as_str()),
-        (
+        ("estado_invalido", "sessão inválida")
+    );
+    assert_eq!(app.detalhe("C:").unwrap_err().kind, "estado_invalido");
+    assert_eq!(app.detalhe("a/b").unwrap_err().kind, "estado_invalido");
+    assert_eq!(app.detalhe("").unwrap_err().kind, "estado_invalido");
+    for r in [
+        app.processar("..").map(|_| ()),
+        app.ajustar("..", "x").map(|_| ()),
+        app.publicar("..").map(|_| ()),
+        app.refazer("..").map(|_| ()),
+        app.excluir(".."),
+        app.texto_pop("..").map(|_| ()),
+        app.registro("..").map(|_| ()),
+        app.print("..", "crops/c001.png").map(|_| ()),
+    ] {
+        assert_eq!(r.unwrap_err().kind, "estado_invalido");
+    }
+}
+
+#[test]
+fn print_recusa_caminho_fora_das_pastas() {
+    let (app, _rx) = app("print");
+    let id = rascunho(&app, "Manual");
+    let dir = app.deps().store.dir(&id);
+    for pasta in ["crops", "shots"] {
+        std::fs::create_dir_all(dir.join(pasta)).unwrap();
+        std::fs::write(dir.join(pasta).join("c001.png"), pasta).unwrap();
+        assert_eq!(
+            app.print(&id, &format!("{pasta}/c001.png")).unwrap(),
+            pasta.as_bytes()
+        );
+    }
+    for rel in [
+        "../session.json",
+        "pop.md",
+        "session.json",
+        "crops",
+        "crops/../session.json",
+        "crops/../../outra/session.json",
+        "/crops/c001.png",
+        r"C:\crops\c001.png",
+        r"crops\..\pop.md",
+        "",
+    ] {
+        assert_eq!(
+            app.print(&id, rel).unwrap_err().kind,
             "estado_invalido",
-            "o documento escolhido não existe mais no Outline"
-        )
-    );
-    assert_eq!(
-        status(&app, &id),
-        SessionStatus::Ready,
-        "não reservou a sessão"
-    );
-}
-
-/// PNG 1×1 válido.
-fn png() -> Vec<u8> {
-    let mut b = std::io::Cursor::new(Vec::new());
-    image::RgbImage::new(1, 1)
-        .write_to(&mut b, image::ImageFormat::Png)
-        .unwrap();
-    b.into_inner()
-}
-
-#[test]
-fn imagem_colada_entra_no_passo_e_republica() {
-    let (app, rx) = app("imagens");
-    let id = pronta(&app, "Manual");
-    app.gerar(&id, "col", None, false).unwrap();
-    let img = app.adicionar_imagem(&id, &png()).unwrap();
-    assert_eq!(img, "u001");
-    app.definir_imagem(&id, 1, Some(&img)).unwrap();
-    assert_eq!(app.passos(&id).unwrap()[0].imagem.as_deref(), Some("u001"));
-    assert!(app
-        .imagens(&id)
-        .unwrap()
-        .iter()
-        .any(|i| i.id == "u001" && i.origem == "operador"));
-    assert_eq!(
-        app.miniatura(&id, "u001").unwrap(),
-        std::fs::read(app.deps().store.dir(&id).join("crops/u001.png")).unwrap()
-    );
-    eventos(&rx);
-    app.republicar(&id, false).unwrap();
-    assert!(eventos(&rx).iter().any(|e| matches!(
-        e,
-        Evento::Fim {
-            acao: Acao::Republicar,
-            url: Some(_),
-            erro: None,
-            ..
-        }
-    )));
-}
-
-#[test]
-fn imagem_invalida_e_miniatura_estranha_sao_recusadas() {
-    let (app, _rx) = app("imagens-ruins");
-    let id = pronta(&app, "Manual");
-    app.gerar(&id, "col", None, false).unwrap();
-    let e = app.adicionar_imagem(&id, b"texto copiado").unwrap_err();
-    assert!(
-        e.mensagem.contains("não é uma imagem PNG ou JPEG"),
-        "{}",
-        e.mensagem
-    );
-    assert!(app.passos(&id).unwrap()[0].imagem.is_none());
-    assert_eq!(
-        app.miniatura(&id, "../session").unwrap_err().kind,
-        "estado_invalido"
-    );
-    assert_eq!(
-        app.miniatura(&id, "u009").unwrap_err().kind,
-        "estado_invalido"
-    );
+            "{rel}"
+        );
+    }
 }
 
 fn erp() -> Respostas {
     serde_json::from_str(r#"{"respostas":[{"id":"q1","escolhas":["ERP"]}]}"#).unwrap()
 }
 
+/// Grava e para com a IA perguntando: a sessão fica esperando respostas.
+fn com_perguntas(app: &App<FakeDeps>) -> String {
+    *app.deps().plano.lock().unwrap() = Plano::Perguntas;
+    rascunho(app, "Manual")
+}
+
 #[test]
 fn ia_pergunta_solta_a_trava_e_continua_com_as_respostas() {
     let (app, rx) = app("perguntas");
-    let id = pronta(&app, "Manual");
-    *app.deps().plano.lock().unwrap() = Plano::Perguntas;
-    eventos(&rx); // descarta o Fim do processar de `pronta`
-    let r = app.gerar(&id, "col", None, false).unwrap();
-    assert!(matches!(r, AgentOutcome::Perguntas(_)));
+    let id = com_perguntas(&app);
     assert_eq!(status(&app, &id), SessionStatus::Awaiting);
     assert_eq!(
         app.inicio().unwrap().gerando,
@@ -609,7 +663,7 @@ fn ia_pergunta_solta_a_trava_e_continua_com_as_respostas() {
         e,
         Evento::Fim {
             acao: Acao::Responder,
-            url: Some(_),
+            pop: Some(_),
             ..
         }
     )));
@@ -618,9 +672,7 @@ fn ia_pergunta_solta_a_trava_e_continua_com_as_respostas() {
 #[test]
 fn perguntas_sobrevivem_a_reinicio_do_app() {
     let (app, _rx) = app("perguntas-reinicio");
-    let id = pronta(&app, "Manual");
-    *app.deps().plano.lock().unwrap() = Plano::Perguntas;
-    app.gerar(&id, "col", None, false).unwrap();
+    let id = com_perguntas(&app);
     let root = app
         .deps()
         .store
@@ -646,9 +698,7 @@ fn perguntas_sobrevivem_a_reinicio_do_app() {
 #[test]
 fn responder_duas_vezes_ao_mesmo_tempo_da_ocupado() {
     let (app, _rx) = app("perguntas-duplo");
-    let id = pronta(&app, "Manual");
-    *app.deps().plano.lock().unwrap() = Plano::Perguntas;
-    app.gerar(&id, "col", None, false).unwrap();
+    let id = com_perguntas(&app);
     *app.deps().plano.lock().unwrap() = Plano::EsperaCancelar;
     let (a, i) = (app.clone(), id.clone());
     let t = std::thread::spawn(move || a.responder(&i, &erp()));
@@ -666,26 +716,25 @@ fn responder_duas_vezes_ao_mesmo_tempo_da_ocupado() {
 #[test]
 fn cancelar_perguntas_volta_a_pronta() {
     let (app, _rx) = app("perguntas-cancelar");
-    let id = pronta(&app, "Manual");
-    *app.deps().plano.lock().unwrap() = Plano::Perguntas;
-    app.gerar(&id, "col", None, false).unwrap();
+    let id = com_perguntas(&app);
     app.cancelar_perguntas(&id).unwrap();
     assert_eq!(status(&app, &id), SessionStatus::Ready);
+    assert_eq!(
+        app.cancelar_perguntas(&id).unwrap_err().kind,
+        "estado_invalido"
+    );
 }
 
 #[test]
-fn excluir_so_local_tira_a_sessao_da_lista() {
-    let (app, rx) = app("excluir-local");
-    let id = pronta(&app, "Manual");
-    app.gerar(&id, "col", None, false).unwrap();
+fn excluir_apaga_so_a_pasta() {
+    let (app, rx) = app("excluir");
+    let id = rascunho(&app, "Manual");
+    let acoes = app.deps().acoes();
     eventos(&rx);
-    app.excluir(&id, false).unwrap();
+    app.excluir(&id).unwrap();
     assert!(app.sessoes().unwrap().iter().all(|s| s.id != id));
     assert!(!app.deps().store.dir(&id).exists());
-    assert!(
-        app.deps().excluidos.lock().unwrap().is_empty(),
-        "o Outline não foi tocado"
-    );
+    assert_eq!(app.deps().acoes(), acoes, "a skill não rodou: nada na wiki");
     assert!(
         app.detalhe(&id).is_err(),
         "a UI recebe erro e limpa a seleção"
@@ -693,107 +742,14 @@ fn excluir_so_local_tira_a_sessao_da_lista() {
     assert!(eventos(&rx)
         .iter()
         .any(|e| matches!(e, Evento::Sessao { .. })));
-}
-
-#[test]
-fn excluir_com_outline_manda_o_documento_para_a_lixeira() {
-    let (app, _rx) = app("excluir-outline");
-    let id = pronta(&app, "Manual");
-    app.gerar(&id, "col", None, false).unwrap();
-    app.excluir(&id, true).unwrap();
-    assert_eq!(
-        *app.deps().excluidos.lock().unwrap(),
-        vec!["doc".to_string()]
-    );
-    assert!(!app.deps().store.dir(&id).exists());
-}
-
-#[test]
-fn excluir_com_outline_falhando_mantem_a_pasta() {
-    let (app, _rx) = app("excluir-falha");
-    let id = pronta(&app, "Manual");
-    app.gerar(&id, "col", None, false).unwrap();
-    app.deps().outline_falha.store(true, Ordering::SeqCst);
-    assert!(app.excluir(&id, true).is_err());
-    assert!(app.deps().store.dir(&id).exists());
-    assert_eq!(
-        status(&app, &id),
-        SessionStatus::Draft,
-        "a reserva foi solta"
-    );
+    assert!(!app.ocupado());
 }
 
 #[test]
 fn excluir_durante_gravacao_e_ocupado() {
     let (app, _rx) = app("excluir-ocupado");
-    let id = app.gravar("A", QUANDO).unwrap();
-    assert_eq!(app.excluir(&id, false).unwrap_err().kind, "ocupado");
+    let id = app.gravar(&nova("A"), QUANDO).unwrap();
+    assert_eq!(app.excluir(&id).unwrap_err().kind, "ocupado");
     assert!(app.deps().store.dir(&id).exists());
     app.parar().unwrap();
-    assert_eq!(
-        app.excluir("..", false).unwrap_err().kind,
-        "estado_invalido"
-    );
-}
-
-#[test]
-fn refazer_tudo_reprocessa_e_regera_no_mesmo_destino() {
-    let (app, rx) = app("refazer");
-    let id = pronta(&app, "Manual");
-    app.gerar(&id, "col", Some("filho"), false).unwrap();
-    assert!(app.deps().store.dir(&id).join("steps.json").exists());
-    eventos(&rx);
-    let r = app.refazer_tudo(&id, false).unwrap();
-    assert!(matches!(r, AgentOutcome::Pronto(_)));
-    assert_eq!(
-        *app.deps().steps_antes.lock().unwrap(),
-        Some(false),
-        "steps.json apagado antes de gerar"
-    );
-    let d = app.detalhe(&id).unwrap();
-    assert_eq!(
-        (d.colecao.as_deref(), d.pai.as_deref()),
-        (Some("col"), Some("filho"))
-    );
-    let ev = eventos(&rx);
-    assert!(
-        ev.iter()
-            .any(|e| matches!(e, Evento::Progresso { texto, .. } if texto == "montando os passos")),
-        "{ev:?}"
-    );
-    assert!(ev.iter().any(|e| matches!(
-        e,
-        Evento::Fim {
-            acao: Acao::Gerar,
-            url: Some(_),
-            ..
-        }
-    )));
-}
-
-#[test]
-fn refazer_tudo_sem_destino_e_recusado_sem_reservar() {
-    let (app, _rx) = app("refazer-sem-destino");
-    let id = pronta(&app, "Manual");
-    let e = app.refazer_tudo(&id, false).unwrap_err();
-    assert_eq!(
-        (e.kind, e.mensagem.as_str()),
-        ("estado_invalido", "escolha o destino em Gerar")
-    );
-    assert_eq!(status(&app, &id), SessionStatus::Ready);
-    assert_eq!(app.inicio().unwrap().gerando, None);
-}
-
-#[test]
-fn refazer_tudo_sem_publish_usa_o_destino_padrao() {
-    let (app, _rx) = app("refazer-padrao");
-    let mut cfg = app.config().unwrap();
-    cfg.colecao_padrao = Some("col".into());
-    app.salvar_config(&cfg).unwrap();
-    let id = pronta(&app, "Manual");
-    assert!(matches!(
-        app.refazer_tudo(&id, false).unwrap(),
-        AgentOutcome::Pronto(_)
-    ));
-    assert_eq!(app.detalhe(&id).unwrap().colecao.as_deref(), Some("col"));
 }

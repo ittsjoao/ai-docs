@@ -190,3 +190,33 @@ fn refazer_limpa_a_ia_e_gera_de_novo() {
     assert!(s.pop.is_none() && s.pop_md.is_none() && s.ajustes.is_empty());
     assert_eq!(acoes(&agent), vec![PopAcao::Criar]);
 }
+
+#[test]
+fn refazer_sem_candidatos_nao_apaga_nada() {
+    let store = sessao(PopTipo::Criar, Some(PopFase::Rascunho));
+    store.edit_sess("s1", |s| {
+        s.candidates = None;
+        s.pop_md = Some("antigo".into());
+    });
+    let agent = FakeAgent::ok();
+    let err = refazer_pop(&store, &agent, "s1", &mut |_| {}).unwrap_err();
+    assert!(matches!(err, CommandError::InvalidState(_)));
+    let s = store.get("s1");
+    assert!(s.pop.is_some() && s.pop_md.as_deref() == Some("antigo"));
+    assert!(acoes(&agent).is_empty());
+}
+
+#[test]
+fn refazer_pop_publicado_e_recusado() {
+    for fase in [PopFase::Publicado, PopFase::Aplicado] {
+        let store = sessao(PopTipo::Criar, Some(fase));
+        store.edit_sess("s1", |s| s.pop_md = Some("publicado".into()));
+        let agent = FakeAgent::ok();
+        let err = refazer_pop(&store, &agent, "s1", &mut |_| {}).unwrap_err();
+        assert!(matches!(err, CommandError::InvalidState(_)), "{fase:?}");
+        let s = store.get("s1");
+        assert_eq!(s.pop.map(|p| p.fase), Some(fase));
+        assert_eq!(s.pop_md.as_deref(), Some("publicado"));
+        assert!(acoes(&agent).is_empty());
+    }
+}

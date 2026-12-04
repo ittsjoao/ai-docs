@@ -100,13 +100,28 @@ pub fn publicar_pop<S: SessionStore, A: PopAgent>(
     executar(store, agent, id, acao, progress)
 }
 
-/// Descarta o que a IA produziu e gera de novo a partir da gravação.
+/// Descarta o que a IA produziu e gera de novo a partir da gravação. Confere tudo antes de
+/// apagar; POP já publicado fica como está (refazer reescreveria a página sem o "ok").
 pub fn refazer_pop<S: SessionStore, A: PopAgent>(
     store: &S,
     agent: &A,
     id: &str,
     progress: &mut dyn FnMut(&str),
 ) -> CommandResult<AgentOutcome> {
+    let facts = store.facts(id)?;
+    if !facts.has_candidates {
+        return Err(CommandError::InvalidState(
+            "processe a gravação antes de gerar o POP",
+        ));
+    }
+    if matches!(
+        facts.pop.map(|p| p.fase),
+        Some(PopFase::Publicado | PopFase::Aplicado)
+    ) {
+        return Err(CommandError::InvalidState(
+            "o POP já está publicado; para mudar, grave uma atualização",
+        ));
+    }
     store.clear_ia(id)?;
     gerar_pop(store, agent, id, progress)
 }

@@ -8,8 +8,7 @@ use screenmanual_agent::{check_claude, find_claude, install_skill_dir, ClaudeAge
 use screenmanual_app::Deps;
 use screenmanual_capture::WinRecorder;
 use screenmanual_core::domain::SkillStatus;
-use screenmanual_outline::Outline;
-use screenmanual_settings::{load_token, save_token, AppConfig, Paths};
+use screenmanual_settings::{AppConfig, Paths};
 use screenmanual_store::{FsStore, ImageCrops};
 
 pub struct RealDeps {
@@ -19,7 +18,7 @@ pub struct RealDeps {
     claude_exe: Option<PathBuf>,
     /// Versão, ou o motivo de o Claude Code não estar disponível.
     claude: Result<String, String>,
-    /// Pasta do pops-cli.exe: a mesma do executável do app (sidecar no plano 07).
+    /// Pasta do pops-cli.exe: a mesma do executável do app (resource do bundle).
     cli_dir: PathBuf,
     /// `%USERPROFILE%`, onde fica `.claude\skills\`.
     home: PathBuf,
@@ -28,7 +27,7 @@ pub struct RealDeps {
 }
 
 impl RealDeps {
-    /// Instala a skill e procura o Claude Code (spec §8, plano 05 "Para o plano 06").
+    /// Instala a skill e procura o Claude Code.
     pub fn new() -> Result<Self> {
         let paths = Paths::from_env()?;
         std::fs::create_dir_all(&paths.sessions)
@@ -70,7 +69,6 @@ impl Deps for RealDeps {
     type Store = FsStore;
     type Recorder = WinRecorder;
     type Imaging = ImageCrops;
-    type Wiki = Outline;
     type Agent = ClaudeAgent;
 
     fn store(&self) -> &FsStore {
@@ -85,12 +83,9 @@ impl Deps for RealDeps {
     fn claude(&self) -> Result<String, String> {
         self.claude.clone()
     }
-    fn wiki(&self, url: &str, token: &str) -> Result<Outline> {
-        Outline::new(url, token)
-    }
-    fn agent(&self, cfg: &AppConfig, token: &str, cancel: Arc<AtomicBool>) -> Result<ClaudeAgent> {
+    fn agent(&self, cfg: &AppConfig, cancel: Arc<AtomicBool>) -> Result<ClaudeAgent> {
         self.claude.as_ref().map_err(|e| anyhow!("{e}"))?;
-        // a cada geração: a edição ou a restauração da skill vale sem reiniciar o app
+        // a cada execução: a edição ou a restauração da skill vale sem reiniciar o app
         install_skill_dir(&self.home, &self.skill.content()?)?;
         let exe = self
             .claude_exe
@@ -102,21 +97,18 @@ impl Deps for RealDeps {
                 self.cli_dir.display()
             );
         }
+        // ponytail: sem `python` na config cai no do PATH; a configuração inicial grava o caminho
+        let python = cfg.python.as_deref().unwrap_or("python");
+        let skill_dir = self.home.join(".claude").join("skills").join("criar-pop");
         let mut agent = ClaudeAgent::new(
             exe,
             self.cli_dir.clone(),
-            &cfg.outline_url,
-            token,
+            PathBuf::from(python),
+            skill_dir,
             &cfg.modelo_claude,
         );
         agent.cancel = cancel;
         Ok(agent)
-    }
-    fn token(&self) -> Result<Option<String>> {
-        load_token()
-    }
-    fn save_token(&self, token: &str) -> Result<()> {
-        save_token(token)
     }
     fn skill_status(&self) -> SkillStatus {
         self.skill.status()

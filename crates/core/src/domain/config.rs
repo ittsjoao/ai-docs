@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BuildConfig {
-    pub lead_ms: u64,
     pub double_click_ms: u64,
     pub drag_px: i32,
     pub error_window_ms: u64,
@@ -19,7 +18,6 @@ pub struct BuildConfig {
 impl Default for BuildConfig {
     fn default() -> Self {
         Self {
-            lead_ms: 1500,
             double_click_ms: 500,
             drag_px: 10,
             error_window_ms: 5000,

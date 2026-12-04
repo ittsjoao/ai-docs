@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "screenManual",
+  "productName": "Pops",
   "version": "0.0.1",
-  "identifier": "com.b2list.screenmanual",
+  "identifier": "com.b2list.pops",
   "build": {
     "frontendDist": "ui"
   },
@@ -11,7 +11,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "screenManual",
+        "title": "Pops",
         "width": 1100,
         "height": 700,
         "minWidth": 860,

@@ -1,16 +1,16 @@
-//! Configuração do app: caminhos, config.json e token do Outline (spec §6.1.8, §8, D14).
+//! Configuração do app: caminhos e config.json (spec 2026-12-04 §8).
 use std::path::{Path, PathBuf};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{Context, Result};
 use screenmanual_core::domain::{BuildConfig, CaptureConfig};
 use serde::{Deserialize, Serialize};
 
-/// Onde o app guarda seus dados (spec §8).
+/// Onde o app guarda seus dados. Pastas novas: as sessões do screenManual ficam onde estão.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paths {
-    /// `%LOCALAPPDATA%\screenManual`: config.json, logs\
+    /// `%LOCALAPPDATA%\Pops`: config.json, logs\
     pub data: PathBuf,
-    /// `%USERPROFILE%\screenManual\sessions`
+    /// `%USERPROFILE%\Pops\sessions`
     pub sessions: PathBuf,
 }
 
@@ -18,10 +18,15 @@ impl Paths {
     pub fn from_env() -> Result<Self> {
         let local = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA não definida")?;
         let home = std::env::var_os("USERPROFILE").context("USERPROFILE não definida")?;
-        Ok(Self {
-            data: PathBuf::from(local).join("screenManual"),
-            sessions: PathBuf::from(home).join("screenManual").join("sessions"),
-        })
+        Ok(Self::new(Path::new(&local), Path::new(&home)))
+    }
+
+    /// `local` = `%LOCALAPPDATA%`, `home` = `%USERPROFILE%`.
+    pub fn new(local: &Path, home: &Path) -> Self {
+        Self {
+            data: local.join("Pops"),
+            sessions: home.join("Pops").join("sessions"),
+        }
     }
 
     pub fn config_file(&self) -> PathBuf {
@@ -32,8 +37,7 @@ impl Paths {
         self.data.join("logs")
     }
 
-    /// Cópia do `SKILL.md` da /criar-pop personalizado pelo operador (spec 2026-10-14 §3). Pasta
-    /// própria: a `skill\` antiga guarda a cópia da /gerar-manual, que seria recusada.
+    /// Cópia do `SKILL.md` da /criar-pop personalizado pelo operador (spec 2026-10-14 §3).
     pub fn skill_dir(&self) -> PathBuf {
         self.data.join("criar-pop")
     }
@@ -43,13 +47,10 @@ impl Paths {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppConfig {
-    /// Ex.: `https://wiki.auster.local`, sem barra final.
-    pub outline_url: String,
-    pub colecao_padrao: Option<String>,
-    /// Documento pai padrão dentro da coleção padrão.
-    pub documento_padrao: Option<String>,
     /// `--model` do `claude -p`; vazio = padrão da conta. Validação de 2026-10-04: o sonnet basta.
     pub modelo_claude: String,
+    /// Caminho completo do `python.exe` que a skill usa; a configuração inicial descobre.
+    pub python: Option<String>,
     pub captura: CaptureConfig,
     pub build: BuildConfig,
 }
@@ -57,10 +58,8 @@ pub struct AppConfig {
 impl Default for AppConfig {
     fn default() -> Self {
         Self {
-            outline_url: String::new(),
-            colecao_padrao: None,
-            documento_padrao: None,
             modelo_claude: "sonnet".into(),
+            python: None,
             captura: CaptureConfig::default(),
             build: BuildConfig::default(),
         }
@@ -90,39 +89,6 @@ impl AppConfig {
     }
 }
 
-const KEYRING_SERVICE: &str = "screenManual";
-const KEYRING_USER: &str = "outline";
-
-fn entry() -> Result<keyring::Entry> {
-    keyring::Entry::new(KEYRING_SERVICE, KEYRING_USER)
-        .context("Windows Credential Manager indisponível")
-}
-
-/// Token do Outline do operador (spec D14). `None` = ainda não configurado.
-pub fn load_token() -> Result<Option<String>> {
-    match entry()?.get_password() {
-        Ok(t) => Ok(Some(t)),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(e) => Err(e).context("falha ao ler o token do Outline no Credential Manager"),
-    }
-}
-
-pub fn save_token(token: &str) -> Result<()> {
-    if token.trim().is_empty() {
-        bail!("token do Outline vazio");
-    }
-    entry()?
-        .set_password(token.trim())
-        .context("falha ao gravar o token do Outline no Credential Manager")
-}
-
-pub fn delete_token() -> Result<()> {
-    match entry()?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(e).context("falha ao apagar o token do Outline no Credential Manager"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,9 +102,13 @@ mod tests {
     }
 
     #[test]
-    fn config_antiga_le_sem_documento_padrao() {
-        let c: AppConfig = serde_json::from_str(r#"{"outline_url":"https://w"}"#).unwrap();
-        assert_eq!(c.documento_padrao, None);
+    fn config_com_campos_do_outline_ainda_le() {
+        let c: AppConfig = serde_json::from_str(
+            r#"{"outline_url":"https://w","colecao_padrao":"c","modelo_claude":"opus"}"#,
+        )
+        .unwrap();
+        assert_eq!(c.modelo_claude, "opus");
+        assert_eq!(c.python, None);
     }
 
     #[test]
@@ -149,17 +119,12 @@ mod tests {
         assert_eq!(d.modelo_claude, "sonnet");
 
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(
-            &path,
-            r#"{"outline_url":"https://wiki.x","transcricao":{"modelo":"rapido"}}"#,
-        )
-        .unwrap();
+        std::fs::write(&path, r#"{"build":{"lead_ms":1500,"drag_px":12}}"#).unwrap();
         let mut c = AppConfig::load(&path).unwrap();
-        assert_eq!(c.outline_url, "https://wiki.x");
-        assert_eq!(c.build, BuildConfig::default());
+        assert_eq!(c.build.drag_px, 12);
         assert_eq!(c.modelo_claude, "sonnet");
 
-        c.colecao_padrao = Some("col-1".into());
+        c.python = Some(r"C:\Python312\python.exe".into());
         c.save(&path).unwrap();
         assert_eq!(AppConfig::load(&path).unwrap(), c);
         assert!(!path.with_extension("tmp").exists());
@@ -172,41 +137,11 @@ mod tests {
     }
 
     #[test]
-    fn paths_follow_the_spec() {
-        let p = Paths {
-            data: PathBuf::from(r"C:\L\screenManual"),
-            sessions: PathBuf::from(r"C:\U\screenManual\sessions"),
-        };
-        assert_eq!(
-            p.config_file(),
-            PathBuf::from(r"C:\L\screenManual\config.json")
-        );
-        assert_eq!(p.logs_dir(), PathBuf::from(r"C:\L\screenManual\logs"));
-        assert_eq!(p.skill_dir(), PathBuf::from(r"C:\L\screenManual\criar-pop"));
-    }
-
-    #[test]
-    fn empty_token_is_rejected_before_the_keyring() {
-        for t in [
-            "", "   	
-",
-        ] {
-            let err = save_token(t).unwrap_err().to_string();
-            assert!(err.contains("token do Outline vazio"), "{err}");
-        }
-    }
-
-    #[test]
-    #[ignore = "usa o Windows Credential Manager de verdade (restaura o token depois)"]
-    fn token_roundtrip_in_credential_manager() {
-        let before = load_token().unwrap();
-        save_token("  teste-screenmanual  ").unwrap();
-        assert_eq!(load_token().unwrap().as_deref(), Some("teste-screenmanual"));
-        delete_token().unwrap();
-        assert_eq!(load_token().unwrap(), None);
-        delete_token().unwrap(); // apagar o que não existe não é erro
-        if let Some(t) = before {
-            save_token(&t).unwrap();
-        }
+    fn paths_ficam_nas_pastas_do_pops() {
+        let p = Paths::new(Path::new(r"C:\L"), Path::new(r"C:\U"));
+        assert_eq!(p.sessions, PathBuf::from(r"C:\U\Pops\sessions"));
+        assert_eq!(p.config_file(), PathBuf::from(r"C:\L\Pops\config.json"));
+        assert_eq!(p.logs_dir(), PathBuf::from(r"C:\L\Pops\logs"));
+        assert_eq!(p.skill_dir(), PathBuf::from(r"C:\L\Pops\criar-pop"));
     }
 }

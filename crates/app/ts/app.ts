@@ -1,16 +1,16 @@
-// UI do screenManual (adendo 2026-10-05): TS puro, sem framework; o Tauri vem em window.__TAURI__.
-import type { Status, Resumo, Detalhe, Inicio, PassoUi, ImagemUi, Colecao, DocNode, Config, ApiError, Perguntas, AgentResult, Evento } from "./tipos.js";
+// UI do Pops: TS puro, sem framework; o Tauri vem em window.__TAURI__.
+// Ponte até a interface nova (Tasks 11 e 12): só liga os comandos do fluxo do POP.
+import type { Status, Resumo, Detalhe, Inicio, Config, ApiError, Perguntas, Evento, NovaGravacao } from "./tipos.js";
 import { icone, type NomeIcone } from "./icones.js";
 import { esc } from "./texto.js";
-import { montarDestino } from "./destino.js";
-import { htmlEscolha, ligarEscolhas, sincronizarEscolhas, type OpcaoEscolha } from "./escolha.js";
-import { ampliar, bloquearSoltarFora, ligarSoltar, ligarZoom } from "./galeria.js";
+import { ligarEscolhas, sincronizarEscolhas } from "./escolha.js";
 
 const invoke = __TAURI__.core.invoke;
 
 const STATUS: Record<Status, string> = {
   recording: "gravando", interrupted: "interrompida", stopped: "parada", processing: "processando…",
-  ready: "pronta", generating: "gerando…", awaiting: "aguardando respostas", draft: "rascunho", published: "publicado", error: "erro",
+  ready: "pronta", generating: "a IA está trabalhando…", awaiting: "esperando respostas", draft: "rascunho na wiki",
+  edit_ready: "alterações prontas", published: "publicado", error: "erro",
 };
 const st = {
   inicio: null as Inicio | null,
@@ -19,20 +19,12 @@ const st = {
   det: null as Detalhe | null,
   tela: "sessao" as "sessao" | "config",
   progresso: {} as Record<string, string>,
-  colecoes: [] as Colecao[],
-  destGerar: null as { colecao: string; pai: string | null } | null,
-  destConfig: null as { colecao: string; pai: string | null } | null,
   config: null as Config | null,
   aviso: "",
   login: false,
   /** "Tentar de novo": a última ação disparada para cada sessão (A9). */
   ultima: {} as Record<string, () => Promise<void>>,
-  passos: [] as PassoUi[],
-  alterado: {} as Record<string, boolean>,
-  urls: {} as Record<string, string>,
-  passoImg: 0,
   menu: null as string | null,
-  menuExcluir: false,
   menuNovo: false,
 };
 
@@ -49,7 +41,7 @@ iconesEstaticos();
 const ICONE_STATUS: Record<Status, NomeIcone> = {
   recording: "circle-dot", interrupted: "file-video", stopped: "file-video", processing: "loader",
   ready: "file-video", generating: "loader", awaiting: "message-circle-question", draft: "file-pen-line",
-  published: "book-check", error: "circle-alert",
+  edit_ready: "file-pen-line", published: "book-check", error: "circle-alert",
 };
 
 function agoraLocal(): string {
@@ -67,29 +59,12 @@ async function carregar(): Promise<void> {
   st.sessoes = await invoke<Resumo[]>("sessoes");
   st.det = st.sel ? await invoke<Detalhe>("detalhe", { id: st.sel }).catch(() => null) : null;
   if (st.sel && !st.det) st.sel = null; // a sessão selecionada foi excluída
-  st.passos = st.det && (st.det.status === "draft" || st.det.status === "published")
-    ? await invoke<PassoUi[]>("passos", { id: st.det.id }).catch(() => []) : [];
-  if (!st.inicio.configurado && st.tela !== "config") await abrirConfig();
   render();
-}
-
-/** Lista as coleções; se falhar (ex.: token revogado), mostra o erro e devolve []. */
-async function carregarColecoes(): Promise<Colecao[]> {
-  try {
-    return await invoke<Colecao[]>("colecoes");
-  } catch (e) {
-    st.aviso = (e as ApiError).mensagem ?? String(e);
-    return [];
-  }
 }
 
 async function abrirConfig(): Promise<void> {
   st.tela = "config";
-  st.destConfig = null;
   st.config = await invoke<Config>("config");
-  if (st.inicio?.configurado && st.colecoes.length === 0) {
-    st.colecoes = await carregarColecoes();
-  }
 }
 
 async function abrirDuvidas(id: string): Promise<void> {
@@ -116,14 +91,8 @@ function lerRespostas(f: HTMLFormElement): { respostas: { id: string; escolhas: 
 
 async function selecionar(id: string): Promise<void> {
   st.sel = id;
-  st.destGerar = null;
   st.tela = "sessao";
   st.det = await invoke<Detalhe>("detalhe", { id });
-  st.passos = st.det && (st.det.status === "draft" || st.det.status === "published")
-    ? await invoke<PassoUi[]>("passos", { id: st.det.id }).catch(() => []) : [];
-  if (st.inicio?.configurado && st.colecoes.length === 0) {
-    st.colecoes = await carregarColecoes();
-  }
   render();
   if (st.det?.status === "awaiting") abrirDuvidas(id);
 }
@@ -141,27 +110,12 @@ async function tentar(f: () => Promise<unknown>): Promise<void> {
   await carregar();
 }
 
-/** Roda uma ação da sessão; no D9 pergunta e repete com sobrescrever=true. */
-async function executar(id: string, acao: (sobrescrever: boolean) => Promise<unknown>, sobrescrever = false): Promise<void> {
+/** Roda uma ação da sessão e guarda para o "Tentar de novo". */
+async function executar(id: string, acao: () => Promise<unknown>): Promise<void> {
   st.ultima[id] = () => executar(id, acao);
   st.aviso = "";
   st.login = false;
-  try {
-    const r = (await acao(sobrescrever)) as AgentResult | null;
-    if (!sobrescrever && r?.validacao?.some((v) => v.tipo === "editado_manualmente") &&
-      (await perguntar("O documento foi editado no Outline depois da última publicação. Sobrescrever com a versão do app?"))) {
-      return executar(id, acao, true);
-    }
-  } catch (e) {
-    const err = e as ApiError;
-    if (err.kind === "editado_manualmente" && !sobrescrever &&
-      (await perguntar(`O documento foi editado no Outline (revisão ${err.remote}; a última publicada pelo app é a ${err.local}). Sobrescrever?`))) {
-      return executar(id, acao, true);
-    }
-    st.login = err.kind === "login";
-    st.aviso = err.mensagem ?? String(e);
-  }
-  await carregar();
+  await tentar(acao);
 }
 
 /** Desabilita os botões do form enquanto a chamada está em andamento (evita envio duplo). */
@@ -228,7 +182,7 @@ function renderLista(): void {
     : st.sessoes.map((s) =>
       `<li data-id="${esc(s.id)}" class="${s.id === st.sel ? "sel" : ""}">
         <span class="tile s-${s.status}">${icone(ICONE_STATUS[s.status])}</span>
-        <span class="meta-item"><strong>${esc(s.title)}</strong><span class="t-${s.status}">${STATUS[s.status]}</span></span>
+        <span class="meta-item"><strong>${esc(s.codigo ? `${s.codigo} · ${s.title}` : s.title)}</strong><span class="t-${s.status}">${STATUS[s.status]}</span></span>
         <button class="icone pontos ${st.menu === s.id ? "on" : ""}" data-acao="menu" data-id="${esc(s.id)}" title="Ações">${icone("more-horizontal")}</button>
         ${st.menu === s.id ? htmlMenu(s) : ""}
       </li>`).join("");
@@ -241,15 +195,10 @@ function htmlMenu(s: Resumo): string {
   const ocupada = OCUPADA.includes(s.status) || st.inicio?.gerando === s.id;
   const dis = ocupada ? `disabled title="aguarde terminar"` : "";
   const id = esc(s.id);
-  const sub = st.menuExcluir ? "aberto" : "";
   return `<div class="popover menu aberto ${st.menuNovo ? "novo" : ""}" data-menu>
-    <button class="mi" data-acao="refazer-tudo" data-id="${id}" ${dis}>${icone("refresh-cw")} Refazer tudo</button>
+    <button class="mi" data-acao="refazer" data-id="${id}" ${dis}>${icone("refresh-cw")} Refazer do zero</button>
     <div class="sep"></div>
-    <button class="mi perigo ${st.menuExcluir ? "aberta" : ""}" data-acao="excluir-abrir" data-id="${id}" ${dis}>${icone("trash-2")} Excluir <span class="fim">${icone("chevron-down")}</span></button>
-    <div class="sub ${sub}">
-      <button class="mi perigo" data-acao="excluir-local" data-id="${id}" ${dis}>Só a gravação</button>
-      ${s.url ? `<button class="mi perigo" data-acao="excluir-outline" data-id="${id}" ${dis}>Gravação + documento no Outline</button>` : ""}
-    </div>
+    <button class="mi perigo" data-acao="excluir" data-id="${id}" ${dis}>Excluir</button>
   </div>`;
 }
 
@@ -278,51 +227,26 @@ function trocar(p: HTMLElement, html: string): void {
   }
 }
 
-const arvore = (colecao: string) => invoke<DocNode[]>("documentos", { colecao });
-
-function valorGerar(): { colecao: string | null; pai: string | null } {
-  return st.destGerar ?? {
-    colecao: st.det?.colecao ?? st.config?.colecao_padrao ?? null,
-    pai: st.det?.colecao ? (st.det.pai ?? null) : (st.config?.documento_padrao ?? null),
-  };
-}
-
-function montarDestinos(): void {
-  const g = document.getElementById("destino-gerar");
-  if (g && st.det) {
-    montarDestino(g, { colecoes: st.colecoes, arvore, valor: valorGerar(), aoMudar: (x) => (st.destGerar = x) });
-  }
-  const c = document.getElementById("destino-config");
-  if (c && st.config) {
-    const v = st.destConfig ?? { colecao: st.config.colecao_padrao, pai: st.config.documento_padrao };
-    montarDestino(c, { colecoes: st.colecoes, arvore, valor: v, aoMudar: (x) => (st.destConfig = x) });
-  }
-}
-
 function renderPainel(): void {
   const p = $("#painel");
   if (st.tela === "config") {
     trocar(p, `<div class="cartao config">${htmlConfig()}</div>`);
     sincronizarEscolhas(p);
-    return montarDestinos();
+    return;
   }
   const d = st.det;
   if (!d) return trocar(p, `<p class="vazio">Selecione uma gravação ou clique em ● Gravar.</p>`);
   const dur = d.duration_ms ? ` · ${Math.max(1, Math.round(d.duration_ms / 60000))} min` : "";
-  const cand = d.candidatos !== null ? ` · ${d.candidatos} passos candidatos` : "";
-  const link = d.url ? `<button data-acao="link" data-url="${esc(d.url)}">${icone("external-link")} Abrir no Outline</button>` : "";
-  const avisos = d.validacao.map((v) => `<p class="aviso">${icone("circle-alert")} ${esc(v.tipo)}: ${esc(v.detalhe)}</p>`).join("");
-  const cab = `<div class="cartao">
+  const link = d.url ? `<button data-acao="link" data-url="${esc(d.url)}">${icone("external-link")} Abrir na wiki</button>` : "";
+  const titulo = d.codigo ? `${d.codigo} · ${d.title}` : d.title;
+  trocar(p, `<div class="cartao">
     <div class="cabecalho">
       <div class="titulo"><span class="tile grande s-${d.status}">${icone(ICONE_STATUS[d.status])}</span>
-        <div><h2>${esc(d.title)}</h2><p class="meta">${STATUS[d.status]}${dur}${cand}</p></div></div>
+        <div><h2>${esc(titulo)}</h2><p class="meta">${STATUS[d.status]}${dur}</p></div></div>
       ${link}
-    </div>${avisos}
+    </div>
     <div class="linha-acoes">${htmlAcoes(d)}</div>
-  </div>`;
-  trocar(p, cab + htmlPassos(d));
-  montarDestinos();
-  carregarMiniaturas(p, d.id);
+  </div>`);
 }
 
 function htmlAcoes(d: Detalhe): string {
@@ -330,49 +254,42 @@ function htmlAcoes(d: Detalhe): string {
   const semClaude = !!st.inicio?.claude_erro;
   const outra = !!st.inicio?.gerando && st.inicio.gerando !== d.id;
   const travado = semClaude || outra ? "disabled" : "";
-  const tituloOutra = st.sessoes.find((x) => x.id === st.inicio?.gerando)?.title ?? "outra sessão";
-  const dica = outra ? `<p class="dica">Aguarde a geração de ${esc(tituloOutra)} terminar.</p>`
-    : semClaude ? `<p class="dica">Instale o Claude Code para gerar manuais.</p>` : "";
+  const tituloOutra = st.sessoes.find((x) => x.id === st.inicio?.gerando)?.title ?? "outra gravação";
+  const dica = outra ? `<p class="dica">Aguarde a IA terminar ${esc(tituloOutra)}.</p>`
+    : semClaude ? `<p class="dica">Instale o Claude Code para gerar o POP.</p>` : "";
+  const gerar = `<button data-acao="gerar" class="primario" ${travado}>Gerar POP</button>`;
   switch (d.status) {
     case "recording": return `<p>Gravando… use Pausar ou Parar na barra lateral ou na bandeja. Ctrl+Alt+P pausa ou retoma, Ctrl+Alt+M marca um passo.</p>`;
     case "processing": return prog;
-    case "awaiting": return `<p>A IA tem dúvidas antes de escrever o manual.</p><button data-acao="responder" class="primario">Responder…</button>`;
+    case "awaiting": return `<p>A IA tem perguntas antes de escrever o POP.</p><button data-acao="responder" class="primario">Responder…</button>`;
     case "generating": return prog + `<button data-acao="cancelar">Cancelar</button>`;
     case "interrupted":
     case "stopped": return `<p>Gravação ainda não processada.</p><button data-acao="processar" class="primario">Processar</button>`;
-    case "ready": return formGerar(travado) + dica;
-    case "draft": return `<button data-acao="aprovar" class="primario">${icone("check")} Aprovar e publicar</button>` + formMelhoria(travado) + dica;
-    case "published": return formMelhoria(travado) + dica;
+    case "ready": return gerar + dica;
+    case "draft": return `<button data-acao="publicar" class="primario" ${travado}>${icone("check")} Aprovar e publicar</button>` + formAjuste(travado) + dica;
+    case "edit_ready": return `<button data-acao="publicar" class="primario" ${travado}>${icone("check")} Aplicar na wiki</button>` + formAjuste(travado) + dica;
+    case "published": return dica;
     case "error": {
       const repetir = st.ultima[d.id] ? `<button data-acao="repetir" class="primario">Tentar de novo</button> ` : "";
-      const fundo = d.url ? formMelhoria(travado)
-        : d.candidatos !== null ? formGerar(travado)
+      const fundo = d.pop ? formAjuste(travado)
+        : d.candidatos !== null ? gerar
         : `<button data-acao="processar" class="primario">Processar</button>`;
       return `<pre class="erro">${esc(d.error ?? "")}</pre>${repetir}<button data-acao="pasta">Abrir pasta</button>${fundo}${dica}`;
     }
   }
 }
 
-function formGerar(travado: string): string {
-  return `<form data-form="gerar" class="melhoria">
-    <div id="destino-gerar" style="flex:1"></div>
-    <button ${travado} class="primario">Gerar manual</button></form>`;
-}
-
-function formMelhoria(travado: string): string {
-  return `<form data-form="melhoria" class="melhoria">
-    <input name="texto" required placeholder="O que melhorar? ex.: junte os passos 3 e 4">
-    <button ${travado} class="icone" title="Enviar melhoria">${icone("send-horizontal")}</button></form>`;
+function formAjuste(travado: string): string {
+  return `<form data-form="ajuste" class="melhoria">
+    <input name="texto" required placeholder="O que precisa mudar no POP?">
+    <button ${travado} class="icone" title="Pedir ajuste">${icone("send-horizontal")}</button></form>`;
 }
 
 function htmlConfig(): string {
   const c = st.config;
   const i = st.inicio;
   if (!c || !i) return "";
-  const voltar = i.configurado ? `<button type="button" data-acao="voltar">Voltar</button>` : "";
-  const cabecalho = i.configurado
-    ? `<div class="cabecalho"><h2>Configurações</h2>${voltar}</div>`
-    : `<div class="cabecalho"><div><h2>Bem-vindo ao screenManual</h2><p class="meta">Conecte o Outline para começar.</p></div></div>`;
+  const voltar = `<button type="button" data-acao="voltar">Voltar</button>`;
   /** Uma linha da lista: nome e dica à esquerda, controle à direita. */
   const ajuste = (nome: string, dica: string, controle: string) =>
     `<div class="ajuste"><div class="nome">${nome}<p class="dica">${dica}</p></div><div class="ctl">${controle}</div></div>`;
@@ -383,150 +300,32 @@ function htmlConfig(): string {
   const skill = `<span class="valor">${sk.personalizada ? `Personalizada${quando ? ` · editada ${esc(quando)}` : ""}` : "Padrão"}</span>
     ${sk.personalizada && sk.desatualizada ? `<p class="aviso">${icone("circle-alert")} A skill padrão mudou numa atualização. Restaure e refaça suas alterações.</p>` : ""}
     <div class="botoes"><button type="button" data-acao="editar-skill">Editar skill</button>${sk.personalizada ? `<button type="button" data-acao="restaurar-skill">Restaurar padrão</button>` : ""}</div>`;
-  return `${cabecalho}
-  <form data-form="outline">
-    <p class="rotulo">Outline</p>
-    ${ajuste("Endereço", "URL da wiki, sem barra no fim.",
-      `<input name="url" value="${esc(c.outline_url)}" placeholder="https://wiki.suaempresa.com" required>`)}
-    ${ajuste("Token de API", "Fica no Gerenciador de Credenciais.",
-      `<input name="token" type="password" placeholder="${i.configurado ? "deixe vazio para manter o atual" : "cole o token"}">
-      <div class="botoes"><button ${i.configurado ? "" : `class="primario"`}>Testar e salvar</button></div>`)}
-  </form>
+  return `<div class="cabecalho"><h2>Configurações</h2>${voltar}</div>
   <form data-form="config">
-    ${ajuste("Destino padrão", "Onde o manual é publicado.", `<div id="destino-config"></div>`)}
-    <p class="rotulo">Skill do manual</p>
+    ${ajuste("Modelo do Claude", "Vazio usa o padrão da sua conta.", `<input name="modelo_claude" value="${esc(c.modelo_claude)}">`)}
+    <p class="rotulo">Skill do POP</p>
     ${ajuste("Em uso", "Vale a partir da próxima geração.", skill)}
     <div class="rodape">${voltar}<button class="primario">Salvar</button></div>
   </form>`;
 }
 
-// ---------- imagens do rascunho ----------
-
-/** URL blob da miniatura, com cache por sessão+imagem. */
-async function urlImagem(id: string, imagem: string): Promise<string> {
-  const k = `${id}/${imagem}`;
-  if (!st.urls[k]) {
-    const buf = await invoke<ArrayBuffer>("miniatura", { id, imagem });
-    st.urls[k] = URL.createObjectURL(new Blob([buf], { type: "image/png" }));
-  }
-  return st.urls[k];
-}
-
-function htmlPassos(d: Detalhe): string {
-  if (st.passos.length === 0) return "";
-  const linhas = st.passos.map((p) => `<div class="passo">
-    ${p.imagem ? `<img data-mini="${esc(p.imagem)}" data-zoom="${p.n}" alt="" title="Ampliar">` : `<span class="sem">${icone("image-off")}</span>`}
-    <p><strong>${p.n}.</strong> ${esc(p.texto.replace(/\*\*/g, ""))}</p>
-    <button data-acao="img-passo" data-n="${p.n}" class="icone" title="Imagem do passo">${icone(p.imagem ? "image" : "image-plus")}</button></div>`).join("");
-  const publicar = st.alterado[d.id] ? `<button data-acao="republicar" class="primario">Publicar alterações</button>` : "";
-  return `<div class="cartao"><p class="rotulo" style="margin-top:0">Passos</p>${linhas}${publicar}</div>`;
-}
-
-/** Preenche os <img data-mini> depois que o HTML entrou no DOM. */
-function carregarMiniaturas(raiz: ParentNode, id: string): void {
-  raiz.querySelectorAll<HTMLImageElement>("img[data-mini]").forEach((img) => {
-    urlImagem(id, img.dataset.mini!).then((u) => (img.src = u)).catch(() => (img.alt = "?"));
-  });
-}
-
-async function abrirImagens(n: number): Promise<void> {
-  const id = st.det!.id;
-  st.passoImg = n;
-  $("#imagens-titulo").textContent = `Imagem do passo ${n}`;
-  const atual = st.passos.find((p) => p.n === n)?.imagem ?? null;
-  const lista = await invoke<ImagemUi[]>("imagens", { id });
-  const g = $("#galeria");
-  g.innerHTML = lista.map((i) =>
-    `<img data-mini="${esc(i.id)}" data-escolher="${esc(i.id)}" class="${i.id === atual ? "sel" : ""}" title="${i.origem === "operador" ? "sua imagem" : i.id}" alt="">`).join("");
-  carregarMiniaturas(g, id);
-  $<HTMLDialogElement>("#imagens").showModal();
-}
-
-$<HTMLDialogElement>("#imagens").addEventListener("click", (e) => {
-  const v = (e.target as HTMLElement).closest("button")?.value;
-  if (v === "sem") escolherImagem(null);
-  if (v === "fechar") $<HTMLDialogElement>("#imagens").close();
-});
-$<HTMLInputElement>("#arquivo").addEventListener("change", (e) => {
-  const f = (e.target as HTMLInputElement).files?.[0];
-  (e.target as HTMLInputElement).value = "";
-  if (f) enviarArquivo(f);
-});
-$<HTMLDialogElement>("#imagens").addEventListener("paste", (e) => {
-  const item = [...(e.clipboardData?.items ?? [])].find((i) => i.type.startsWith("image/"));
-  const f = item?.getAsFile();
-  if (f) { e.preventDefault(); enviarArquivo(f); }
-});
-ligarZoom();
-bloquearSoltarFora();
-ligarEscolhas();
-ligarSoltar($("#soltar"), (f) => enviarArquivo(f), () => {
-  st.aviso = "não é uma imagem PNG ou JPEG";
-  $<HTMLDialogElement>("#imagens").close();
-  render();
-});
-
-async function escolherImagem(imagem: string | null): Promise<void> {
-  const id = st.det!.id;
-  $<HTMLDialogElement>("#imagens").close();
-  await tentar(async () => {
-    await invoke("definir_imagem", { id, passo: st.passoImg, imagem });
-    st.alterado[id] = true;
-  });
-}
-
-async function enviarArquivo(blob: Blob): Promise<void> {
-  const id = st.det!.id;
-  const bytes = Array.from(new Uint8Array(await blob.arrayBuffer()));
-  try {
-    const img = await invoke<string>("adicionar_imagem", { id, bytes });
-    await escolherImagem(img);
-  } catch (e) {
-    $<HTMLDialogElement>("#imagens").close();
-    st.aviso = (e as ApiError).mensagem ?? String(e);
-    render();
-  }
-}
-
-async function republicar(id: string, sobrescrever = false): Promise<void> {
-  if (!sobrescrever && st.det?.status === "published" &&
-    !(await perguntar("Isto altera o documento publicado. Continuar?"))) return;
-  try {
-    await invoke("republicar", { id, sobrescrever });
-    delete st.alterado[id];
-  } catch (e) {
-    const err = e as ApiError;
-    if (err.kind === "editado_manualmente" && !sobrescrever &&
-      (await perguntar(`O documento foi editado no Outline (revisão ${err.remote}; a última publicada pelo app é a ${err.local}). Sobrescrever?`))) {
-      return republicar(id, true);
-    }
-    st.aviso = err.mensagem ?? String(e);
-  }
-  await carregar();
-}
-
 // ---------- eventos do DOM ----------
+
+ligarEscolhas();
 
 document.addEventListener("keydown", (e) => {
   if (e.key === "Escape" && st.menu && !document.querySelector("dialog[open]")) {
-    st.menu = null; st.menuExcluir = false; renderLista();
+    st.menu = null; renderLista();
   }
 });
 
 document.addEventListener("click", async (ev) => {
   const alvo = ev.target as HTMLElement;
   if (st.menu && !alvo.closest("[data-menu]") && !alvo.closest('[data-acao="menu"]')) {
-    st.menu = null; st.menuExcluir = false; renderLista();
+    st.menu = null; renderLista();
   }
   const li = alvo.closest<HTMLElement>("li[data-id]");
   if (li && !alvo.closest("[data-acao]") && !alvo.closest("[data-menu]")) return selecionar(li.dataset.id!);
-  const escolhida = alvo.closest<HTMLElement>("[data-escolher]");
-  if (escolhida) return escolherImagem(escolhida.dataset.escolher!);
-  const z = alvo.closest<HTMLImageElement>("img[data-zoom]");
-  if (z && z.src) {
-    const p = st.passos.find((x) => x.n === Number(z.dataset.zoom));
-    return ampliar(z.src, p ? `Passo ${p.n}. ${p.texto.replace(/\*\*/g, "")}` : "");
-  }
   const b = alvo.closest<HTMLElement>("[data-acao]");
   if (!b) return;
   ev.preventDefault();
@@ -539,43 +338,35 @@ document.addEventListener("click", async (ev) => {
     case "parar": return tentar(() => invoke("parar"));
     case "cancelar": return tentar(() => invoke("cancelar"));
     case "processar": return executar(id, () => invoke("processar", { id }));
+    case "gerar": return executar(id, () => invoke("gerar", { id }));
     case "menu":
-      st.menu = st.menu === alvoId ? null : alvoId; st.menuExcluir = false; st.menuNovo = st.menu !== null;
+      st.menu = st.menu === alvoId ? null : alvoId; st.menuNovo = st.menu !== null;
       return renderLista();
-    case "excluir-abrir":
-      st.menuExcluir = !st.menuExcluir;
-      b.nextElementSibling?.classList.toggle("aberto", st.menuExcluir);
-      b.classList.toggle("aberta", st.menuExcluir);
-      return;
-    case "refazer-tudo": {
+    case "refazer": {
       st.menu = null;
-      if (!(await perguntar("Isto remonta os passos e reescreve o manual no mesmo documento. Trocas de imagem feitas no app se perdem. Continuar?"))) return renderLista();
-      return executar(alvoId, (sobrescrever) => invoke("refazer_tudo", { id: alvoId, sobrescrever }));
+      if (!(await perguntar("Isto descarta o texto do POP e a IA escreve de novo a partir da gravação. Continuar?"))) return renderLista();
+      return executar(alvoId, () => invoke("refazer", { id: alvoId }));
     }
-    case "excluir-local":
-    case "excluir-outline": {
-      const outline = b.dataset.acao === "excluir-outline";
-      const titulo = st.sessoes.find((x) => x.id === alvoId)?.title ?? "";
-      st.menu = null; st.menuExcluir = false;
-      const texto = outline
-        ? `Excluir a gravação "${titulo}" e mandar o documento para a lixeira do Outline?`
-        : `Excluir a gravação "${titulo}" deste computador? Prints e passos são apagados. O documento no Outline fica.`;
-      if (!(await perguntar(texto))) return renderLista();
+    case "excluir": {
+      st.menu = null;
+      if (!(await perguntar("A gravação será apagada deste computador. O rascunho na wiki continua lá, visível só para você."))) return renderLista();
       document.querySelector(`li[data-id="${CSS.escape(alvoId)}"]`)?.classList.add("saindo");
       await new Promise((r) => setTimeout(r, 150));
       return tentar(async () => {
-        await invoke("excluir", { id: alvoId, outline });
+        await invoke("excluir", { id: alvoId });
         if (st.sel === alvoId) { st.sel = null; st.det = null; }
       });
     }
-    case "aprovar": {
+    case "publicar": {
+      const texto = st.det?.status === "edit_ready"
+        ? "Aplicar as alterações no POP publicado? A versão anterior fica no histórico da wiki."
+        : "Publicar o POP na wiki? Todos do departamento vão poder ver.";
+      if (!(await perguntar(texto))) return;
       (b as HTMLButtonElement).disabled = true;
-      try { await executar(id, () => invoke("aprovar", { id })); }
+      try { await executar(id, () => invoke("publicar", { id })); }
       finally { (b as HTMLButtonElement).disabled = false; }
       return;
     }
-    case "img-passo": return abrirImagens(Number(b.dataset.n));
-    case "republicar": return republicar(id);
     case "responder": return abrirDuvidas(id);
     case "pular": {
       const sid = $<HTMLDialogElement>("#duvidas").dataset.id!;
@@ -596,7 +387,7 @@ document.addEventListener("click", async (ev) => {
       if (!(await perguntar("Descartar a skill personalizada e voltar à padrão?"))) return;
       return tentar(() => invoke("restaurar_skill"));
     case "config": await abrirConfig(); return render();
-    case "voltar": st.tela = "sessao"; st.destConfig = null; return render();
+    case "voltar": st.tela = "sessao"; return render();
     case "fechar-aviso": st.aviso = ""; return render();
   }
 });
@@ -610,10 +401,10 @@ document.addEventListener("submit", async (ev) => {
   switch (f.dataset.form) {
     case "titulo": {
       $<HTMLDialogElement>("#titulo").close();
-      const titulo = s("titulo");
+      const nova: NovaGravacao = { titulo: s("titulo"), tipo: "criar", alvo: null, escopo: "inteiro", o_que_mudou: null };
       f.reset();
       return tentar(async () => {
-        st.sel = await invoke<string>("gravar", { titulo, quando: agoraLocal() });
+        st.sel = await invoke<string>("gravar", { nova, quando: agoraLocal() });
         st.tela = "sessao";
         await __TAURI__.window.getCurrentWindow().hide();
       });
@@ -629,35 +420,17 @@ document.addEventListener("submit", async (ev) => {
       dlg.close();
       return executar(sid, () => invoke("responder", { id: sid, respostas }));
     }
-    case "gerar": {
-      const v = valorGerar();
-      if (!v.colecao) { st.aviso = "Escolha onde publicar."; return render(); }
-      return travar(f, () => executar(id, (sobrescrever) => invoke("gerar", { id, colecao: v.colecao, pai: v.pai, sobrescrever })));
-    }
-    case "melhoria": {
-      if (st.det?.status === "published" &&
-        !(await perguntar("Este manual já está publicado. A melhoria altera o documento publicado. Continuar?"))) return;
+    case "ajuste": {
       const texto = s("texto");
-      await travar(f, () => executar(id, (sobrescrever) => invoke("melhorar", { id, texto, sobrescrever })));
-      if (!st.aviso && st.det?.id === id) limparForm("melhoria");
+      await travar(f, () => executar(id, () => invoke("ajustar", { id, texto })));
+      if (!st.aviso && st.det?.id === id) limparForm("ajuste");
       return;
     }
-    case "outline":
-      return tentar(async () => {
-        st.colecoes = await invoke<Colecao[]>("conectar_outline", { url: s("url"), token: s("token") });
-        st.config = await invoke<Config>("config");
-        st.aviso = "Outline conectado.";
-        st.inicio = await invoke<Inicio>("inicio");
-      });
     case "config": {
-      const c = st.config!;
-      if (st.destConfig) {
-        c.colecao_padrao = st.destConfig.colecao;
-        c.documento_padrao = st.destConfig.pai;
-      }
-      st.destConfig = null;
+      const c = { ...st.config!, modelo_claude: s("modelo_claude").trim() };
       return tentar(async () => {
         await invoke("salvar_config", { cfg: c });
+        st.config = c;
         st.aviso = "Configurações salvas.";
       });
     }
@@ -688,19 +461,11 @@ __TAURI__.event.listen<Evento>("app", async ({ payload: ev }) => {
       await carregar();
       return abrirTitulo();
     case "confirmar_sair":
-      if (await perguntar("Há uma gravação ou geração em andamento. Sair mesmo assim? A gravação é encerrada sem processar.")) {
+      if (await perguntar("Há uma gravação ou a IA está trabalhando. Sair mesmo assim? A gravação é encerrada sem processar.")) {
         await invoke("sair");
       }
       return;
   }
 });
 
-carregar()
-  .then(async () => {
-    if (st.inicio?.configurado) {
-      st.config = await invoke<Config>("config");
-      st.colecoes = await carregarColecoes();
-      render();
-    }
-  })
-  .catch((e: ApiError) => { st.aviso = e.mensagem ?? String(e); render(); });
+carregar().catch((e: ApiError) => { st.aviso = e.mensagem ?? String(e); render(); });

@@ -6,7 +6,7 @@ mod real;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
-use screenmanual_app::{texto_notificacao, App, EstadoGravacao, Evento};
+use screenmanual_app::{texto_notificacao, texto_perguntas, App, EstadoGravacao, Evento};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -94,11 +94,11 @@ fn ao_evento(app: &AppHandle, ev: Evento) {
         Evento::Fim {
             titulo,
             acao,
-            url,
+            pop,
             erro,
             ..
         } => {
-            let (titulo, corpo) = texto_notificacao(*acao, titulo, url.as_deref(), erro.as_deref());
+            let (titulo, corpo) = texto_notificacao(*acao, titulo, pop.as_deref(), erro.as_deref());
             let _ = app
                 .notification()
                 .builder()
@@ -107,11 +107,12 @@ fn ao_evento(app: &AppHandle, ev: Evento) {
                 .show();
         }
         Evento::Perguntas { titulo, .. } => {
+            let (titulo, corpo) = texto_perguntas(titulo);
             let _ = app
                 .notification()
                 .builder()
-                .title(format!("A IA tem dúvidas: {titulo}"))
-                .body("abra o screenManual para responder")
+                .title(titulo)
+                .body(corpo)
                 .show();
         }
         _ => {}
@@ -132,7 +133,7 @@ fn criar_bandeja(app: &AppHandle) -> tauri::Result<()> {
     )?;
     TrayIconBuilder::with_id("main")
         .icon(icone(EstadoGravacao::Parado))
-        .tooltip("screenManual")
+        .tooltip("Pops")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, ev| match ev.id.as_ref() {
@@ -221,11 +222,11 @@ fn main() {
             commands::inicio,
             commands::sessoes,
             commands::detalhe,
+            commands::registro,
+            commands::texto_pop,
+            commands::print,
             commands::config,
             commands::salvar_config,
-            commands::conectar_outline,
-            commands::colecoes,
-            commands::documentos,
             commands::editar_skill,
             commands::restaurar_skill,
             commands::gravar,
@@ -234,15 +235,9 @@ fn main() {
             commands::parar,
             commands::processar,
             commands::gerar,
-            commands::melhorar,
-            commands::refazer_tudo,
-            commands::aprovar,
-            commands::passos,
-            commands::imagens,
-            commands::miniatura,
-            commands::definir_imagem,
-            commands::adicionar_imagem,
-            commands::republicar,
+            commands::ajustar,
+            commands::publicar,
+            commands::refazer,
             commands::cancelar,
             commands::perguntas,
             commands::responder,
@@ -255,5 +250,5 @@ fn main() {
             commands::sair,
         ])
         .run(tauri::generate_context!())
-        .expect("falha ao iniciar o screenManual");
+        .expect("falha ao iniciar o Pops");
 }

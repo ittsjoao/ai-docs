@@ -54,6 +54,9 @@ fn run(
 fn gerar_runs_claude_in_the_session_and_reads_result_json() {
     let dir = session("ok", "ok");
     std::fs::write(dir.join("result.json"), STALE).unwrap();
+    // herdado do ambiente do app: não pode chegar ao Claude
+    std::env::set_var("OUTLINE_URL", "https://wiki.x");
+    std::env::set_var("OUTLINE_API_TOKEN", "segredo");
     let (result, seen) = run(&agent(), &dir, PopAcao::Criar);
     let result = pronto(result);
     assert_eq!(result.url.as_deref(), Some("https://wiki.x/doc/a"));

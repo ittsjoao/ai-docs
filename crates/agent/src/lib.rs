@@ -183,56 +183,45 @@ pub fn parse_line(line: &str) -> Vec<StreamEvent> {
     out
 }
 
+/// Fallback do progresso: o funcionário nunca vê nome de arquivo nem comando.
+const PREPARANDO: &str = "preparando o POP";
+
 fn describe(tool: &str, input: &Value) -> Option<String> {
     let file = input["file_path"]
         .as_str()
         .map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p));
-    match tool {
-        "Read" => file.map(|f| {
-            if f.ends_with(".png") {
-                "lendo as imagens da gravação".to_string()
-            } else {
-                format!("lendo {f}")
-            }
-        }),
-        "Write" | "Edit" => file.map(|f| match f {
-            "pop.md" => "escrevendo o POP".to_string(),
-            "result.json" => "registrando o resultado".to_string(),
-            "perguntas.json" => "preparando perguntas para você".to_string(),
-            _ => format!("editando {f}"),
-        }),
+    let texto = match tool {
+        "Read" => match file? {
+            f if f.ends_with(".png") => "lendo as imagens da gravação",
+            "registro.md" | "candidates.json" => "lendo o registro da gravação",
+            "respostas.json" | "conversa.jsonl" => "lendo as suas respostas",
+            "ajustes.jsonl" => "lendo o ajuste pedido",
+            _ => PREPARANDO,
+        },
+        "Write" | "Edit" => match file? {
+            "pop.md" => "escrevendo o POP",
+            "result.json" => "registrando o resultado",
+            "perguntas.json" => "preparando perguntas para você",
+            _ => PREPARANDO,
+        },
         "Bash" | "PowerShell" => {
-            let cmd = input["command"].as_str()?.trim();
-            let mut words = cmd.split_whitespace();
-            if words.next() != Some("pops-cli") {
-                return Some(describe_command(cmd));
+            let mut words = input["command"].as_str()?.split_whitespace();
+            match (words.next(), words.next()) {
+                (Some("pops-cli"), Some("py")) => "montando o documento do POP",
+                (Some("pops-cli"), Some("baixar")) => "baixando um arquivo",
+                _ => PREPARANDO,
             }
-            Some(match words.next() {
-                Some("py") => "montando o documento do POP".to_string(),
-                Some("baixar") => "baixando um arquivo".to_string(),
-                _ => describe_command(cmd),
-            })
         }
         // `mcp__<servidor>__<ferramenta>`: só a wiki está configurada
-        t if t.starts_with("mcp__") => Some(match t.rsplit("__").next() {
+        t if t.starts_with("mcp__") => match t.rsplit("__").next() {
             Some("create_document" | "update_document" | "create_attachment") => {
-                "publicando na wiki".to_string()
+                "publicando na wiki"
             }
-            _ => "consultando a wiki".to_string(),
-        }),
-        _ => None,
-    }
-}
-
-/// `comando: ...` com só a primeira linha, em até 80 caracteres (`…` quando cortou).
-fn describe_command(cmd: &str) -> String {
-    let mut lines = cmd.lines();
-    let first = lines.next().unwrap_or("");
-    let mut short: String = first.chars().take(80).collect();
-    if short.len() < first.len() || lines.next().is_some() {
-        short.push('…');
-    }
-    format!("comando: {short}")
+            _ => "consultando a wiki",
+        },
+        _ => return None,
+    };
+    Some(texto.to_string())
 }
 
 const OMITTED_IMAGE: &str = r#"{"type":"user","omitido":"imagem"}"#;
@@ -362,6 +351,9 @@ impl ClaudeAgent {
                 .env("POPS_PYTHON", &self.python)
                 .env("POPS_SKILL_DIR", &self.skill_dir)
                 .env("PYTHONIOENCODING", "utf-8")
+                // a skill fala com a wiki só pelo MCP; um token do Outline herdado não vaza
+                .env_remove("OUTLINE_URL")
+                .env_remove("OUTLINE_API_TOKEN")
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped()),
@@ -781,7 +773,15 @@ mod tests {
         );
         assert_eq!(
             parse_line(&tool("Read", r#"{"file_path":"C:\\s\\candidates.json"}"#)),
-            p("lendo candidates.json")
+            p("lendo o registro da gravação")
+        );
+        assert_eq!(
+            parse_line(&tool("Read", r#"{"file_path":"C:\\s\\registro.md"}"#)),
+            p("lendo o registro da gravação")
+        );
+        assert_eq!(
+            parse_line(&tool("Read", r#"{"file_path":"C:\\s\\conversa.jsonl"}"#)),
+            p("lendo as suas respostas")
         );
         assert_eq!(
             parse_line(&tool("Write", r#"{"file_path":"C:/s/pop.md"}"#)),
@@ -813,24 +813,22 @@ mod tests {
             parse_line(&tool("mcp__Wiki_Auster__fetch", r#"{"id":"x"}"#)),
             p("consultando a wiki")
         );
-        assert_eq!(
-            parse_line(&tool("Bash", r#"{"command":"dir"}"#)),
-            p("comando: dir")
-        );
-        assert_eq!(
-            parse_line(&tool("Bash", r#"{"command":"echo a\necho b"}"#)),
-            p("comando: echo a…")
-        );
-        let long = "x".repeat(100);
-        assert_eq!(
-            parse_line(&tool("Bash", &format!(r#"{{"command":"{long}"}}"#))),
-            p(&format!("comando: {}…", "x".repeat(80)))
-        );
-        let acentos = "é".repeat(90);
-        assert_eq!(
-            parse_line(&tool("Bash", &format!(r#"{{"command":"{acentos}"}}"#))),
-            p(&format!("comando: {}…", "é".repeat(80)))
-        );
+        // arquivo ou comando sem frase própria: nunca aparece o nome para o funcionário
+        for (nome, input) in [
+            ("Bash", r#"{"command":"dir"}"#),
+            ("PowerShell", r#"{"command":"pops-cli tamanho anexo.pdf"}"#),
+            (
+                "Read",
+                r#"{"file_path":"C:\\skills\\criar-pop\\referencias\\padrao-pop.md"}"#,
+            ),
+            ("Edit", r#"{"file_path":"C:\\s\\estado.json"}"#),
+        ] {
+            assert_eq!(
+                parse_line(&tool(nome, input)),
+                p("preparando o POP"),
+                "{input}"
+            );
+        }
         assert!(parse_line(&tool("Glob", r#"{"pattern":"crops/*"}"#)).is_empty());
         assert!(parse_line(
             r#"{"type":"assistant","message":{"content":[{"type":"text","text":"oi"}]}}"#

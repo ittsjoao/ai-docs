@@ -1,22 +1,21 @@
-//! Orquestração do app (spec 2026-10-05 §3): estado em memória, locks e eventos, sem Tauri.
+//! Orquestração do app (spec 2026-12-04 §6): estado em memória, locks e eventos, sem Tauri.
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
-use screenmanual_agent::LoginRequired;
+use screenmanual_agent::{AmbienteFaltando, LoginRequired};
 use screenmanual_core::commands::{
-    add_operator_image, answer_questions, approve, cancel_questions, delete_session,
-    generate_manual, image_path, improve_manual, process_session, republish, set_step_image,
-    start_recording, stop_recording, CommandError,
+    ajustar_pop, answer_questions, cancel_questions, delete_session, gerar_pop, process_session,
+    publicar_pop, refazer_pop, start_recording, stop_recording, CommandError,
 };
 use screenmanual_core::domain::{
-    Activity, Perguntas, Respostas, SessionStatus, SkillStatus,
+    Activity, Candidate, Escopo, NovaGravacao, Perguntas, PopFase, PopResult, Respostas,
+    SessionStatus, SkillStatus,
 };
 use screenmanual_core::ports::{
-    AgentOutcome, AgentResult, Collection, DocNode, Imaging, ManualAgent, Recorder,
-    RecordingHandle, SessionStore, Validacao, Wiki,
+    AgentOutcome, Imaging, PopAgent, Recorder, RecordingHandle, SessionStore,
 };
 use screenmanual_core::queries::{get_session, list_sessions, SessionSummary};
 use screenmanual_settings::AppConfig;
@@ -27,24 +26,15 @@ pub trait Deps: Send + Sync + 'static {
     type Store: SessionStore + Send + Sync;
     type Recorder: Recorder + Send + Sync;
     type Imaging: Imaging + Send + Sync;
-    type Wiki: Wiki;
-    type Agent: ManualAgent;
+    type Agent: PopAgent;
 
     fn store(&self) -> &Self::Store;
     fn recorder(&self) -> &Self::Recorder;
     fn imaging(&self) -> &Self::Imaging;
     /// Versão do Claude Code, ou por que ele não está disponível.
     fn claude(&self) -> Result<String, String>;
-    fn wiki(&self, url: &str, token: &str) -> anyhow::Result<Self::Wiki>;
-    /// Novo a cada geração (A6), com o token e a config atuais.
-    fn agent(
-        &self,
-        cfg: &AppConfig,
-        token: &str,
-        cancel: Arc<AtomicBool>,
-    ) -> anyhow::Result<Self::Agent>;
-    fn token(&self) -> anyhow::Result<Option<String>>;
-    fn save_token(&self, token: &str) -> anyhow::Result<()>;
+    /// Novo a cada execução da skill, com a config atual.
+    fn agent(&self, cfg: &AppConfig, cancel: Arc<AtomicBool>) -> anyhow::Result<Self::Agent>;
     /// Skill personalizada pelo operador (spec 2026-10-14 §3).
     fn skill_status(&self) -> SkillStatus;
     /// Cria a cópia personalizada se faltar e abre no editor.
@@ -68,9 +58,8 @@ pub enum Acao {
     Parar,
     Processar,
     Gerar,
-    Melhorar,
-    Aprovar,
-    Republicar,
+    Ajustar,
+    Publicar,
     Responder,
 }
 
@@ -78,20 +67,41 @@ pub enum Acao {
 pub fn texto_notificacao(
     acao: Acao,
     titulo: &str,
-    url: Option<&str>,
+    pop: Option<&PopResult>,
     erro: Option<&str>,
 ) -> (String, String) {
     if let Some(e) = erro {
         return (format!("Falhou: {titulo}"), e.to_string());
     }
-    match (acao, url) {
-        (Acao::Aprovar, Some(u)) => (format!("Manual publicado: {titulo}"), u.to_string()),
-        (_, Some(u)) => (format!("Manual pronto: {titulo}"), u.to_string()),
-        (_, None) => (
-            format!("Sessão processada: {titulo}"),
-            "pronta para gerar o manual".into(),
+    let Some(pop) = pop else {
+        return match acao {
+            Acao::Processar => (
+                format!("Gravação processada: {titulo}"),
+                "Pronta para gerar o POP.".into(),
+            ),
+            _ => (format!("Pronto: {titulo}"), String::new()),
+        };
+    };
+    let url = pop.url.clone().unwrap_or_default();
+    match pop.fase {
+        PopFase::Rascunho => (format!("POP pronto para revisar: {titulo}"), url),
+        PopFase::EdicaoPronta => (format!("Alterações prontas para revisar: {titulo}"), url),
+        PopFase::Publicado => (format!("POP publicado: {titulo}"), url),
+        PopFase::Aplicado => (format!("Alterações aplicadas: {titulo}"), url),
+        // fase de erro vira `Err` no core; não chega aqui como sucesso
+        PopFase::ErroAmbiente | PopFase::Erro => (
+            format!("Falhou: {titulo}"),
+            pop.mensagem.clone().unwrap_or_default(),
         ),
     }
+}
+
+/// (título, corpo) da notificação quando a IA para com perguntas.
+pub fn texto_perguntas(titulo: &str) -> (String, String) {
+    (
+        format!("A IA tem perguntas: {titulo}"),
+        "Abra o Pops para responder.".into(),
+    )
 }
 
 /// Vai para a UI pelo canal `app` (A8).
@@ -109,7 +119,7 @@ pub enum Evento {
         estado: EstadoGravacao,
         id: String,
     },
-    /// A IA parou com dúvidas; a UI abre o diálogo e o bin notifica.
+    /// A IA parou com perguntas; a UI abre o diálogo e o bin notifica.
     Perguntas {
         id: String,
         titulo: String,
@@ -119,20 +129,18 @@ pub enum Evento {
         id: String,
         titulo: String,
         acao: Acao,
-        url: Option<String>,
+        /// Em caixa: o `PopResult` inteiro deixaria todo `Evento` grande.
+        pop: Option<Box<PopResult>>,
         erro: Option<String>,
     },
 }
 
-/// Erro serializável para a UI. `kind`: editado_manualmente | login | ocupado | estado_invalido | outro.
+/// Erro serializável para a UI. `kind`: login | ambiente | configuracao | ocupado |
+/// estado_invalido | outro.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ApiError {
     pub kind: &'static str,
     pub mensagem: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub local: Option<u64>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub remote: Option<u64>,
 }
 
 impl ApiError {
@@ -140,8 +148,6 @@ impl ApiError {
         Self {
             kind,
             mensagem: mensagem.into(),
-            local: None,
-            remote: None,
         }
     }
 }
@@ -149,43 +155,40 @@ impl ApiError {
 /// O id vira nome de pasta (`FsStore::dir`): exatamente um componente normal, sem `..`, barras
 /// nem prefixos como `C:`.
 pub fn validar_id(id: &str) -> Result<(), ApiError> {
-    let mut comps = std::path::Path::new(id).components();
+    let mut comps = Path::new(id).components();
     match (comps.next(), comps.next()) {
-        (Some(std::path::Component::Normal(_)), None) => Ok(()),
+        (Some(Component::Normal(_)), None) => Ok(()),
         _ => Err(ApiError::new("estado_invalido", "sessão inválida")),
     }
 }
 
-fn is_login(e: &anyhow::Error) -> bool {
-    e.downcast_ref::<LoginRequired>().is_some()
+/// `T` em qualquer ponto da cadeia de erros (raiz ou contexto).
+fn tem<T: std::error::Error + 'static>(e: &anyhow::Error) -> bool {
+    e.chain().any(|c| c.downcast_ref::<T>().is_some())
 }
 
 impl From<CommandError> for ApiError {
     fn from(e: CommandError) -> Self {
-        if let CommandError::Unknown(inner) = e {
-            return Self::from(inner);
-        }
-        let mensagem = e.to_string();
         match e {
-            CommandError::EditedManually { local, remote } => Self {
-                kind: "editado_manualmente",
-                mensagem,
-                local: Some(local),
-                remote: Some(remote),
-            },
-            CommandError::Render(_) => Self::new("outro", mensagem),
-            _ => Self::new("estado_invalido", mensagem),
+            CommandError::Unknown(inner) => Self::from(inner),
+            CommandError::Ambiente(m) => Self::new("ambiente", m),
+            e @ CommandError::InvalidState(_) => Self::new("estado_invalido", e.to_string()),
         }
     }
 }
 
-/// `{:#}` mostra a cadeia inteira de contextos; `LoginRequired` em qualquer ponto vira `login`.
+/// `{:#}` mostra a cadeia inteira de contextos; `LoginRequired` vira `login` e
+/// `AmbienteFaltando` (a skill acusou falta de wiki, Python...) vira `ambiente`.
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
-        Self::new(
-            if is_login(&e) { "login" } else { "outro" },
-            format!("{e:#}"),
-        )
+        let kind = if tem::<LoginRequired>(&e) {
+            "login"
+        } else if tem::<AmbienteFaltando>(&e) {
+            "ambiente"
+        } else {
+            "outro"
+        };
+        Self::new(kind, format!("{e:#}"))
     }
 }
 
@@ -194,7 +197,7 @@ impl From<anyhow::Error> for ApiError {
 pub struct Inicio {
     pub claude_versao: Option<String>,
     pub claude_erro: Option<String>,
-    /// URL do Outline e token presentes.
+    /// Pronto para gravar e gerar. Por ora, o Claude Code foi achado.
     pub configurado: bool,
     pub gravacao: EstadoGravacao,
     pub gravando: Option<String>,
@@ -202,35 +205,18 @@ pub struct Inicio {
     pub skill: SkillStatus,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct PassoUi {
-    pub secao: String,
-    pub n: usize,
-    pub texto: String,
-    pub imagem: Option<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ImagemUi {
-    pub id: String,
-    /// "gravacao" | "operador"
-    pub origem: &'static str,
-}
-
+/// `tipo` vem no `resumo` (achatado no JSON).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Detalhe {
     #[serde(flatten)]
     pub resumo: SessionSummary,
     pub candidatos: Option<usize>,
-    pub colecao: Option<String>,
-    pub pai: Option<String>,
-    /// `validacao[]` do último result.json.
-    pub validacao: Vec<Validacao>,
+    /// Último resultado bem-sucedido da skill (`pop.json`).
+    pub pop: Option<PopResult>,
+    pub alvo: Option<String>,
+    pub escopo: Option<Escopo>,
+    pub o_que_mudou: Option<String>,
     pub pasta: String,
-}
-
-fn tem_doc(nos: &[DocNode], id: &str) -> bool {
-    nos.iter().any(|n| n.id == id || tem_doc(&n.children, id))
 }
 
 type Handle<D> = <<D as Deps>::Recorder as Recorder>::Handle;
@@ -244,7 +230,7 @@ struct Gravando<H> {
 struct Estado<H> {
     atividade: HashMap<String, Activity>,
     gravacao: Option<Gravando<H>>,
-    /// Lock global de geração (spec §7.1): sessão e o Cancelar do agente.
+    /// Lock global da skill (spec §7.1): sessão e o Cancelar do agente.
     geracao: Option<(String, Arc<AtomicBool>)>,
 }
 
@@ -259,7 +245,7 @@ fn nome(a: Activity) -> &'static str {
     match a {
         Activity::Recording => "gravando",
         Activity::Processing => "processando",
-        Activity::Generating => "gerando o manual",
+        Activity::Generating => "com a IA trabalhando",
     }
 }
 
@@ -268,6 +254,19 @@ fn estado_gravacao(pausado: Option<bool>) -> EstadoGravacao {
         None => EstadoGravacao::Parado,
         Some(true) => EstadoGravacao::Pausado,
         Some(false) => EstadoGravacao::Gravando,
+    }
+}
+
+/// Print ou recorte da sessão: `shots/...` ou `crops/...`, sem `..` nem caminho absoluto.
+fn validar_print(rel: &str) -> Result<(), ApiError> {
+    let mut comps = Path::new(rel).components();
+    let pasta_ok =
+        matches!(comps.next(), Some(Component::Normal(p)) if p == "shots" || p == "crops");
+    let resto: Vec<_> = comps.collect();
+    if pasta_ok && !resto.is_empty() && resto.iter().all(|c| matches!(c, Component::Normal(_))) {
+        Ok(())
+    } else {
+        Err(ApiError::new("estado_invalido", "imagem inválida"))
     }
 }
 
@@ -324,14 +323,12 @@ impl<D: Deps> App<D> {
     }
 
     pub fn inicio(&self) -> Result<Inicio, ApiError> {
-        let cfg = self.config()?;
-        let configurado = !cfg.outline_url.is_empty() && self.deps.token()?.is_some();
         let claude = self.deps.claude();
         let st = self.st();
         Ok(Inicio {
             claude_versao: claude.as_ref().ok().cloned(),
+            configurado: claude.is_ok(),
             claude_erro: claude.err(),
-            configurado,
             gravacao: estado_gravacao(st.gravacao.as_ref().map(|g| g.pausado)),
             gravando: st.gravacao.as_ref().map(|g| g.id.clone()),
             gerando: st.geracao.as_ref().map(|g| g.0.clone()),
@@ -359,81 +356,50 @@ impl<D: Deps> App<D> {
         let store = self.deps.store();
         let atividade = self.st().atividade.get(id).copied();
         let resumo = get_session(store, id, atividade)?;
-        let dir = store.dir(id);
-        let candidatos = if dir.join("candidates.json").is_file() {
+        let meta = store.meta(id)?;
+        let facts = store.facts(id)?;
+        let candidatos = if facts.has_candidates {
             Some(store.candidates(id)?.len())
         } else {
             None
         };
-        let validacao = store
-            .read_file(id, "result.json")
-            .ok()
-            .and_then(|b| serde_json::from_slice::<AgentResult>(&b).ok())
-            .map(|r| r.validacao)
-            .unwrap_or_default();
-        let publish = store.publish_state(id)?;
         Ok(Detalhe {
             resumo,
             candidatos,
-            colecao: publish.as_ref().map(|p| p.collection_id.clone()),
-            pai: publish.and_then(|p| p.parent_document_id),
-            validacao,
-            pasta: dir.display().to_string(),
+            pop: facts.pop,
+            alvo: meta.alvo,
+            escopo: meta.escopo,
+            o_que_mudou: meta.o_que_mudou,
+            pasta: store.dir(id).display().to_string(),
         })
     }
 
-    /// Testa URL e token com `collections.list`; só grava se der certo. Token vazio = o guardado.
-    pub fn conectar_outline(&self, url: &str, token: &str) -> Result<Vec<Collection>, ApiError> {
-        let url = url.trim().trim_end_matches('/');
-        if url.is_empty() {
-            return Err(ApiError::new("estado_invalido", "informe a URL do Outline"));
+    /// Os passos montados da gravação; vazio enquanto a sessão não foi processada.
+    pub fn registro(&self, id: &str) -> Result<Vec<Candidate>, ApiError> {
+        validar_id(id)?;
+        let store = self.deps.store();
+        if !store.facts(id)?.has_candidates {
+            return Ok(vec![]);
         }
-        let token = match token.trim() {
-            "" => self
-                .deps
-                .token()?
-                .ok_or_else(|| ApiError::new("estado_invalido", "informe o token do Outline"))?,
-            t => t.to_string(),
-        };
-        let colecoes = self.deps.wiki(url, &token)?.collections()?;
-        self.deps.save_token(&token)?;
-        let mut cfg = self.config()?;
-        cfg.outline_url = url.to_string();
-        self.salvar_config(&cfg)?;
-        Ok(colecoes)
+        Ok(store.candidates(id)?)
     }
 
-    fn credenciais(&self) -> Result<(AppConfig, String), ApiError> {
-        let cfg = self.config()?;
-        match self.deps.token()? {
-            Some(t) if !cfg.outline_url.is_empty() => Ok((cfg, t)),
-            _ => Err(ApiError::new(
-                "estado_invalido",
-                "configure o Outline (URL e token) nas Configurações",
-            )),
-        }
+    /// O texto do POP escrito pela skill (`pop.md`).
+    pub fn texto_pop(&self, id: &str) -> Result<Option<String>, ApiError> {
+        validar_id(id)?;
+        Ok(self.deps.store().pop_md(id)?)
     }
 
-    pub fn colecoes(&self) -> Result<Vec<Collection>, ApiError> {
-        let (cfg, token) = self.credenciais()?;
-        Ok(self.deps.wiki(&cfg.outline_url, &token)?.collections()?)
+    /// Bytes de um print ou recorte (`shots/` ou `crops/`).
+    pub fn print(&self, id: &str, rel: &str) -> Result<Vec<u8>, ApiError> {
+        validar_id(id)?;
+        validar_print(rel)?;
+        Ok(self.deps.store().read_file(id, rel)?)
     }
 
-    pub fn documentos(&self, colecao: &str) -> Result<Vec<DocNode>, ApiError> {
-        let (cfg, token) = self.credenciais()?;
-        Ok(self
-            .deps
-            .wiki(&cfg.outline_url, &token)?
-            .documents(colecao)?)
-    }
-
-    pub fn gravar(&self, titulo: &str, quando: &str) -> Result<String, ApiError> {
-        if titulo.trim().is_empty() {
-            return Err(ApiError::new(
-                "estado_invalido",
-                "diga o que você vai documentar",
-            ));
-        }
+    pub fn gravar(&self, nova: &NovaGravacao, quando: &str) -> Result<String, ApiError> {
+        nova.validar()
+            .map_err(|m| ApiError::new("estado_invalido", m))?;
         let cfg = self.config()?;
         let mut st = self.st();
         if st.gravacao.is_some() {
@@ -442,7 +408,7 @@ impl<D: Deps> App<D> {
         let (id, handle) = start_recording(
             self.deps.store(),
             self.deps.recorder(),
-            titulo,
+            nova,
             quando,
             &cfg.captura,
         )?;
@@ -492,13 +458,21 @@ impl<D: Deps> App<D> {
         }
     }
 
-    /// Para e processa (D10).
+    /// Para, processa e gera o POP em seguida, na mesma thread. Devolve o id assim que a
+    /// gravação está salva e processada; o resultado da IA chega pelos eventos.
     pub fn parar(&self) -> Result<String, ApiError> {
-        // Recording -> Processing sem instante livre: a sessão nunca fica sem Activity.
+        // Recording -> Processing -> Generating sem instante livre: a sessão nunca fica sem Activity.
         let id = self.parar_gravacao(Some(Activity::Processing))?;
-        let r = self.processar_dentro(&id);
-        self.liberar(&id, Acao::Processar, r.as_ref().err(), None);
-        r?;
+        if let Err(e) = self.processar_dentro(&id) {
+            self.liberar(&id, Acao::Processar, Some(&e), None);
+            return Err(e);
+        }
+        if let Err(e) = self.gerar_com(&id, Some(Activity::Processing)) {
+            // falhou antes de reservar a IA (outra geração rodando, config ilegível)
+            if self.st().atividade.get(&id) == Some(&Activity::Processing) {
+                self.liberar(&id, Acao::Gerar, Some(&e), None);
+            }
+        }
         Ok(id)
     }
 
@@ -529,16 +503,12 @@ impl<D: Deps> App<D> {
                 id: g.id.clone(),
                 titulo: self.titulo(&g.id),
                 acao: Acao::Parar,
-                url: None,
+                pop: None,
                 erro: Some(e.to_string()),
             });
         }
         r?;
         Ok(g.id)
-    }
-
-    fn parar_sem_processar(&self) -> Result<String, ApiError> {
-        self.parar_gravacao(None)
     }
 
     fn ocupar(&self, id: &str, a: Activity) -> Result<(), ApiError> {
@@ -555,7 +525,8 @@ impl<D: Deps> App<D> {
         Ok(())
     }
 
-    fn liberar(&self, id: &str, acao: Acao, erro: Option<&ApiError>, url: Option<String>) {
+    /// Solta a sessão (e o lock da IA, se for dela) e emite `Fim`.
+    fn liberar(&self, id: &str, acao: Acao, erro: Option<&ApiError>, pop: Option<PopResult>) {
         {
             let mut st = self.st();
             st.atividade.remove(id);
@@ -568,12 +539,12 @@ impl<D: Deps> App<D> {
             id: id.into(),
             titulo: self.titulo(id),
             acao,
-            url,
+            pop: pop.map(Box::new),
             erro: erro.map(|e| e.mensagem.clone()),
         });
     }
 
-    /// Monta candidatos e crops.
+    /// Monta candidatos, crops e o registro.
     pub fn processar(&self, id: &str) -> Result<usize, ApiError> {
         validar_id(id)?;
         self.ocupar(id, Activity::Processing)?;
@@ -593,19 +564,27 @@ impl<D: Deps> App<D> {
         )?)
     }
 
-    fn ocupar_geracao(&self, id: &str) -> Result<Arc<AtomicBool>, ApiError> {
+    /// Reserva o lock global da IA. `vindo_de` é a Activity que a sessão pode já ter (o
+    /// processamento do `parar`), trocada por `Generating` sob o mesmo lock.
+    fn ocupar_geracao(
+        &self,
+        id: &str,
+        vindo_de: Option<Activity>,
+    ) -> Result<Arc<AtomicBool>, ApiError> {
         let mut st = self.st();
         if let Some((outra, _)) = &st.geracao {
             return Err(ApiError::new(
                 "ocupado",
-                format!("aguarde a geração de \"{}\"", self.titulo(outra)),
+                format!("aguarde a IA terminar \"{}\"", self.titulo(outra)),
             ));
         }
         if let Some(atual) = st.atividade.get(id) {
-            return Err(ApiError::new(
-                "ocupado",
-                format!("a sessão já está {}", nome(*atual)),
-            ));
+            if Some(*atual) != vindo_de {
+                return Err(ApiError::new(
+                    "ocupado",
+                    format!("a sessão já está {}", nome(*atual)),
+                ));
+            }
         }
         let cancel = Arc::new(AtomicBool::new(false));
         st.atividade.insert(id.to_string(), Activity::Generating);
@@ -615,168 +594,87 @@ impl<D: Deps> App<D> {
         Ok(cancel)
     }
 
-    /// "Sobrescrever" no diálogo do D9: a revisão remota passa a ser a última conhecida.
-    fn aceitar_revisao_remota(
+    /// Roda a skill com o lock da IA: reserva, cria o agente, chama `f` e solta.
+    fn com_ia(
         &self,
-        cfg: &AppConfig,
-        token: &str,
         id: &str,
-    ) -> Result<(), ApiError> {
-        let store = self.deps.store();
-        let Some(mut estado) = store.publish_state(id)? else {
-            return Ok(());
-        };
-        let Some(oid) = estado.outline_id.clone() else {
-            return Ok(());
-        };
-        estado.revision = Some(
-            self.deps
-                .wiki(&cfg.outline_url, token)?
-                .info(&oid)?
-                .revision,
-        );
-        store.save_publish_state(id, &estado)?;
-        Ok(())
+        acao: Acao,
+        vindo_de: Option<Activity>,
+        f: impl FnOnce(&D::Agent, &mut dyn FnMut(&str)) -> Result<AgentOutcome, CommandError>,
+    ) -> Result<AgentOutcome, ApiError> {
+        let cfg = self.config()?;
+        let cancel = self.ocupar_geracao(id, vindo_de)?;
+        let r = (|| -> Result<AgentOutcome, ApiError> {
+            let agent = self.deps.agent(&cfg, cancel)?;
+            Ok(f(&agent, &mut |p| self.progresso(id, p))?)
+        })();
+        self.concluir_geracao(id, acao, &r);
+        r
     }
 
-    pub fn gerar(
-        &self,
-        id: &str,
-        colecao: &str,
-        pai: Option<&str>,
-        sobrescrever: bool,
-    ) -> Result<AgentOutcome, ApiError> {
+    fn gerar_com(&self, id: &str, vindo_de: Option<Activity>) -> Result<AgentOutcome, ApiError> {
+        self.com_ia(id, Acao::Gerar, vindo_de, |agent, p| {
+            gerar_pop(self.deps.store(), agent, id, p)
+        })
+    }
+
+    /// Gera o POP (criar ou editar, pelo tipo da gravação).
+    pub fn gerar(&self, id: &str) -> Result<AgentOutcome, ApiError> {
         validar_id(id)?;
-        let (cfg, token) = self.credenciais()?;
-        if colecao.trim().is_empty() {
+        self.gerar_com(id, None)
+    }
+
+    pub fn ajustar(&self, id: &str, texto: &str) -> Result<AgentOutcome, ApiError> {
+        validar_id(id)?;
+        if texto.trim().is_empty() {
             return Err(ApiError::new(
                 "estado_invalido",
-                "escolha a coleção do Outline",
+                "descreva o ajuste desejado",
             ));
         }
-        let pai = pai.map(str::trim).filter(|p| !p.is_empty());
-        if let Some(p) = pai {
-            if !tem_doc(&self.documentos(colecao.trim())?, p) {
-                return Err(ApiError::new(
-                    "estado_invalido",
-                    "o documento escolhido não existe mais no Outline",
-                ));
-            }
-        }
-        let cancel = self.ocupar_geracao(id)?;
-        let r = (|| -> Result<AgentOutcome, ApiError> {
-            if sobrescrever {
-                self.aceitar_revisao_remota(&cfg, &token, id)?;
-            }
-            let agent = self.deps.agent(&cfg, &token, cancel)?;
-            Ok(generate_manual(
-                self.deps.store(),
-                &agent,
-                id,
-                colecao.trim(),
-                pai,
-                &mut |p| self.progresso(id, p),
-            )?)
-        })();
-        self.concluir_geracao(id, Acao::Gerar, &r);
-        r
+        self.com_ia(id, Acao::Ajustar, None, |agent, p| {
+            ajustar_pop(self.deps.store(), agent, id, texto, p)
+        })
     }
 
-    // ponytail: "sobrescrever" depois de um exit 3 da skill repete a linha em feedback.jsonl;
-    // a skill só aplica a última, então a duplicata não muda o resultado
-    pub fn melhorar(
-        &self,
-        id: &str,
-        texto: &str,
-        sobrescrever: bool,
-    ) -> Result<AgentOutcome, ApiError> {
+    /// "Aprovar e publicar" (rascunho) ou "Aplicar na wiki" (edição pronta).
+    pub fn publicar(&self, id: &str) -> Result<AgentOutcome, ApiError> {
         validar_id(id)?;
-        let (cfg, token) = self.credenciais()?;
-        let cancel = self.ocupar_geracao(id)?;
-        let r = (|| -> Result<AgentOutcome, ApiError> {
-            let wiki = self.deps.wiki(&cfg.outline_url, &token)?;
-            let agent = self.deps.agent(&cfg, &token, cancel)?;
-            Ok(improve_manual(
-                self.deps.store(),
-                &wiki,
-                &agent,
-                id,
-                texto,
-                sobrescrever,
-                &mut |p| self.progresso(id, p),
-            )?)
-        })();
-        self.concluir_geracao(id, Acao::Melhorar, &r);
-        r
+        self.com_ia(id, Acao::Publicar, None, |agent, p| {
+            publicar_pop(self.deps.store(), agent, id, p)
+        })
     }
 
-    /// Remonta os passos e gera o manual do zero no mesmo destino e documento.
-    pub fn refazer_tudo(&self, id: &str, sobrescrever: bool) -> Result<AgentOutcome, ApiError> {
+    /// Descarta o que a IA produziu e gera de novo a partir da gravação.
+    pub fn refazer(&self, id: &str) -> Result<AgentOutcome, ApiError> {
         validar_id(id)?;
-        let (cfg, token) = self.credenciais()?;
-        let (colecao, pai) = match self.deps.store().publish_state(id)? {
-            Some(p) => (p.collection_id, p.parent_document_id),
-            None => (
-                cfg.colecao_padrao.clone().ok_or_else(|| {
-                    ApiError::new("estado_invalido", "escolha o destino em Gerar")
-                })?,
-                cfg.documento_padrao.clone(),
-            ),
-        };
-        let cancel = self.ocupar_geracao(id)?;
-        let r = (|| -> Result<AgentOutcome, ApiError> {
-            self.processar_dentro(id)?;
-            // sem o steps.json a skill parte do zero; com ele, trataria como melhoria
-            let steps = self.deps.store().dir(id).join("steps.json");
-            match std::fs::remove_file(&steps) {
-                Err(e) if e.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(ApiError::new(
-                        "outro",
-                        format!("falha ao apagar {}: {e}", steps.display()),
-                    ));
-                }
-                _ => {}
-            }
-            if sobrescrever {
-                self.aceitar_revisao_remota(&cfg, &token, id)?;
-            }
-            let agent = self.deps.agent(&cfg, &token, cancel)?;
-            Ok(generate_manual(
-                self.deps.store(),
-                &agent,
-                id,
-                &colecao,
-                pai.as_deref(),
-                &mut |p| self.progresso(id, p),
-            )?)
-        })();
-        self.concluir_geracao(id, Acao::Gerar, &r);
-        r
+        self.com_ia(id, Acao::Gerar, None, |agent, p| {
+            refazer_pop(self.deps.store(), agent, id, p)
+        })
     }
 
     /// Solta a trava; com perguntas emite `Perguntas` em vez de `Fim`.
     fn concluir_geracao(&self, id: &str, acao: Acao, r: &Result<AgentOutcome, ApiError>) {
-        if let Ok(AgentOutcome::Perguntas(_)) = r {
-            {
-                let mut st = self.st();
-                st.atividade.remove(id);
-                if st.geracao.as_ref().is_some_and(|g| g.0 == id) {
-                    st.geracao = None;
+        let pop = match r {
+            Ok(AgentOutcome::Perguntas(_)) => {
+                {
+                    let mut st = self.st();
+                    st.atividade.remove(id);
+                    if st.geracao.as_ref().is_some_and(|g| g.0 == id) {
+                        st.geracao = None;
+                    }
                 }
+                (self.emit)(Evento::Sessao { id: id.into() });
+                (self.emit)(Evento::Perguntas {
+                    id: id.into(),
+                    titulo: self.titulo(id),
+                });
+                return;
             }
-            (self.emit)(Evento::Sessao { id: id.into() });
-            (self.emit)(Evento::Perguntas {
-                id: id.into(),
-                titulo: self.titulo(id),
-            });
-            return;
-        }
-        self.liberar(
-            id,
-            acao,
-            r.as_ref().err(),
-            r.as_ref().ok().and_then(|x| x.url().map(str::to_string)),
-        );
+            Ok(AgentOutcome::Pronto(p)) => Some(p.clone()),
+            Err(_) => None,
+        };
+        self.liberar(id, acao, r.as_ref().err(), pop);
     }
 
     pub fn perguntas(&self, id: &str) -> Result<Option<Perguntas>, ApiError> {
@@ -794,20 +692,9 @@ impl<D: Deps> App<D> {
         respostas
             .validar(&p)
             .map_err(|e| ApiError::new("outro", e))?;
-        let (cfg, token) = self.credenciais()?;
-        let cancel = self.ocupar_geracao(id)?;
-        let r = (|| -> Result<AgentOutcome, ApiError> {
-            let agent = self.deps.agent(&cfg, &token, cancel)?;
-            Ok(answer_questions(
-                self.deps.store(),
-                &agent,
-                id,
-                respostas,
-                &mut |p| self.progresso(id, p),
-            )?)
-        })();
-        self.concluir_geracao(id, Acao::Responder, &r);
-        r
+        self.com_ia(id, Acao::Responder, None, |agent, pr| {
+            answer_questions(self.deps.store(), agent, id, respostas, pr)
+        })
     }
 
     pub fn pular(&self, id: &str) -> Result<AgentOutcome, ApiError> {
@@ -833,131 +720,13 @@ impl<D: Deps> App<D> {
         Ok(())
     }
 
-    /// Apaga a gravação; com `outline`, antes manda o documento para a lixeira do Outline.
-    pub fn excluir(&self, id: &str, outline: bool) -> Result<(), ApiError> {
+    /// Apaga só a pasta local; o rascunho na wiki fica (nada é apagado na wiki).
+    pub fn excluir(&self, id: &str) -> Result<(), ApiError> {
         validar_id(id)?;
-        let wiki = if outline {
-            let (cfg, token) = self.credenciais()?;
-            Some(self.deps.wiki(&cfg.outline_url, &token)?)
-        } else {
-            None
-        };
         self.ocupar(id, Activity::Processing)?;
-        let r = delete_session(self.deps.store(), wiki.as_ref(), id).map_err(ApiError::from);
+        let r = delete_session(self.deps.store(), id).map_err(ApiError::from);
         self.st().atividade.remove(id);
         (self.emit)(Evento::Sessao { id: id.into() });
-        r
-    }
-
-    pub fn aprovar(&self, id: &str) -> Result<(), ApiError> {
-        validar_id(id)?;
-        let (cfg, token) = self.credenciais()?;
-        // Reserva a sessão: um segundo clique concorrente recebe `ocupado` sem tocar no disco.
-        self.ocupar(id, Activity::Processing)?;
-        let r = (|| -> Result<Option<String>, ApiError> {
-            let wiki = self.deps.wiki(&cfg.outline_url, &token)?;
-            Ok(approve(self.deps.store(), &wiki, id)?.url)
-        })();
-        self.liberar(
-            id,
-            Acao::Aprovar,
-            r.as_ref().err(),
-            r.as_ref().ok().cloned().flatten(),
-        );
-        r.map(|_| ())
-    }
-
-    /// Só no rascunho ou no publicado, e sem nada rodando na sessão.
-    fn exigir_rascunho(&self, id: &str) -> Result<(), ApiError> {
-        validar_id(id)?;
-        match self.detalhe(id)?.resumo.status {
-            SessionStatus::Draft | SessionStatus::Published => Ok(()),
-            _ => Err(ApiError::new(
-                "estado_invalido",
-                "a sessão não tem rascunho",
-            )),
-        }
-    }
-
-    pub fn passos(&self, id: &str) -> Result<Vec<PassoUi>, ApiError> {
-        validar_id(id)?;
-        let m = self
-            .deps
-            .store()
-            .manual(id)?
-            .ok_or_else(|| ApiError::new("estado_invalido", "a sessão não tem rascunho"))?;
-        let mut n = 0;
-        Ok(m.secoes
-            .iter()
-            .flat_map(|s| s.passos.iter().map(move |p| (s, p)))
-            .map(|(s, p)| {
-                n += 1;
-                PassoUi {
-                    secao: s.titulo.clone(),
-                    n,
-                    texto: p.texto.clone(),
-                    imagem: p.imagem.clone(),
-                }
-            })
-            .collect())
-    }
-
-    pub fn imagens(&self, id: &str) -> Result<Vec<ImagemUi>, ApiError> {
-        validar_id(id)?;
-        let store = self.deps.store();
-        let extras = store.manual(id)?.map(|m| m.extras).unwrap_or_default();
-        Ok(store
-            .candidates(id)?
-            .into_iter()
-            .filter(|c| c.crop.is_some())
-            .map(|c| ImagemUi {
-                id: c.id,
-                origem: "gravacao",
-            })
-            .chain(extras.into_iter().map(|id| ImagemUi {
-                id,
-                origem: "operador",
-            }))
-            .collect())
-    }
-
-    pub fn miniatura(&self, id: &str, imagem: &str) -> Result<Vec<u8>, ApiError> {
-        validar_id(id)?;
-        let store = self.deps.store();
-        Ok(store.read_file(id, &image_path(store, id, imagem)?)?)
-    }
-
-    pub fn definir_imagem(
-        &self,
-        id: &str,
-        passo: usize,
-        imagem: Option<&str>,
-    ) -> Result<(), ApiError> {
-        self.exigir_rascunho(id)?;
-        Ok(set_step_image(self.deps.store(), id, passo, imagem)?)
-    }
-
-    pub fn adicionar_imagem(&self, id: &str, bytes: &[u8]) -> Result<String, ApiError> {
-        self.exigir_rascunho(id)?;
-        Ok(add_operator_image(self.deps.store(), id, bytes)?)
-    }
-
-    pub fn republicar(&self, id: &str, sobrescrever: bool) -> Result<String, ApiError> {
-        self.exigir_rascunho(id)?;
-        let (cfg, token) = self.credenciais()?;
-        self.ocupar(id, Activity::Processing)?;
-        let r = (|| -> Result<String, ApiError> {
-            let wiki = self.deps.wiki(&cfg.outline_url, &token)?;
-            Ok(republish(self.deps.store(), &wiki, id, sobrescrever)?
-                .url
-                .unwrap_or_default())
-        })();
-        self.liberar(
-            id,
-            Acao::Republicar,
-            r.as_ref().err(),
-            r.as_ref().ok().filter(|u| !u.is_empty()).cloned(),
-        );
         r
     }
 
@@ -967,7 +736,7 @@ impl<D: Deps> App<D> {
         }
     }
 
-    /// Para tudo antes de sair: cancela a geração (o agente mata a árvore do claude em até ~200 ms)
+    /// Para tudo antes de sair: cancela a IA (o agente mata a árvore do claude em até ~200 ms)
     /// e encerra a gravação sem processar.
     pub fn encerrar(&self) -> Result<(), ApiError> {
         self.cancelar();
@@ -978,7 +747,7 @@ impl<D: Deps> App<D> {
             std::thread::sleep(Duration::from_millis(100));
         }
         if self.st().gravacao.is_some() {
-            self.parar_sem_processar()?;
+            self.parar_gravacao(None)?;
         }
         Ok(())
     }

@@ -9,4 +9,3 @@ screenmanual-core = { path = "../core" }
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-keyring = { version = "3", features = ["windows-native"] }
