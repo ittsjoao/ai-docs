@@ -3,7 +3,8 @@ use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use screenmanual_agent::{
-    check_claude, install_skill_dir, ClaudeAgent, LoginRequired, SKILL_FILES, SKILL_MD,
+    check_claude, install_skill_dir, AmbienteFaltando, ClaudeAgent, LoginRequired, MCP_CONFIG,
+    SKILL_FILES, SKILL_MD,
 };
 use screenmanual_core::domain::{PopAcao, PopFase, PopResult};
 use screenmanual_core::ports::{AgentOutcome, PopAgent};
@@ -26,8 +27,8 @@ fn agent() -> ClaudeAgent {
     ClaudeAgent::new(
         PathBuf::from(FAKE),
         PathBuf::from(r"C:\pasta-do-app"),
-        "https://wiki.x",
-        "tok-123",
+        PathBuf::from(r"C:\python\python.exe"),
+        PathBuf::from(r"C:\skills\criar-pop"),
         "sonnet",
     )
 }
@@ -61,7 +62,7 @@ fn gerar_runs_claude_in_the_session_and_reads_result_json() {
         seen,
         [
             "lendo as imagens da gravação",
-            "publicando o rascunho no Outline"
+            "montando o documento do POP"
         ],
         "repetições seguidas viram uma"
     );
@@ -75,10 +76,12 @@ fn gerar_runs_claude_in_the_session_and_reads_result_json() {
         .iter()
         .map(|a| a.as_str().unwrap())
         .collect();
-    assert_eq!(&args[..2], ["-p", "/criar-pop criar"]);
+    assert_eq!(&args[..2], ["-p", "/criar-pop app criar"]);
     assert!(args.contains(&"Edit(./result.json)") && args.contains(&"sonnet"));
-    assert_eq!(fake["outline_url"], "https://wiki.x");
-    assert_eq!(fake["token"], "tok-123");
+    assert!(fake["outline_url"].is_null() && fake["token"].is_null());
+    assert_eq!(fake["pops_python"], r"C:\python\python.exe");
+    assert_eq!(fake["pops_skill_dir"], r"C:\skills\criar-pop");
+    assert_eq!(fake["pythonioencoding"], "utf-8");
     assert!(
         fake["path"]
             .as_str()
@@ -101,6 +104,7 @@ fn gerar_runs_claude_in_the_session_and_reads_result_json() {
     let logs: Vec<_> = std::fs::read_dir(dir.join("logs"))
         .unwrap()
         .map(|e| e.unwrap().path())
+        .filter(|p| p.file_name().unwrap() != "mcp.json")
         .collect();
     assert_eq!(logs.len(), 1);
     assert!(std::fs::read_to_string(&logs[0])
@@ -253,7 +257,7 @@ fn continuar_usa_resume_e_arquiva_as_perguntas() {
     let i = args.iter().position(|a| a == "--resume").unwrap();
     assert_eq!(args[i + 1], "sess-1");
     assert!(
-        args[1].contains("respostas.json") && args[1].contains("criar"),
+        args[1].contains("respostas.json") && args[1].contains("app criar"),
         "{}",
         args[1]
     );
@@ -279,7 +283,7 @@ fn resume_que_falha_roda_do_zero() {
     let args = args_vistos(&dir);
     assert_eq!(
         &args[..2],
-        ["-p", "/criar-pop ajustar"],
+        ["-p", "/criar-pop app ajustar"],
         "a 2ª rodada é do zero, no mesmo modo"
     );
 }
@@ -314,7 +318,7 @@ fn gerar_de_novo_descarta_perguntas_velhas() {
 }
 
 #[test]
-fn continuar_melhoria_retoma_pela_escrita_do_steps() {
+fn continuar_melhoria_retoma_do_ponto_onde_parou() {
     let dir = session("cont-melhoria", "perguntas");
     std::fs::write(dir.join("perguntas.json"), r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"ajustar"}"#).unwrap();
     std::fs::write(dir.join("respostas.json"), r#"{"pular":true}"#).unwrap();
@@ -325,9 +329,7 @@ fn continuar_melhoria_retoma_pela_escrita_do_steps() {
     let args = args_vistos(&dir);
     assert!(args.contains(&"--resume".to_string()));
     assert!(
-        args[1].contains("ajustar")
-            && args[1].contains("steps.json")
-            && !args[1].contains("passo 3"),
+        args[1].contains("app ajustar") && args[1].contains("conversa.jsonl"),
         "{}",
         args[1]
     );
@@ -343,7 +345,7 @@ fn resume_que_sai_so_com_stderr_roda_do_zero() {
     let args = args_vistos(&dir);
     assert_eq!(
         &args[..2],
-        ["-p", "/criar-pop ajustar"],
+        ["-p", "/criar-pop app ajustar"],
         "a 2ª rodada é do zero, no mesmo modo"
     );
 }
@@ -363,7 +365,7 @@ fn continuar_sem_sessao_roda_do_zero() {
     ));
     let args = args_vistos(&dir);
     assert!(!args.contains(&"--resume".to_string()));
-    assert_eq!(&args[..2], ["-p", "/criar-pop criar"]);
+    assert_eq!(&args[..2], ["-p", "/criar-pop app criar"]);
 }
 
 #[test]
@@ -399,6 +401,96 @@ fn cancelar_antes_do_continuar_mantem_as_perguntas() {
     let e = a.continuar(&dir, &mut |_| {}).unwrap_err();
     assert!(e.to_string().contains("cancelada"), "{e}");
     assert!(dir.join("perguntas.json").exists());
+}
+
+const POP_BOM: &str = r#"{"fase":"rascunho","doc_id":"a","url":"https://wiki.x/doc/a"}"#;
+
+#[test]
+fn rascunho_grava_pop_json() {
+    let dir = session("pop-json", "ok");
+    run(&agent(), &dir, PopAcao::Criar).0.unwrap();
+    assert_eq!(
+        std::fs::read_to_string(dir.join("pop.json")).unwrap(),
+        POP_BOM
+    );
+}
+
+#[test]
+fn erro_de_ambiente_vira_ambiente_faltando() {
+    let dir = session("ambiente", "erro_ambiente");
+    let err = run(&agent(), &dir, PopAcao::Publicar).0.unwrap_err();
+    let falta = err
+        .downcast_ref::<AmbienteFaltando>()
+        .unwrap_or_else(|| panic!("{err}"));
+    assert_eq!(falta.0, "A wiki não respondeu. Confira a VPN.");
+    assert!(!dir.join("pop.json").exists());
+}
+
+#[test]
+fn erro_da_skill_leva_a_mensagem_e_preserva_o_pop_json_anterior() {
+    let dir = session("erro-skill", "ok");
+    run(&agent(), &dir, PopAcao::Criar).0.unwrap();
+    std::fs::write(dir.join("fake-mode.txt"), "erro_skill").unwrap();
+    let err = run(&agent(), &dir, PopAcao::Ajustar).0.unwrap_err();
+    assert_eq!(err.to_string(), "Não deu para montar o POP.");
+    assert_eq!(
+        std::fs::read_to_string(dir.join("pop.json")).unwrap(),
+        POP_BOM,
+        "o pop.json do rascunho sobrevive a uma rodada que terminou em erro"
+    );
+}
+
+#[test]
+fn mcp_json_e_gravado_em_logs() {
+    let dir = session("mcp", "ok");
+    run(&agent(), &dir, PopAcao::Criar).0.unwrap();
+    let mcp = dir.join("logs").join("mcp.json");
+    assert_eq!(std::fs::read_to_string(&mcp).unwrap(), MCP_CONFIG);
+    let args = args_vistos(&dir);
+    let i = args.iter().position(|a| a == "--mcp-config").unwrap();
+    assert!(Path::new(&args[i + 1]).is_absolute());
+    assert!(Path::new(&args[i + 1]).ends_with("logs/mcp.json"));
+    assert_eq!(std::fs::read_to_string(&args[i + 1]).unwrap(), MCP_CONFIG);
+    assert!(args.contains(&"--strict-mcp-config".to_string()));
+}
+
+#[test]
+fn perguntas_guardam_a_acao_para_continuar() {
+    let dir = session("acao", "perguntas");
+    run(&agent(), &dir, PopAcao::Editar).0.unwrap();
+    let salvo: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("perguntas.json")).unwrap())
+            .unwrap();
+    assert_eq!(salvo["modo"], "editar");
+    // sem sessão: o continuar roda do zero na mesma ação
+    let mut p = salvo.clone();
+    p.as_object_mut().unwrap().remove("session_id");
+    std::fs::write(dir.join("perguntas.json"), p.to_string()).unwrap();
+    std::fs::write(dir.join("respostas.json"), r#"{"pular":true}"#).unwrap();
+    agent().continuar(&dir, &mut |_| {}).unwrap();
+    assert_eq!(&args_vistos(&dir)[..2], ["-p", "/criar-pop app editar"]);
+}
+
+#[test]
+fn continuar_sem_resume_roda_do_zero_com_conversa() {
+    let dir = session("sem-resume", "resume_falha");
+    std::fs::write(dir.join("perguntas.json"), r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"criar"}"#).unwrap();
+    std::fs::write(dir.join("respostas.json"), r#"{"pular":true}"#).unwrap();
+    let conversa = "{\"papel\":\"ia\"}\n";
+    std::fs::write(dir.join("conversa.jsonl"), conversa).unwrap();
+    let r = agent().continuar(&dir, &mut |_| {}).unwrap();
+    assert!(matches!(r, AgentOutcome::Pronto(_)));
+    let args = args_vistos(&dir);
+    assert!(
+        !args.contains(&"--resume".to_string()),
+        "a 2ª execução é do zero"
+    );
+    assert_eq!(&args[..2], ["-p", "/criar-pop app criar"]);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("conversa.jsonl")).unwrap(),
+        conversa,
+        "o histórico fica intacto para a skill reler"
+    );
 }
 
 fn home_temp(name: &str) -> PathBuf {
