@@ -16,6 +16,8 @@ pub trait SessionStore {
     fn events(&self, id: &str) -> PortResult<Vec<Event>>;
     fn candidates(&self, id: &str) -> PortResult<Vec<Candidate>>;
     fn save_candidates(&self, id: &str, candidates: &[Candidate]) -> PortResult<()>;
+    /// Grava `registro.md`, o texto da gravação que a IA lê.
+    fn save_registro(&self, id: &str, md: &str) -> PortResult<()>;
     fn manual(&self, id: &str) -> PortResult<Option<Manual>>;
     fn save_manual(&self, id: &str, manual: &Manual) -> PortResult<()>;
     /// Decodifica PNG/JPEG, grava como `crops/u###.png` (próximo número livre) e devolve `u###`.

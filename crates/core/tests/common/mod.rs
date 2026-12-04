@@ -15,6 +15,7 @@ pub struct Sess {
     pub meta: Option<SessionMeta>,
     pub events: Vec<Event>,
     pub candidates: Option<Vec<Candidate>>,
+    pub registro: Option<String>,
     pub manual: Option<Manual>,
     pub markdown: Option<String>,
     pub files: HashMap<String, Vec<u8>>,
@@ -83,6 +84,10 @@ impl SessionStore for FakeStore {
     }
     fn save_candidates(&self, id: &str, candidates: &[Candidate]) -> Result<()> {
         self.edit(id, |s| s.candidates = Some(candidates.to_vec()));
+        Ok(())
+    }
+    fn save_registro(&self, id: &str, md: &str) -> Result<()> {
+        self.edit(id, |s| s.registro = Some(md.to_string()));
         Ok(())
     }
     fn manual(&self, id: &str) -> Result<Option<Manual>> {

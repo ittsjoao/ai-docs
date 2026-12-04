@@ -15,6 +15,7 @@ use serde::Serialize;
 const META: &str = "session.json";
 const EVENTS: &str = "events.jsonl";
 const CANDIDATES: &str = "candidates.json";
+const REGISTRO: &str = "registro.md";
 const STEPS: &str = "steps.json";
 const MANUAL_MD: &str = "manual.md";
 const PUBLISHED: &str = "published";
@@ -200,6 +201,10 @@ impl SessionStore for FsStore {
 
     fn save_candidates(&self, id: &str, candidates: &[Candidate]) -> Result<()> {
         write_json(&self.file(id, CANDIDATES), candidates)
+    }
+
+    fn save_registro(&self, id: &str, md: &str) -> Result<()> {
+        write_atomic(&self.file(id, REGISTRO), md.as_bytes())
     }
 
     fn manual(&self, id: &str) -> Result<Option<Manual>> {

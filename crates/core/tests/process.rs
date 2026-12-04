@@ -35,6 +35,15 @@ fn builds_candidates_and_crops() {
 }
 
 #[test]
+fn processar_grava_registro() {
+    let store = session();
+    let img = FakeImaging::default();
+    process_session(&store, &img, "s1", &BuildConfig::default()).unwrap();
+    let registro = store.get("s1").registro.expect("registro.md");
+    assert!(registro.starts_with("# Registro da gravação:"));
+}
+
+#[test]
 fn failure_is_recorded_on_session() {
     let store = session();
     let img = FakeImaging {
