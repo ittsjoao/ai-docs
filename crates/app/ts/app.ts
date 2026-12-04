@@ -112,6 +112,8 @@ let instalando: Execucao | null = null;
 
 /** `passos`: uma conferência que acabou de voltar, para não conferir de novo. */
 function abrirAssistente(deConfig: boolean, passos: Passo[] | null = null): void {
+  // o mesmo erro chega pelo evento e pela rejeição: já aberto, não reabre nem confere de novo
+  if (st.tela === "assistente") return;
   st.tela = "assistente";
   st.ass = novoAssistente(deConfig);
   if (passos) st.ass.passos = passos;
@@ -123,7 +125,7 @@ let conferindoPorTras = false;
 
 /** Conferência da abertura sem travar a lista: o assistente só abre se faltar algo. */
 async function conferirPorTras(): Promise<void> {
-  if (conferindoPorTras) return;
+  if (conferindoPorTras || st.tela === "assistente") return;
   conferindoPorTras = true;
   try {
     const passos = await invoke<Passo[]>("configuracao");
