@@ -91,6 +91,11 @@ fn ao_evento(app: &AppHandle, ev: Evento) {
                 let _ = atalhos.register(atalho_marcar());
             }
         }
+        // a pessoa mesma clicou em Cancelar: não é falha para notificar
+        Evento::Fim {
+            kind: Some("cancelada"),
+            ..
+        } => {}
         Evento::Fim {
             titulo,
             acao,

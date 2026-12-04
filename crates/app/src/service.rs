@@ -15,7 +15,7 @@ use screenmanual_core::domain::{
     SessionStatus, SkillStatus,
 };
 use screenmanual_core::ports::{
-    AgentOutcome, Imaging, PopAgent, Recorder, RecordingHandle, SessionStore,
+    AgentOutcome, Cancelada, Imaging, PopAgent, Recorder, RecordingHandle, SessionStore,
 };
 use screenmanual_core::queries::{get_session, list_sessions, SessionSummary};
 use screenmanual_settings::AppConfig;
@@ -140,10 +140,13 @@ pub enum Evento {
         /// Em caixa: o `PopResult` inteiro deixaria todo `Evento` grande.
         pop: Option<Box<PopResult>>,
         erro: Option<String>,
+        /// `kind` do `ApiError` quando há erro: com `login` a UI mostra "Fazer login", com
+        /// `ambiente` reabre a configuração inicial, com `cancelada` só avisa.
+        kind: Option<&'static str>,
     },
 }
 
-/// Erro serializável para a UI. `kind`: login | ambiente | configuracao | ocupado |
+/// Erro serializável para a UI. `kind`: login | ambiente | cancelada | configuracao | ocupado |
 /// estado_invalido | outro.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ApiError {
@@ -185,14 +188,17 @@ impl From<CommandError> for ApiError {
     }
 }
 
-/// `{:#}` mostra a cadeia inteira de contextos; `LoginRequired` vira `login` e
-/// `AmbienteFaltando` (a skill acusou falta de wiki, Python...) vira `ambiente`.
+/// `{:#}` mostra a cadeia inteira de contextos (o agente já sobe só a frase simples);
+/// `LoginRequired` vira `login`, `AmbienteFaltando` (a skill acusou falta de wiki, Python...)
+/// vira `ambiente` e o Cancelar vira `cancelada`.
 impl From<anyhow::Error> for ApiError {
     fn from(e: anyhow::Error) -> Self {
         let kind = if tem::<LoginRequired>(&e) {
             "login"
         } else if tem::<AmbienteFaltando>(&e) {
             "ambiente"
+        } else if tem::<Cancelada>(&e) {
+            "cancelada"
         } else {
             "outro"
         };
@@ -205,8 +211,9 @@ impl From<anyhow::Error> for ApiError {
 pub struct Inicio {
     pub claude_versao: Option<String>,
     pub claude_erro: Option<String>,
-    /// Todos os passos da configuração inicial estão ok (pronto para gravar e gerar).
-    pub configurado: bool,
+    /// Todos os passos da configuração inicial estão ok (pronto para gravar e gerar); `None`
+    /// enquanto não houve conferência (a UI pede `configuracao` em seguida).
+    pub configurado: Option<bool>,
     pub gravacao: EstadoGravacao,
     pub gravando: Option<String>,
     pub gerando: Option<String>,
@@ -240,7 +247,8 @@ struct Estado<H> {
     gravacao: Option<Gravando<H>>,
     /// Lock global da skill (spec §7.1): sessão e o Cancelar do agente.
     geracao: Option<(String, Arc<AtomicBool>)>,
-    /// `tudo_ok` da última conferência da configuração; `None` = ainda não conferiu.
+    /// `tudo_ok` da última conferência da configuração; `None` = ainda não conferiu, ou um
+    /// erro de ambiente pediu conferir de novo.
     configurado: Option<bool>,
 }
 
@@ -372,13 +380,14 @@ impl<D: Deps> App<D> {
         Ok(self.configuracao())
     }
 
+    /// Não confere a configuração (`claude mcp get` sem VPN leva segundos): devolve a última
+    /// conferência, se houve.
     pub fn inicio(&self) -> Result<Inicio, ApiError> {
         let claude = self.deps.claude();
-        let configurado = self.configurado();
         let st = self.st();
         Ok(Inicio {
             claude_versao: claude.as_ref().ok().cloned(),
-            configurado,
+            configurado: st.configurado,
             claude_erro: claude.err(),
             gravacao: estado_gravacao(st.gravacao.as_ref().map(|g| g.pausado)),
             gravando: st.gravacao.as_ref().map(|g| g.id.clone()),
@@ -550,7 +559,7 @@ impl<D: Deps> App<D> {
             estado: EstadoGravacao::Parado,
             id: g.id.clone(),
         });
-        let r = stop_recording(self.deps.store(), &g.id, g.handle);
+        let r = stop_recording(self.deps.store(), &g.id, g.handle).map_err(ApiError::from);
         if r.is_err() {
             self.st().atividade.remove(&g.id);
         }
@@ -562,7 +571,8 @@ impl<D: Deps> App<D> {
                 titulo: self.titulo(&g.id),
                 acao: Acao::Parar,
                 pop: None,
-                erro: Some(e.to_string()),
+                erro: Some(e.mensagem.clone()),
+                kind: Some(e.kind),
             });
         }
         r?;
@@ -583,13 +593,17 @@ impl<D: Deps> App<D> {
         Ok(())
     }
 
-    /// Solta a sessão (e o lock da IA, se for dela) e emite `Fim`.
+    /// Solta a sessão (e o lock da IA, se for dela) e emite `Fim`. Erro de ambiente (wiki fora,
+    /// login da wiki vencido, Claude sumiu) invalida a última conferência da configuração.
     fn liberar(&self, id: &str, acao: Acao, erro: Option<&ApiError>, pop: Option<PopResult>) {
         {
             let mut st = self.st();
             st.atividade.remove(id);
             if st.geracao.as_ref().is_some_and(|g| g.0 == id) {
                 st.geracao = None;
+            }
+            if erro.is_some_and(|e| e.kind == "ambiente") {
+                st.configurado = None;
             }
         }
         (self.emit)(Evento::Sessao { id: id.into() });
@@ -599,6 +613,7 @@ impl<D: Deps> App<D> {
             acao,
             pop: pop.map(Box::new),
             erro: erro.map(|e| e.mensagem.clone()),
+            kind: erro.map(|e| e.kind),
         });
     }
 

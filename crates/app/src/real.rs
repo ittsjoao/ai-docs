@@ -4,44 +4,67 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
-use screenmanual_agent::{check_claude, find_claude, install_skill_dir, ClaudeAgent, CustomSkill};
-use screenmanual_app::{ler_mcp_get, python_valido, AcaoPasso, Deps, EstadoPasso, PassoId};
+use screenmanual_agent::{
+    check_claude, find_claude, install_skill_dir, saida_com_limite, AmbienteFaltando, ClaudeAgent,
+    CustomSkill, Saida,
+};
+use screenmanual_app::{
+    ler_mcp_get, python_valido, wiki_sem_rede, AcaoPasso, Deps, EstadoPasso, PassoId,
+};
 use screenmanual_capture::WinRecorder;
 use screenmanual_core::domain::SkillStatus;
 use screenmanual_settings::{AppConfig, Paths};
 use screenmanual_store::{FsStore, ImageCrops};
 
-const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+/// Limite de cada conferência da configuração inicial (`claude mcp get` sem VPN demora).
+const CONFERIR: Duration = Duration::from_secs(20);
+/// Limite de uma instalação (winget, instalador do Claude).
+const INSTALAR: Duration = Duration::from_secs(15 * 60);
+/// A IA não abre sem o Claude: a UI reabre a configuração inicial.
+const SEM_CLAUDE: &str = "Não consegui abrir o Claude. Refaça a configuração inicial.";
 const MCP_URL: &str = "https://wiki.auster.local/mcp";
 const MCP_NOME: &str = "Wiki_Auster";
 /// Código do winget para "já instalado": para a pessoa, o passo está feito.
 const WINGET_JA_INSTALADO: i32 = 0x8A15_0061_u32 as i32;
 
-/// Roda sem janela e devolve (stdout + stderr, código de saída).
-fn rodar(cmd: &mut Command) -> Result<(String, i32)> {
-    let o = cmd.creation_flags(CREATE_NO_WINDOW).output()?;
-    let mut texto = String::from_utf8_lossy(&o.stdout).into_owned();
-    texto.push_str(&String::from_utf8_lossy(&o.stderr));
-    Ok((texto, o.status.code().unwrap_or(-1)))
+/// Roda sem janela, com limite de tempo; o stderr só vai para o log.
+fn rodar(cmd: &mut Command, limite: Duration) -> Result<Saida> {
+    let o = saida_com_limite(cmd, limite).with_context(|| format!("{cmd:?}"))?;
+    if !o.stderr.trim().is_empty() {
+        eprintln!("{cmd:?} ({}): {}", o.code, o.stderr.trim());
+    }
+    Ok(o)
+}
+
+/// Instalação com frase simples na falha (o detalhe vai para o log).
+fn instalacao(cmd: &mut Command, frase: &'static str) -> Result<Saida> {
+    rodar(cmd, INSTALAR).map_err(|e| {
+        eprintln!("instalação falhou: {e:#}");
+        anyhow!(frase)
+    })
 }
 
 fn winget(id: &str) -> Result<()> {
-    let (saida, code) = rodar(Command::new("winget").args([
-        "install",
-        "--id",
-        id,
-        "-e",
-        "--silent",
-        "--accept-package-agreements",
-        "--accept-source-agreements",
-    ]))
-    .context("winget indisponível")?;
-    if code != 0 && code != WINGET_JA_INSTALADO {
-        eprintln!("winget install {id} falhou ({code}): {saida}");
-        bail!("Não consegui instalar. Peça ajuda ao suporte de TI.");
+    const FALHOU: &str = "Não consegui instalar. Peça ajuda ao suporte de TI.";
+    let o = instalacao(
+        Command::new("winget").args([
+            "install",
+            "--id",
+            id,
+            "-e",
+            "--silent",
+            "--accept-package-agreements",
+            "--accept-source-agreements",
+        ]),
+        FALHOU,
+    )?;
+    if o.code != 0 && o.code != WINGET_JA_INSTALADO {
+        eprintln!("winget install {id} falhou ({}): {}", o.code, o.stdout);
+        bail!(FALHOU);
     }
     Ok(())
 }
@@ -118,8 +141,8 @@ impl RealDeps {
                 acao: AcaoPasso::Instalar,
             };
         };
-        match rodar(Command::new(exe).args(["auth", "status"])) {
-            Ok((_, 0)) => EstadoPasso::Ok { detalhe: versao },
+        match rodar(Command::new(exe).args(["auth", "status"]), CONFERIR) {
+            Ok(o) if o.code == 0 => EstadoPasso::Ok { detalhe: versao },
             _ => EstadoPasso::Falta {
                 detalhe: "Falta entrar na sua conta".into(),
                 acao: AcaoPasso::Entrar,
@@ -150,11 +173,12 @@ impl RealDeps {
         let Some(exe) = self.claude_exe() else {
             return EstadoPasso::Bloqueado;
         };
-        match rodar(Command::new(exe).args(["mcp", "get", MCP_NOME])) {
-            Ok((saida, code)) => ler_mcp_get(&saida, code),
+        match saida_com_limite(Command::new(exe).args(["mcp", "get", MCP_NOME]), CONFERIR) {
+            // o "No MCP server found" pode vir pelo stderr
+            Ok(o) => ler_mcp_get(&format!("{}\n{}", o.stdout, o.stderr), o.code),
             Err(e) => {
                 eprintln!("claude mcp get falhou: {e:#}");
-                ler_mcp_get("", 1)
+                wiki_sem_rede()
             }
         }
     }
@@ -174,11 +198,12 @@ impl RealDeps {
         }
         candidatos.push((r"C:\Program Files\Python312\python.exe".into(), vec![]));
         candidatos.into_iter().find_map(|(exe, args)| {
-            let (saida, code) = rodar(Command::new(exe).args(args).args(["-c", SONDA])).ok()?;
-            if code != 0 {
+            // só o stdout: um aviso do Python no stderr não estraga a leitura
+            let o = rodar(Command::new(exe).args(args).args(["-c", SONDA]), CONFERIR).ok()?;
+            if o.code != 0 {
                 return None;
             }
-            python_valido(saida.lines().last()?)
+            python_valido(o.stdout.lines().last()?)
         })
     }
 
@@ -226,9 +251,9 @@ impl RealDeps {
             .join("criar-pop")
             .join("scripts")
             .join("ambiente.py");
-        let faltando = rodar(Command::new(py).arg(script))
+        let faltando = rodar(Command::new(py).arg(script), CONFERIR)
             .ok()
-            .and_then(|(saida, _)| serde_json::from_str::<serde_json::Value>(&saida).ok())
+            .and_then(|o| serde_json::from_str::<serde_json::Value>(&o.stdout).ok())
             .and_then(|v| v["faltando"].as_array().cloned());
         match faltando {
             Some(f) if f.iter().any(|x| x == "libreoffice") => EstadoPasso::Falta {
@@ -266,11 +291,24 @@ impl Deps for RealDeps {
             .unwrap_or_else(|e| e.into_inner())
             .clone()
     }
+    /// Falhas aqui são de ambiente (a UI reabre a configuração inicial), em frase simples.
     fn agent(&self, cfg: &AppConfig, cancel: Arc<AtomicBool>) -> Result<ClaudeAgent> {
-        self.claude().map_err(|e| anyhow!("{e}"))?;
+        let (Some(exe), Ok(_)) = (self.claude_exe(), self.claude()) else {
+            eprintln!("Claude Code indisponível: {:?}", self.claude());
+            return Err(AmbienteFaltando(SEM_CLAUDE.into()).into());
+        };
         // a cada execução: a edição ou a restauração da skill vale sem reiniciar o app
-        install_skill_dir(&self.home, &self.skill.content()?)?;
-        let exe = self.claude_exe().context("Claude Code não encontrado")?;
+        if let Err(e) = self
+            .skill
+            .content()
+            .and_then(|c| install_skill_dir(&self.home, &c))
+        {
+            eprintln!("skill /criar-pop não instalada: {e:#}");
+            return Err(AmbienteFaltando(
+                "Não consegui preparar o Pops. Refaça a configuração inicial.".into(),
+            )
+            .into());
+        }
         if !self.cli_dir.join("pops-cli.exe").is_file() {
             eprintln!("pops-cli.exe não está em {}", self.cli_dir.display());
             bail!("O Pops está incompleto. Reinstale o aplicativo.");
@@ -317,36 +355,49 @@ impl Deps for RealDeps {
     fn instalar(&self, p: PassoId) -> Result<()> {
         match p {
             PassoId::Claude => {
-                let (saida, code) = rodar(Command::new("powershell").args([
-                    "-NoProfile",
-                    "-ExecutionPolicy",
-                    "Bypass",
-                    "-Command",
-                    "irm https://claude.ai/install.ps1 | iex",
-                ]))?;
+                const FALHOU: &str =
+                    "Não consegui instalar o Claude. Confira a internet e tente de novo.";
+                let o = instalacao(
+                    Command::new("powershell").args([
+                        "-NoProfile",
+                        "-ExecutionPolicy",
+                        "Bypass",
+                        "-Command",
+                        "irm https://claude.ai/install.ps1 | iex",
+                    ]),
+                    FALHOU,
+                )?;
                 self.procurar_claude();
-                if code != 0 || self.claude_exe().is_none() {
-                    eprintln!("instalador do Claude falhou ({code}): {saida}");
-                    bail!("Não consegui instalar o Claude. Confira a internet e tente de novo.");
+                if o.code != 0 || self.claude_exe().is_none() {
+                    eprintln!("instalador do Claude falhou ({}): {}", o.code, o.stdout);
+                    bail!(FALHOU);
                 }
                 Ok(())
             }
             PassoId::Skill => Ok(()),
             PassoId::Wiki => {
-                let exe = self.claude_exe().context("Claude Code não encontrado")?;
-                let (saida, code) = rodar(Command::new(exe).args([
-                    "mcp",
-                    "add",
-                    "--transport",
-                    "http",
-                    "--scope",
-                    "user",
-                    MCP_NOME,
-                    MCP_URL,
-                ]))?;
-                if code != 0 {
-                    eprintln!("claude mcp add falhou ({code}): {saida}");
-                    bail!("Não consegui conectar à wiki. Tente de novo.");
+                const FALHOU: &str = "Não consegui conectar à wiki. Tente de novo.";
+                let exe = self.claude_exe().ok_or_else(|| anyhow!(SEM_CLAUDE))?;
+                let o = rodar(
+                    Command::new(exe).args([
+                        "mcp",
+                        "add",
+                        "--transport",
+                        "http",
+                        "--scope",
+                        "user",
+                        MCP_NOME,
+                        MCP_URL,
+                    ]),
+                    CONFERIR,
+                )
+                .map_err(|e| {
+                    eprintln!("claude mcp add falhou: {e:#}");
+                    anyhow!(FALHOU)
+                })?;
+                if o.code != 0 {
+                    eprintln!("claude mcp add falhou ({}): {}", o.code, o.stdout);
+                    bail!(FALHOU);
                 }
                 Ok(())
             }
@@ -355,13 +406,16 @@ impl Deps for RealDeps {
         }
     }
     fn abrir_login(&self) -> Result<()> {
-        let exe = self.claude_exe().context("Claude Code não instalado")?;
+        let exe = self.claude_exe().ok_or_else(|| anyhow!(SEM_CLAUDE))?;
         Command::new("cmd")
             .arg("/k")
             .arg(exe)
             .creation_flags(CREATE_NEW_CONSOLE)
             .spawn()
-            .context("falha ao abrir o terminal")?;
+            .map_err(|e| {
+                eprintln!("console do login não abriu: {e}");
+                anyhow!("Não consegui abrir a janela de login. Tente de novo.")
+            })?;
         Ok(())
     }
 }

@@ -78,6 +78,15 @@ pub fn tudo_ok(p: &[Passo]) -> bool {
     p.iter().all(|p| matches!(p.estado, EstadoPasso::Ok { .. }))
 }
 
+/// A wiki não respondeu (sem rede, sem VPN ou a conferência passou do tempo).
+pub fn wiki_sem_rede() -> EstadoPasso {
+    EstadoPasso::Erro {
+        mensagem:
+            "Não consegui falar com a wiki. Confira se você está na rede da Auster ou na VPN."
+                .into(),
+    }
+}
+
 /// Lê a saída de `claude mcp get Wiki_Auster`.
 pub fn ler_mcp_get(stdout: &str, code: i32) -> EstadoPasso {
     let falta = |detalhe: &str, acao| EstadoPasso::Falta {
@@ -88,18 +97,21 @@ pub fn ler_mcp_get(stdout: &str, code: i32) -> EstadoPasso {
         return falta("Ainda não conectada", AcaoPasso::Conectar);
     }
     let baixa = stdout.to_lowercase();
-    if stdout.contains("✔ Connected") {
+    // o glifo antes de "Connected" muda com a versão e o console (✔, ✓, √): vale a palavra
+    let conectada = baixa.lines().any(|l| {
+        l.contains("connected")
+            && !["not connected", "disconnected", "failed"]
+                .iter()
+                .any(|n| l.contains(n))
+    });
+    if conectada {
         EstadoPasso::Ok {
             detalhe: "Conectada".into(),
         }
     } else if baixa.contains("needs authentication") || baixa.contains("needs auth") {
         falta("Falta entrar na sua conta da wiki", AcaoPasso::Entrar)
     } else {
-        EstadoPasso::Erro {
-            mensagem:
-                "Não consegui falar com a wiki. Confira se você está na rede da Auster ou na VPN."
-                    .into(),
-        }
+        wiki_sem_rede()
     }
 }
 
@@ -154,6 +166,30 @@ mod tests {
     fn mcp_conectado_e_ok() {
         let saida = "Wiki_Auster:\n  Status: ✔ Connected\n  Type: http\n";
         assert!(matches!(ler_mcp_get(saida, 0), EstadoPasso::Ok { .. }));
+        // o glifo muda com a versão e com a fonte do console
+        for status in [
+            "✓ Connected",
+            "√ Connected",
+            "Status: ✔ Connected",
+            "connected",
+        ] {
+            let saida = format!("Wiki_Auster:\n  Status: {status}\n");
+            assert!(
+                matches!(ler_mcp_get(&saida, 0), EstadoPasso::Ok { .. }),
+                "{status}"
+            );
+        }
+    }
+
+    #[test]
+    fn mcp_desconectado_nao_conta_como_conectado() {
+        for status in ["✗ Failed to connect", "Not connected", "✗ Disconnected"] {
+            let saida = format!("Wiki_Auster:\n  Status: {status}\n");
+            assert!(
+                matches!(ler_mcp_get(&saida, 0), EstadoPasso::Erro { .. }),
+                "{status}"
+            );
+        }
     }
 
     #[test]

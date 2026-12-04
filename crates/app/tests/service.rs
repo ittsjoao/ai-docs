@@ -226,15 +226,29 @@ fn skill_personalizada_aparece_no_inicio_e_volta_ao_padrao() {
 #[test]
 fn inicio_mostra_claude_ausente() {
     let (app, _rx) = app("inicio");
-    assert!(app.inicio().unwrap().configurado);
     *app.deps().claude.lock().unwrap() = Err("Claude Code não encontrado".into());
     app.configuracao();
     let i = app.inicio().unwrap();
     assert_eq!(i.claude_versao, None);
     assert_eq!(i.claude_erro.as_deref(), Some("Claude Code não encontrado"));
-    assert!(!i.configurado);
+    assert_eq!(i.configurado, Some(false));
     assert_eq!(i.gravacao, EstadoGravacao::Parado);
     assert_eq!(i.skill, SkillStatus::default());
+}
+
+#[test]
+fn inicio_nao_espera_a_conferencia() {
+    let (app, _rx) = app("inicio-rapido");
+    let i = app.inicio().unwrap();
+    assert_eq!(i.configurado, None, "ainda não conferiu");
+    assert_eq!(
+        *app.deps().conferidos.lock().unwrap(),
+        0,
+        "o início não confere nada"
+    );
+    app.configuracao();
+    assert_eq!(app.inicio().unwrap().configurado, Some(true));
+    assert_eq!(*app.deps().conferidos.lock().unwrap(), 5);
 }
 
 #[test]
@@ -248,6 +262,13 @@ fn erros_viram_kinds_que_a_ui_entende() {
     );
     let e = ApiError::from(anyhow::anyhow!("raiz").context("camada"));
     assert_eq!((e.kind, e.mensagem.as_str()), ("outro", "camada: raiz"));
+    let e = ApiError::from(CommandError::Unknown(
+        screenmanual_core::ports::Cancelada.into(),
+    ));
+    assert_eq!(
+        (e.kind, e.mensagem.as_str()),
+        ("cancelada", "Geração cancelada.")
+    );
     let json = serde_json::to_value(ApiError::new("ocupado", "x")).unwrap();
     assert_eq!(
         json,
@@ -277,6 +298,103 @@ fn erro_de_ambiente_chega_como_kind_ambiente() {
     assert_eq!(
         ApiError::from(CommandError::Unknown(cadeia)).kind,
         "ambiente"
+    );
+}
+
+/// O Fim de cada ação longa leva o tipo do erro: a UI decide "Fazer login" ou a configuração.
+fn kind_do_fim(ev: &[Evento], id: &str) -> Option<&'static str> {
+    ev.iter()
+        .rev()
+        .find_map(|e| match e {
+            Evento::Fim { id: i, kind, .. } if i == id => Some(*kind),
+            _ => None,
+        })
+        .flatten()
+}
+
+#[test]
+fn ambiente_faltando_reabre_a_configuracao() {
+    let (app, rx) = app("ambiente-config");
+    app.configuracao();
+    assert_eq!(app.inicio().unwrap().configurado, Some(true));
+    // a geração que o Parar dispara sozinho (o parar volta Ok)
+    *app.deps().plano.lock().unwrap() = Plano::Ambiente;
+    let id = rascunho(&app, "Manual");
+    assert_eq!(kind_do_fim(&eventos(&rx), &id), Some("ambiente"));
+    assert_eq!(
+        app.inicio().unwrap().configurado,
+        None,
+        "a configuração é conferida de novo"
+    );
+    // gravar confere de novo: a wiki caiu, então fica recusado
+    app.deps().passos.lock().unwrap().insert(
+        PassoId::Wiki,
+        EstadoPasso::Erro {
+            mensagem: "sem VPN".into(),
+        },
+    );
+    assert_eq!(
+        app.gravar(&nova("Outro"), QUANDO).unwrap_err().kind,
+        "configuracao"
+    );
+    // também pela ação disparada pela UI
+    app.deps().passos.lock().unwrap().clear();
+    app.configuracao();
+    assert_eq!(app.gerar(&id).unwrap_err().kind, "ambiente");
+    assert_eq!(app.inicio().unwrap().configurado, None);
+}
+
+#[test]
+fn login_no_parar_chega_no_fim() {
+    let (app, rx) = app("login-parar");
+    *app.deps().plano.lock().unwrap() = Plano::Login;
+    let id = rascunho(&app, "Manual");
+    assert_eq!(kind_do_fim(&eventos(&rx), &id), Some("login"));
+    assert!(
+        app.inicio().unwrap().configurado.is_some(),
+        "login não é ambiente"
+    );
+}
+
+#[test]
+fn tres_rodadas_de_perguntas_ate_o_rascunho() {
+    let (app, rx) = app("tres-rodadas");
+    *app.deps().plano.lock().unwrap() = Plano::Rodadas(2);
+    let id = rascunho(&app, "Manual");
+    assert_eq!(status(&app, &id), SessionStatus::Awaiting);
+    assert_eq!(app.perguntas(&id).unwrap().unwrap().perguntas[0].id, "q1");
+    eventos(&rx);
+
+    let r = app.responder(&id, &erp()).unwrap();
+    let AgentOutcome::Perguntas(p) = r else {
+        panic!("esperava a 2ª rodada")
+    };
+    assert_eq!(p.perguntas[0].id, "q2");
+    assert_eq!(status(&app, &id), SessionStatus::Awaiting);
+    let ev = eventos(&rx);
+    assert!(
+        ev.iter().any(|e| matches!(e, Evento::Perguntas { .. })),
+        "{ev:?}"
+    );
+    assert!(
+        !ev.iter().any(|e| matches!(e, Evento::Fim { .. })),
+        "{ev:?}"
+    );
+    assert_eq!(app.inicio().unwrap().gerando, None, "a trava foi solta");
+
+    let q2: Respostas =
+        serde_json::from_str(r#"{"respostas":[{"id":"q2","escolhas":["a"]}]}"#).unwrap();
+    assert!(matches!(
+        app.responder(&id, &q2).unwrap(),
+        AgentOutcome::Pronto(_)
+    ));
+    assert_eq!(status(&app, &id), SessionStatus::Draft);
+    let conversa =
+        std::fs::read_to_string(app.deps().store.dir(&id).join("conversa.jsonl")).unwrap();
+    assert_eq!(
+        conversa.lines().count(),
+        2,
+        "uma linha por rodada respondida"
     );
 }
 
@@ -319,12 +437,36 @@ fn uma_geracao_por_vez_e_cancelar() {
     assert_eq!(app.processar(&a).unwrap_err().kind, "ocupado");
     assert_eq!(app.excluir(&a).unwrap_err().kind, "ocupado");
 
+    eventos(&rx);
     app.cancelar();
     let e = t.join().unwrap().unwrap_err();
-    assert!(e.mensagem.contains("cancelada"), "{}", e.mensagem);
-    assert_eq!(status(&app, &a), SessionStatus::Error);
+    assert_eq!(
+        (e.kind, e.mensagem.as_str()),
+        ("cancelada", "Geração cancelada.")
+    );
+    assert_eq!(
+        status(&app, &a),
+        SessionStatus::Ready,
+        "cancelar não é erro: o refazer já tinha limpado o POP"
+    );
+    assert_eq!(kind_do_fim(&eventos(&rx), &a), Some("cancelada"));
     assert_eq!(app.inicio().unwrap().gerando, None);
     assert!(!app.ocupado());
+}
+
+#[test]
+fn cancelar_a_resposta_volta_a_esperar_respostas() {
+    let (app, _rx) = app("cancelar-resposta");
+    let id = com_perguntas(&app);
+    *app.deps().plano.lock().unwrap() = Plano::EsperaCancelar;
+    let (a, i) = (app.clone(), id.clone());
+    let t = std::thread::spawn(move || a.responder(&i, &erp()));
+    while app.inicio().unwrap().gerando.is_none() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.cancelar();
+    assert_eq!(t.join().unwrap().unwrap_err().kind, "cancelada");
+    assert_eq!(status(&app, &id), SessionStatus::Awaiting);
 }
 
 #[test]
@@ -780,7 +922,7 @@ fn gravar_antes_da_configuracao_e_recusado() {
         e.mensagem,
         "Termine a configuração inicial antes de gravar."
     );
-    assert!(!app.inicio().unwrap().configurado);
+    assert_eq!(app.inicio().unwrap().configurado, Some(false));
     assert!(!app.ocupado());
 }
 
@@ -814,12 +956,12 @@ fn executar_passo_reconfere() {
     let passos = app.executar_passo(PassoId::Wiki).unwrap();
     assert_eq!(*app.deps().instalados.lock().unwrap(), [PassoId::Wiki]);
     assert!(matches!(passos[3].estado, EstadoPasso::Falta { .. }));
-    assert!(!app.inicio().unwrap().configurado);
+    assert_eq!(app.inicio().unwrap().configurado, Some(false));
     let passos = app.executar_passo(PassoId::Python).unwrap();
     assert!(passos
         .iter()
         .all(|p| matches!(p.estado, EstadoPasso::Ok { .. })));
-    assert!(app.inicio().unwrap().configurado);
+    assert_eq!(app.inicio().unwrap().configurado, Some(true));
     app.gravar(&nova("Manual"), QUANDO).unwrap();
 }
 

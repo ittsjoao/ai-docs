@@ -4,7 +4,7 @@ use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use anyhow::{bail, Result};
+use anyhow::Result;
 use screenmanual_agent::{AmbienteFaltando, LoginRequired};
 use screenmanual_app::{AcaoPasso, Deps, EstadoPasso, PassoId};
 use screenmanual_core::domain::{CaptureConfig, CropSpec, Perguntas, PopAcao, SkillStatus};
@@ -22,6 +22,8 @@ pub enum Plano {
     /// Espera `portao` abrir (ou o Cancelar) e termina como `Ok`.
     Segura,
     Perguntas,
+    /// Pergunta no `run` e em cada `continuar` até `n` rodadas respondidas; depois, rascunho.
+    Rodadas(usize),
 }
 
 pub struct FakeDeps {
@@ -41,6 +43,8 @@ pub struct FakeDeps {
     pub instalados: Mutex<Vec<PassoId>>,
     /// Quantas vezes o console de login foi aberto.
     pub logins: Mutex<usize>,
+    /// Quantos passos foram conferidos.
+    pub conferidos: Mutex<usize>,
 }
 
 impl FakeDeps {
@@ -58,6 +62,7 @@ impl FakeDeps {
             passos: Mutex::default(),
             instalados: Mutex::default(),
             logins: Mutex::default(),
+            conferidos: Mutex::default(),
         }
     }
 
@@ -109,6 +114,7 @@ impl Deps for FakeDeps {
         Ok(())
     }
     fn conferir(&self, p: PassoId) -> EstadoPasso {
+        *self.conferidos.lock().unwrap() += 1;
         if let Some(e) = self.passos.lock().unwrap().get(&p) {
             return e.clone();
         }
@@ -200,11 +206,20 @@ pub struct FakeAgent {
 
 const PERGUNTAS: &str = r#"{"perguntas":[{"id":"q1","pergunta":"Qual sistema?","opcoes":["ERP","CRM"]}],"session_id":"sess-1","modo":"criar"}"#;
 
+/// Grava `perguntas.json` com uma pergunta `q<n>`, como a skill.
+fn perguntar(dir: &Path, n: usize) -> Result<AgentOutcome> {
+    let json = format!(
+        r#"{{"perguntas":[{{"id":"q{n}","pergunta":"Dúvida {n}?","opcoes":["a","b"]}}],"modo":"criar","rodada":{n}}}"#
+    );
+    std::fs::write(dir.join("perguntas.json"), &json)?;
+    Ok(AgentOutcome::Perguntas(serde_json::from_str(&json)?))
+}
+
 impl FakeAgent {
     fn esperar(&self, ate: impl Fn() -> bool) -> Result<()> {
         loop {
             if self.cancel.load(SeqCst) {
-                bail!("geração cancelada");
+                return Err(Cancelada.into());
             }
             if ate() {
                 return Ok(());
@@ -236,7 +251,10 @@ impl PopAgent for FakeAgent {
                     PERGUNTAS,
                 )?));
             }
-            Plano::Ok | Plano::Perguntas => {}
+            Plano::Rodadas(n) if n > 0 && !dir.join("respostas.json").exists() => {
+                return perguntar(dir, 1);
+            }
+            Plano::Ok | Plano::Perguntas | Plano::Rodadas(_) => {}
         }
         let anterior: Option<serde_json::Value> = std::fs::read(dir.join("pop.json"))
             .ok()
@@ -259,8 +277,25 @@ impl PopAgent for FakeAgent {
         Ok(AgentOutcome::Pronto(serde_json::from_value(pop)?))
     }
 
+    /// Como o agente real: pergunta de novo arquiva as respostas; cancelar volta a esperar.
     fn continuar(&self, dir: &Path, progress: &mut dyn FnMut(&str)) -> PortResult<AgentOutcome> {
-        let r = self.run(dir, PopAcao::Criar, progress)?;
+        if let Plano::Rodadas(n) = self.plano {
+            let respondidas = std::fs::read_to_string(dir.join("conversa.jsonl"))
+                .unwrap_or_default()
+                .lines()
+                .count();
+            if respondidas < n {
+                progress("lendo");
+                let _ = std::fs::remove_file(dir.join("respostas.json"));
+                return perguntar(dir, respondidas + 1);
+            }
+        }
+        let r = self.run(dir, PopAcao::Criar, progress);
+        if r.as_ref().is_err_and(|e| e.is::<Cancelada>()) {
+            let _ = std::fs::remove_file(dir.join("respostas.json"));
+            return r;
+        }
+        let r = r?;
         let _ = std::fs::remove_file(dir.join("perguntas.json"));
         let _ = std::fs::remove_file(dir.join("respostas.json"));
         Ok(r)
