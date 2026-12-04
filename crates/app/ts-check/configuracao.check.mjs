@@ -89,4 +89,10 @@ assert.match(cfg, /<span id="cfg-modelo-rot">Modelo do Claude<\/span>/);
 assert.match(htmlConfiguracoes({ config: { modelo_claude: "sonnet", python: null }, inicio: { ...inicio, gravacao: "gravando" }, salvo: "", instalando: false }),
   /data-acao="assistente" disabled/);
 
+// o início não espera a conferência: sem resultado ainda, a tela não afirma nada
+const comConfigurado = (configurado) => htmlConfiguracoes({ config: { modelo_claude: "sonnet", python: null }, inicio: { ...inicio, configurado }, salvo: "", instalando: false });
+assert.match(comConfigurado(true), /Tudo pronto neste computador\./);
+assert.match(comConfigurado(false), /Falta terminar a configuração\./);
+assert.match(comConfigurado(null), /Ainda não conferida\./);
+
 console.log("configuração ok");

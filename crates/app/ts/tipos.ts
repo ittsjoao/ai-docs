@@ -29,7 +29,9 @@ export interface Candidato {
 }
 export interface Detalhe extends Resumo { candidatos: number | null; pop: PopResult | null; alvo: string | null; escopo: Escopo | null; o_que_mudou: string | null; pasta: string; }
 export interface Inicio {
-  claude_versao: string | null; claude_erro: string | null; configurado: boolean;
+  claude_versao: string | null; claude_erro: string | null;
+  /** `null`: ainda não conferiu (o início não espera a conferência). */
+  configurado: boolean | null;
   gravacao: Gravacao; gravando: string | null; gerando: string | null;
   skill: SkillStatus;
 }
@@ -49,7 +51,7 @@ export type Evento =
   | { evento: "sessao"; id: string }
   | { evento: "progresso"; id: string; texto: string }
   | { evento: "gravacao"; estado: Gravacao; id: string }
-  | { evento: "fim"; id: string; titulo: string; acao: string; pop: PopResult | null; erro: string | null }
+  | { evento: "fim"; id: string; titulo: string; acao: string; pop: PopResult | null; erro: string | null; kind: string | null }
   | { evento: "perguntas"; id: string; titulo: string }
   | { evento: "pedir_titulo" }
   | { evento: "confirmar_sair" };

@@ -161,7 +161,7 @@ export function htmlConfiguracoes({ config: c, inicio: i, salvo, instalando }: C
     </section>
     <section class="ajuste">
       <p>Configuração inicial<span class="dica">Claude Code, skill, wiki, Python e LibreOffice.</span></p>
-      <div><p>${i.configurado ? "Tudo pronto neste computador." : "Falta terminar a configuração."}</p>
+      <div><p>${i.configurado ? "Tudo pronto neste computador." : i.configurado === false ? "Falta terminar a configuração." : "Ainda não conferida."}</p>
         <div class="botoes"><button type="button" class="btn sec" data-acao="assistente"${gravando || instalando ? " disabled" : ""}>Refazer a configuração inicial</button></div>
         ${gravando ? `<p class="dica">Pare a gravação antes.</p>` : instalando ? `<p class="dica">Aguarde a instalação terminar.</p>` : ""}</div>
     </section>

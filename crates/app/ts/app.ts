@@ -73,8 +73,16 @@ async function carregar(): Promise<void> {
     if (n !== cargaAtual) return;
     if (sel !== st.sel) st.menu = false;
     Object.assign(st, { inicio, sessoes, sel, det, texto, registro, falha: "" });
-    // primeiro uso, ou uma conferência falhou: a configuração inicial toma a tela
-    if (!inicio.configurado && st.tela === "sessao") abrirAssistente(false);
+    if (st.tela === "sessao") {
+      // uma conferência falhou: a configuração inicial toma a tela
+      if (inicio.configurado === false) abrirAssistente(false);
+      // ainda não conferiu (o início não espera): no primeiro uso o assistente já abre conferindo;
+      // com gravações, a lista aparece e a conferência corre por trás
+      else if (inicio.configurado === null) {
+        if (sessoes.length) void conferirPorTras();
+        else abrirAssistente(false);
+      }
+    }
   } catch (e) {
     if (n !== cargaAtual) return;
     st.falha = mensagem(e);
@@ -102,11 +110,29 @@ async function abrirDuvidas(id: string): Promise<void> {
  */
 let instalando: Execucao | null = null;
 
-function abrirAssistente(deConfig: boolean): void {
+/** `passos`: uma conferência que acabou de voltar, para não conferir de novo. */
+function abrirAssistente(deConfig: boolean, passos: Passo[] | null = null): void {
   st.tela = "assistente";
   st.ass = novoAssistente(deConfig);
+  if (passos) st.ass.passos = passos;
   // com uma instalação rodando, o fim dela traz os passos
-  if (!instalando) void conferir();
+  else if (!instalando) void conferir();
+}
+
+let conferindoPorTras = false;
+
+/** Conferência da abertura sem travar a lista: o assistente só abre se faltar algo. */
+async function conferirPorTras(): Promise<void> {
+  if (conferindoPorTras) return;
+  conferindoPorTras = true;
+  try {
+    const passos = await invoke<Passo[]>("configuracao");
+    if (!tudoOk(passos) && st.tela === "sessao") abrirAssistente(false, passos);
+  } catch {
+    if (st.tela === "sessao") abrirAssistente(false);
+  }
+  conferindoPorTras = false;
+  await carregar();
 }
 
 /** Confere os cinco passos; devolve se está tudo ok. */
@@ -156,13 +182,35 @@ async function executarPasso(id: PassoId): Promise<void> {
 
 // ---------- ações ----------
 
+/**
+ * O que o tipo do erro de uma ação da IA pede (chega pelo retorno e pelo evento `fim`): `login`
+ * mostra "Fazer login", `ambiente` reabre a configuração inicial (fora da gravação) e `cancelada`
+ * só avisa. Devolve se tratou; o resto vira aviso de quem chamou.
+ */
+function reagirAoErro(kind: string | null | undefined): boolean {
+  switch (kind) {
+    case "login":
+      st.login = true;
+      return true;
+    case "cancelada":
+      st.aviso = "Geração cancelada.";
+      return true;
+    case "ambiente":
+      if (st.inicio) st.inicio.configurado = null;
+      // gravando, a configuração espera: o painel já mostra o erro da sessão
+      if (st.tela === "sessao" && st.inicio?.gravacao === "parado") abrirAssistente(false);
+      return true;
+  }
+  return false;
+}
+
 /** Ação curta: espera o resultado e recarrega. */
 async function tentar(f: () => Promise<unknown>): Promise<void> {
   try {
     await f();
   } catch (e) {
-    st.login = (e as ApiError).kind === "login";
-    st.aviso = st.login ? "" : mensagem(e);
+    st.login = false;
+    if (!reagirAoErro((e as ApiError).kind)) st.aviso = mensagem(e);
   }
   await carregar();
 }
@@ -177,10 +225,9 @@ function disparar(id: string, cmd: string, args: Record<string, unknown> = { id 
   st.login = false;
   invoke(cmd, args).catch(async (e) => {
     await carregar();
-    st.login = (e as ApiError).kind === "login";
     // falha que virou erro da sessão aberta já aparece no painel
     const noPainel = st.det?.id === id && st.det.status === "error";
-    if (!st.login && !noPainel) st.aviso = mensagem(e);
+    if (!reagirAoErro((e as ApiError).kind) && !noPainel) st.aviso = mensagem(e);
     render();
   });
 }
@@ -242,7 +289,7 @@ function renderTrilho(): void {
 function renderFaixa(): void {
   const avisos: string[] = [];
   if (st.inicio?.claude_erro) avisos.push(`<span>O Claude Code não está instalado neste computador. Sem ele a IA não escreve o POP.</span>`);
-  if (st.login) avisos.push(`<span>O Claude Code não está logado.</span><button type="button" class="btn sec" data-acao="login">Fazer login</button>`);
+  if (st.login) avisos.push(`<span>Sua sessão do Claude expirou.</span><button type="button" class="btn sec" data-acao="login">Fazer login</button>`);
   if (st.aviso) avisos.push(`<span>${esc(st.aviso)}</span><button type="button" class="btn sec icone" data-acao="fechar-aviso" aria-label="Fechar aviso">${icone("x")}</button>`);
   trocar($("#faixa"), avisos.map((a) => `<p class="aviso">${icone("circle-alert")}${a}</p>`).join(""));
 }
@@ -492,6 +539,8 @@ __TAURI__.event.listen<Evento>("app", async ({ payload: ev }) => {
     }
     case "fim":
       delete st.progresso[ev.id];
+      // o Parar gera sozinho e volta Ok: o tipo do erro só chega por aqui
+      reagirAoErro(ev.kind);
       return carregar();
     case "perguntas":
       await carregar();
