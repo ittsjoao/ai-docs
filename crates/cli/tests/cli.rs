@@ -107,3 +107,31 @@ fn py_roda_script_e_devolve_saida_e_codigo() {
     assert_eq!(code, 3);
     assert_eq!(out, "olá mundo");
 }
+
+#[test]
+fn tamanho_imprime_bytes() {
+    let cwd = skill_tmp("tamanho");
+    std::fs::create_dir_all(cwd.join("crops")).unwrap();
+    std::fs::write(cwd.join("crops").join("c001.png"), [0u8; 1234]).unwrap();
+    let e = CliEnv {
+        python: None,
+        skill_dir: None,
+        cwd: cwd.clone(),
+    };
+    assert_eq!(
+        run(&args(&["tamanho", "crops/c001.png"]), &e),
+        (0, "1234".to_string())
+    );
+    let (code, out) = run(&args(&["tamanho", "nada.pdf"]), &e);
+    assert_eq!(code, 1);
+    assert!(out.starts_with("erro: "), "{out}");
+    assert_eq!(run(&args(&["tamanho"]), &e).0, 2);
+}
+
+#[test]
+fn tamanho_recusa_caminho_fora_da_pasta() {
+    let e = env(None, None);
+    assert_eq!(run(&args(&["tamanho", "C:\\x.pdf"]), &e).0, 2);
+    assert_eq!(run(&args(&["tamanho", "..\\x.pdf"]), &e).0, 2);
+    assert_eq!(run(&args(&["tamanho", "../x.pdf"]), &e).0, 2);
+}

@@ -1,11 +1,12 @@
-//! `pops-cli`: roda os scripts Python da skill e baixa arquivos para a pasta da sessão.
+//! `pops-cli`: roda os scripts Python da skill, baixa arquivos para a pasta da sessão e mede o
+//! tamanho deles.
 //! Existe porque a permissão do Claude casa por prefixo do comando: `pops-cli py:*` vale,
 //! um caminho longo de python entre aspas foi negado.
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-const USO: &str = "uso: pops-cli py <script> [args] | baixar <url> <arquivo>";
+const USO: &str = "uso: pops-cli py <script> [args] | baixar <url> <arquivo> | tamanho <arquivo>";
 
 pub struct CliEnv {
     pub python: Option<PathBuf>,
@@ -25,6 +26,7 @@ pub fn run(args: &[String], env: &CliEnv) -> (i32, String) {
     match args.first().map(String::as_str) {
         Some("py") if args.len() >= 2 => run_py(env, &args[1], &args[2..]),
         Some("baixar") if args.len() == 3 => baixar(env, &args[1], &args[2]),
+        Some("tamanho") if args.len() == 2 => tamanho(env, &args[1]),
         _ => uso(),
     }
 }
@@ -106,4 +108,16 @@ fn baixar(env: &CliEnv, url: &str, arquivo: &str) -> (i32, String) {
         return erro(format!("não consegui gravar {arquivo}: {e}"));
     }
     (0, format!("ok: {} bytes", corpo.len()))
+}
+
+/// Bytes do arquivo, para o `size` do `create_attachment` (o `Get-Item` seria negado).
+fn tamanho(env: &CliEnv, arquivo: &str) -> (i32, String) {
+    let Some(caminho) = destino_seguro(&env.cwd, arquivo) else {
+        return uso();
+    };
+    match std::fs::metadata(&caminho) {
+        Ok(m) if m.is_file() => (0, m.len().to_string()),
+        Ok(_) => erro(format!("{arquivo} não é um arquivo")),
+        Err(e) => erro(format!("não consegui ler {arquivo}: {e}")),
+    }
 }
