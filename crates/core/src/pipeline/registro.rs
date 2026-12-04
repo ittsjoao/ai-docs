@@ -8,13 +8,27 @@ pub fn render_registro(meta: &SessionMeta, candidates: &[Candidate]) -> String {
     };
     let mut out = format!(
         "# Registro da gravação: {}\n\nGravado em {} · {}\n\n",
-        meta.title, meta.started_at, duracao
+        citar(&meta.title),
+        meta.started_at,
+        duracao
     );
     for c in candidates {
         out.push_str(&linha(c));
         out.push('\n');
     }
     out
+}
+
+/// Texto livre entre aspas, com escape JSON (`\"`, `\n`): quebra de linha ou aspas não podem
+/// partir a linha do candidato. Cortado em 500 caracteres, porque o valor de um editor de
+/// várias linhas pode trazer o documento inteiro.
+fn citar(texto: &str) -> String {
+    const LIMITE: usize = 500;
+    let mut t: String = texto.chars().take(LIMITE).collect();
+    if texto.chars().nth(LIMITE).is_some() {
+        t.push('…');
+    }
+    serde_json::to_string(&t).unwrap_or_default()
 }
 
 fn mmss(ms: u64) -> String {
@@ -46,7 +60,7 @@ fn acao(c: &Candidate) -> String {
         CandidateKind::Switch => "troca de janela".to_string(),
         CandidateKind::Fill => {
             let texto = c.input.as_ref().map_or("", |i| i.text.as_str());
-            let mut s = format!("digitou \"{texto}\"");
+            let mut s = format!("digitou {}", citar(texto));
             if let Some(a) = alvo(c) {
                 s.push_str(&format!(" em {a}"));
             }
@@ -162,7 +176,7 @@ mod tests {
         c4.crop = Some("crops/c004.png".into());
 
         let esperado = "\
-# Registro da gravação: Apuração do ICMS
+# Registro da gravação: \"Apuração do ICMS\"
 
 Gravado em 2026-12-04T10:31:00-03:00 · duração 01:02
 
@@ -196,5 +210,24 @@ c004 [00:25] erp.exe · Notas: clique sem nome (veja o recorte) [possível erro]
             ": tecla Ctrl+S [importante, sem mudança na tela] · print de contexto shots/x.png\n"
         ));
         assert!(r.contains(": digitou \"x\"\n"));
+    }
+
+    #[test]
+    fn texto_com_quebra_e_aspas_fica_numa_linha_so() {
+        let mut m = meta();
+        m.title = "POP \"novo\"\nlinha 2".into();
+        let mut f = cand("c001", 0, CandidateKind::Fill, "a.exe", "A");
+        f.input = input("Rua \"A\"\nCasa 2\\fundos");
+        let mut longo = cand("c002", 1000, CandidateKind::Fill, "a.exe", "A");
+        longo.input = input(&"é".repeat(700));
+        let r = render_registro(&m, &[f, longo]);
+        assert!(r.starts_with("# Registro da gravação: \"POP \\\"novo\\\"\\nlinha 2\"\n"), "{r}");
+        assert!(
+            r.contains("\nc001 [00:00] a.exe · A: digitou \"Rua \\\"A\\\"\\nCasa 2\\\\fundos\"\n"),
+            "{r}"
+        );
+        let linha = r.lines().find(|l| l.starts_with("c002")).unwrap();
+        assert!(linha.ends_with(&format!("digitou \"{}…\"", "é".repeat(500))), "{linha}");
+        assert_eq!(r.lines().filter(|l| l.starts_with('c')).count(), 2);
     }
 }
