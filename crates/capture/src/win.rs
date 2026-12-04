@@ -12,12 +12,13 @@ use windows::Win32::Foundation::{CloseHandle, HWND, POINT, RECT};
 use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
+use windows::Win32::UI::Input::KeyboardAndMouse::{ToUnicodeEx, HKL};
 use windows::Win32::UI::WindowsAndMessaging::{
     GetAncestor, GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowTextW,
     GetWindowThreadProcessId, WindowFromPoint, GA_ROOT,
 };
 
-use crate::aggregate::{Foreground, Probe, Probed, Shot};
+use crate::aggregate::{Foreground, KeyIn, Probe, Probed, Shot, Translated};
 use crate::dhash::dhash;
 use crate::privacy::blackout;
 use crate::quality::classify;
@@ -217,6 +218,50 @@ impl Probe for WinProbe {
     fn focused(&mut self) -> Option<Probed> {
         let e = self.uia.get_focused_element().ok()?;
         Some(self.describe(&e, RootInfo::default()))
+    }
+
+    /// `ToUnicodeEx` com a flag 0x4 (não consome nem altera o estado de tecla morta do sistema).
+    /// Roda no worker, nunca no callback do hook.
+    fn translate(&mut self, k: &KeyIn) -> Translated {
+        let mut state = [0u8; 256];
+        if k.shift {
+            state[0x10] = 0x80;
+        }
+        if k.caps {
+            state[0x14] = 0x01;
+        }
+        if k.altgr {
+            state[0x11] = 0x80;
+            state[0x12] = 0x80;
+        }
+        let mut buf = [0u16; 8];
+        let n = unsafe {
+            ToUnicodeEx(
+                k.vk,
+                k.scan,
+                &state,
+                &mut buf,
+                0x4,
+                Some(HKL(k.hkl as *mut _)),
+            )
+        };
+        if n == 0 {
+            return Translated::None;
+        }
+        let len = n.unsigned_abs().min(buf.len() as u32) as usize;
+        let text = String::from_utf16_lossy(&buf[..len]);
+        match text.chars().next() {
+            Some(c) if n < 0 => Translated::Dead(c),
+            // Caracteres de controle (Ctrl+letra etc.) não são texto.
+            Some(_) if !text.chars().any(char::is_control) => Translated::Text(text),
+            _ => Translated::None,
+        }
+    }
+
+    fn focused_value(&mut self) -> Option<String> {
+        let e = self.uia.get_focused_element().ok()?;
+        let value = e.get_pattern::<UIValuePattern>().ok()?.get_value().ok()?;
+        (!value.is_empty()).then_some(value)
     }
 
     fn screenshot(&mut self, t: u64, x: i32, y: i32, black: Option<Rect>) -> Option<Shot> {

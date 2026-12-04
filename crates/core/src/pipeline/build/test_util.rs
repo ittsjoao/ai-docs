@@ -88,6 +88,7 @@ pub fn typ(t: u64, e: Element, chars: u32) -> Event {
         el: Some(e),
         chars,
         password: false,
+        text: String::new(),
     }
 }
 

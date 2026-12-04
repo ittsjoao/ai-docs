@@ -23,10 +23,12 @@ pub enum Flag {
     AfterAutoPause,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Input {
     pub chars: u32,
     pub password: bool,
+    #[serde(default)]
+    pub text: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -66,7 +68,8 @@ mod tests {
             c.input,
             Some(Input {
                 chars: 14,
-                password: false
+                password: false,
+                text: String::new()
             })
         );
         assert_eq!(c.el.unwrap().rect, None);

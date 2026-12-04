@@ -189,6 +189,7 @@ mod tests {
                 el: Some(el),
                 chars: 14,
                 password: false,
+                text: String::new(),
             },
         ];
         assert_eq!(vocabulary(&meta, &ev), "Emitir NFS-e, ERP, CNPJ");

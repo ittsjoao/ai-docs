@@ -133,6 +133,7 @@ pub(crate) fn group(events: &[Event], cfg: &BuildConfig) -> Vec<Draft> {
                 el,
                 chars,
                 password,
+                ..
             } => {
                 if let Some(prev) = drafts.last_mut() {
                     let same = matches!((&prev.cand.el, el), (Some(a), Some(b)) if a.same_as(b));
@@ -145,6 +146,7 @@ pub(crate) fn group(events: &[Event], cfg: &BuildConfig) -> Vec<Draft> {
                         let input = prev.cand.input.get_or_insert(Input {
                             chars: 0,
                             password: false,
+                            text: String::new(),
                         });
                         input.chars += *chars;
                         input.password |= *password;
@@ -155,6 +157,7 @@ pub(crate) fn group(events: &[Event], cfg: &BuildConfig) -> Vec<Draft> {
                 d.cand.input = Some(Input {
                     chars: *chars,
                     password: *password,
+                    text: String::new(),
                 });
                 push(&mut drafts, d, &mut after_auto_pause);
             }
@@ -215,7 +218,8 @@ mod tests {
             d[0].cand.input,
             Some(Input {
                 chars: 14,
-                password: false
+                password: false,
+                text: String::new()
             })
         );
         assert_eq!(d[0].cand.keys, vec!["Enter".to_string()]);

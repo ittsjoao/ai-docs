@@ -1,6 +1,6 @@
 use screenmanual_core::domain::{CaptureConfig, Element, Event, MouseButton, PauseReason, Rect};
 
-use crate::keys::{classify_key, KeyKind};
+use crate::keys::{classify_key, compor, KeyKind};
 use crate::privacy::{denied, sanitize_url};
 
 /// Entrada crua vinda dos hooks, do relógio (Tick) ou do handle (pausa, marcador, stop).
@@ -24,6 +24,9 @@ pub(crate) enum Raw {
         ctrl: bool,
         alt: bool,
         shift: bool,
+        scan: u32,
+        caps: bool,
+        hkl: isize,
     },
     Tick {
         t: u64,
@@ -70,6 +73,26 @@ pub(crate) struct Shot {
     pub monitor: Rect,
 }
 
+/// Tecla a traduzir em caractere, com o estado do teclado no momento do hook.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct KeyIn {
+    pub vk: u32,
+    pub scan: u32,
+    pub shift: bool,
+    pub caps: bool,
+    pub altgr: bool,
+    pub hkl: isize,
+}
+
+/// Resultado da tradução de uma tecla pelo layout ativo.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Translated {
+    Text(String),
+    /// Tecla morta (´ ~ ^ ` ¨): espera a próxima letra para compor.
+    Dead(char),
+    None,
+}
+
 /// O que o agregador precisa perguntar ao sistema. Implementado por `WinProbe`, e por um fake nos testes.
 pub(crate) trait Probe {
     fn foreground(&mut self) -> Option<Foreground>;
@@ -79,7 +102,14 @@ pub(crate) trait Probe {
     fn screenshot(&mut self, t: u64, x: i32, y: i32, blackout: Option<Rect>) -> Option<Shot>;
     /// Texto cru da barra de endereço da janela ativa (só é chamado para navegadores).
     fn url(&mut self) -> Option<String>;
+    /// Caractere que a tecla produz no layout ativo, sem mexer no estado de tecla morta do sistema.
+    fn translate(&mut self, k: &KeyIn) -> Translated;
+    /// Valor (ValuePattern) do elemento com foco agora; `None` se não houver ou estiver vazio.
+    fn focused_value(&mut self) -> Option<String>;
 }
+
+/// Texto gravado no lugar do que foi digitado em campo de senha.
+const MASCARA: &str = "•••";
 
 const BROWSERS: &[&str] = &["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe"];
 
@@ -116,6 +146,10 @@ struct Typing {
     el: Option<Element>,
     chars: u32,
     password: bool,
+    /// Texto montado a partir das teclas (fallback quando a UIA não devolve o valor).
+    buf: String,
+    /// Tecla morta esperando a próxima letra.
+    dead: Option<char>,
 }
 
 pub(crate) struct Aggregator<P: Probe> {
@@ -174,9 +208,20 @@ impl<P: Probe> Aggregator<P> {
                 ctrl,
                 alt,
                 shift,
+                scan,
+                caps,
+                hkl,
             } => {
                 if !self.paused() {
-                    self.key(t, vk, ctrl, alt, shift, &mut out);
+                    let k = KeyIn {
+                        vk,
+                        scan,
+                        shift,
+                        caps,
+                        altgr: ctrl && alt,
+                        hkl,
+                    };
+                    self.key(t, k, ctrl, alt, &mut out);
                 }
             }
             Raw::Pause { t } => {
@@ -307,12 +352,20 @@ impl<P: Probe> Aggregator<P> {
         });
     }
 
-    fn key(&mut self, t: u64, vk: u32, ctrl: bool, alt: bool, shift: bool, out: &mut Vec<Event>) {
-        if ctrl && alt && OWN_HOTKEY_VKS.contains(&vk) {
+    fn key(&mut self, t: u64, k: KeyIn, ctrl: bool, alt: bool, out: &mut Vec<Event>) {
+        if ctrl && alt && OWN_HOTKEY_VKS.contains(&k.vk) {
             return;
         }
-        match classify_key(vk, ctrl, alt, shift) {
+        match classify_key(k.vk, ctrl, alt, k.shift) {
             KeyKind::Ignore => {}
+            KeyKind::Backspace => {
+                if let Some(ty) = &mut self.typing {
+                    // Backspace sobre tecla morta pendente só a descarta.
+                    if ty.dead.take().is_none() {
+                        ty.buf.pop();
+                    }
+                }
+            }
             KeyKind::Typing => {
                 if self.typing.is_none() {
                     // Início de uma digitação: o Alt+Tab pode ter levado a uma janela da denylist antes do próximo Tick.
@@ -330,10 +383,39 @@ impl<P: Probe> Aggregator<P> {
                         el: focused.and_then(|p| p.el),
                         chars: 0,
                         password,
+                        buf: String::new(),
+                        dead: None,
                     });
                 }
-                if let Some(typing) = &mut self.typing {
-                    typing.chars += 1;
+                // Nunca traduz em campo de senha: o texto vira máscara no flush.
+                let translated = if self.typing.as_ref().is_some_and(|ty| ty.password) {
+                    Translated::None
+                } else {
+                    self.probe.translate(&k)
+                };
+                if let Some(ty) = &mut self.typing {
+                    match translated {
+                        Translated::Dead(c) => {
+                            // Duas teclas mortas seguidas: a primeira sai como está.
+                            if let Some(prev) = ty.dead.replace(c) {
+                                ty.buf.push(prev);
+                            }
+                        }
+                        Translated::Text(s) => {
+                            ty.chars += 1;
+                            match (ty.dead.take(), s.chars().next()) {
+                                (Some(d), Some(base)) if s.chars().count() == 1 => {
+                                    ty.buf.push_str(&compor(d, base))
+                                }
+                                (Some(d), _) => {
+                                    ty.buf.push(d);
+                                    ty.buf.push_str(&s);
+                                }
+                                (None, _) => ty.buf.push_str(&s),
+                            }
+                        }
+                        Translated::None => ty.chars += 1,
+                    }
                 }
             }
             KeyKind::Combo(combo) => {
@@ -345,11 +427,27 @@ impl<P: Probe> Aggregator<P> {
 
     fn flush_typing(&mut self, out: &mut Vec<Event>) {
         if let Some(ty) = self.typing.take().filter(|ty| ty.chars > 0) {
+            let text = if ty.password {
+                MASCARA.to_string()
+            } else {
+                // O valor da UIA só vale se o foco ainda está no campo digitado (um clique pode já ter movido o foco).
+                let same = ty.el.as_ref().is_some_and(|el| {
+                    self.probe
+                        .focused()
+                        .and_then(|p| p.el)
+                        .is_some_and(|f| f.same_as(el))
+                });
+                same.then(|| self.probe.focused_value())
+                    .flatten()
+                    .filter(|v| !v.is_empty())
+                    .unwrap_or(ty.buf)
+            };
             out.push(Event::Type {
                 t: ty.t,
                 el: ty.el,
                 chars: ty.chars,
                 password: ty.password,
+                text,
             });
         }
     }
@@ -359,6 +457,7 @@ impl<P: Probe> Aggregator<P> {
 mod tests {
     use super::*;
     use screenmanual_core::domain::Quality;
+    use std::collections::HashMap;
 
     const MON: Rect = Rect {
         left: 0,
@@ -376,6 +475,8 @@ mod tests {
         url: Option<String>,
         url_calls: u32,
         shots: Vec<(u64, Option<Rect>)>,
+        keymap: HashMap<u32, Translated>,
+        value: Option<String>,
     }
 
     impl Probe for FakeProbe {
@@ -399,6 +500,12 @@ mod tests {
         fn url(&mut self) -> Option<String> {
             self.url_calls += 1;
             self.url.clone()
+        }
+        fn translate(&mut self, k: &KeyIn) -> Translated {
+            self.keymap.get(&k.vk).cloned().unwrap_or(Translated::None)
+        }
+        fn focused_value(&mut self) -> Option<String> {
+            self.value.clone()
         }
     }
 
@@ -469,7 +576,28 @@ mod tests {
             ctrl,
             alt,
             shift: false,
+            scan: 0,
+            caps: false,
+            hkl: 0,
         })
+    }
+
+    fn texto(c: &str) -> Translated {
+        Translated::Text(c.into())
+    }
+
+    fn mapear(a: &mut Aggregator<FakeProbe>, letras: &[(u32, &str)]) {
+        for (vk, c) in letras {
+            a.probe_mut().keymap.insert(*vk, texto(c));
+        }
+    }
+
+    /// Fecha a digitação com um clique e devolve o `text` do evento Type.
+    fn texto_gravado(a: &mut Aggregator<FakeProbe>, t: u64) -> String {
+        match click(a, t).remove(0) {
+            Event::Type { text, .. } => text,
+            e => panic!("{e:?}"),
+        }
     }
 
     #[test]
@@ -586,7 +714,8 @@ mod tests {
                     t: 100,
                     el: focused.clone(),
                     chars: 3,
-                    password: false
+                    password: false,
+                    text: String::new()
                 },
                 Event::Key {
                     t: 130,
@@ -602,10 +731,65 @@ mod tests {
                 t: 200,
                 el: focused,
                 chars: 1,
-                password: false
+                password: false,
+                text: String::new()
             }
         );
         assert!(matches!(out[1], Event::Click { .. }));
+    }
+
+    #[test]
+    fn texto_vem_das_teclas_sem_valor_uia() {
+        let mut a = agg();
+        mapear(&mut a, &[(0x41, "a"), (0x42, "b"), (0x43, "c")]);
+        key(&mut a, 100, 0x41, false, false);
+        key(&mut a, 110, 0x42, false, false);
+        key(&mut a, 120, 0x08, false, false);
+        key(&mut a, 130, 0x43, false, false);
+        let Event::Type { chars, text, .. } = click(&mut a, 300).remove(0) else {
+            panic!()
+        };
+        assert_eq!((chars, text.as_str()), (3, "ac"));
+    }
+
+    #[test]
+    fn texto_prefere_valor_uia_do_mesmo_elemento() {
+        let mut a = agg();
+        mapear(&mut a, &[(0x41, "a")]);
+        key(&mut a, 100, 0x41, false, false);
+        a.probe_mut().value = Some("11/2026".into());
+        assert_eq!(texto_gravado(&mut a, 300), "11/2026");
+    }
+
+    #[test]
+    fn valor_uia_ignorado_quando_foco_mudou() {
+        let mut a = agg();
+        mapear(&mut a, &[(0x41, "a")]);
+        key(&mut a, 100, 0x41, false, false);
+        a.probe_mut().focused = probed("Outro", 10, "", false);
+        a.probe_mut().value = Some("valor do outro campo".into());
+        assert_eq!(texto_gravado(&mut a, 300), "a");
+    }
+
+    #[test]
+    fn tecla_morta_compoe_com_a_proxima() {
+        let mut a = agg();
+        a.probe_mut().keymap.insert(0xDE, Translated::Dead('´'));
+        mapear(&mut a, &[(0x41, "a")]);
+        key(&mut a, 100, 0xDE, false, false);
+        key(&mut a, 110, 0x41, false, false);
+        assert_eq!(texto_gravado(&mut a, 300), "á");
+    }
+
+    #[test]
+    fn campo_de_senha_grava_mascara() {
+        let mut a = agg();
+        a.probe_mut().focused = probed("Senha", 10, "", true);
+        mapear(&mut a, &[(0x41, "a"), (0x42, "b")]);
+        key(&mut a, 100, 0x41, false, false);
+        key(&mut a, 110, 0x42, false, false);
+        a.probe_mut().value = Some("ab".into());
+        assert_eq!(texto_gravado(&mut a, 300), "•••");
     }
 
     #[test]

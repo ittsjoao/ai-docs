@@ -99,6 +99,9 @@ pub enum Event {
         chars: u32,
         #[serde(default)]
         password: bool,
+        /// Texto digitado; `•••` em campo de senha. Gravações antigas não têm o campo.
+        #[serde(default)]
+        text: String,
     },
     Key {
         t: u64,
