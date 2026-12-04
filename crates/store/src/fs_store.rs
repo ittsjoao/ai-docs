@@ -5,8 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use screenmanual_core::domain::{
-    Candidate, Event, Manual, Perguntas, PublishState, Rendered, Respostas, SessionFacts,
-    SessionMeta,
+    Candidate, Event, Perguntas, PopResult, Respostas, SessionFacts, SessionMeta,
 };
 use screenmanual_core::ports::SessionStore;
 use serde::de::DeserializeOwned;
@@ -16,11 +15,11 @@ const META: &str = "session.json";
 const EVENTS: &str = "events.jsonl";
 const CANDIDATES: &str = "candidates.json";
 const REGISTRO: &str = "registro.md";
-const STEPS: &str = "steps.json";
-const MANUAL_MD: &str = "manual.md";
-const PUBLISHED: &str = "published";
-const PUBLISH: &str = "publish.json";
-const FEEDBACK: &str = "feedback.jsonl";
+const POP: &str = "pop.json";
+const POP_MD: &str = "pop.md";
+const RESULT: &str = "result.json";
+const CONVERSA: &str = "conversa.jsonl";
+const AJUSTES: &str = "ajustes.jsonl";
 const ERROR: &str = "error.txt";
 const PERGUNTAS: &str = "perguntas.json";
 const RESPOSTAS: &str = "respostas.json";
@@ -91,6 +90,19 @@ fn read_jsonl<T: DeserializeOwned>(path: &Path) -> Result<Option<Vec<T>>> {
     Ok(Some(out))
 }
 
+/// Acrescenta uma linha JSON a um .jsonl, criando o arquivo se preciso.
+fn append_line(path: &Path, value: &serde_json::Value) -> Result<()> {
+    let mut line = serde_json::to_vec(value)?;
+    line.push(b'\n');
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)
+        .with_context(|| format!("falha ao abrir {}", path.display()))?;
+    file.write_all(&line)?;
+    Ok(())
+}
+
 /// Resolve `rel` dentro de `dir`, recusando `..`, raiz e unidade (os caminhos vêm do steps.json).
 fn inside(dir: &Path, rel: &str) -> Result<PathBuf> {
     let p = Path::new(rel);
@@ -116,7 +128,7 @@ where
     }
 }
 
-/// Hora atual em RFC 3339 UTC (ex.: `2026-09-30T14:03:05Z`), para carimbar o feedback.
+/// Hora atual em RFC 3339 UTC (ex.: `2026-09-30T14:03:05Z`), para carimbar as linhas de conversa e ajustes.
 pub fn utc_now_rfc3339() -> String {
     rfc3339_utc(
         SystemTime::now()
@@ -207,91 +219,31 @@ impl SessionStore for FsStore {
         write_atomic(&self.file(id, REGISTRO), md.as_bytes())
     }
 
-    fn manual(&self, id: &str) -> Result<Option<Manual>> {
-        read_json(&self.file(id, STEPS))
-    }
-
-    fn save_manual(&self, id: &str, manual: &Manual) -> Result<()> {
-        write_json(&self.file(id, STEPS), manual)
-    }
-
-    fn add_image(&self, id: &str, bytes: &[u8]) -> Result<String> {
-        let img = image::load_from_memory(bytes)
-            .map_err(|_| anyhow::anyhow!("não é uma imagem PNG ou JPEG"))?;
-        let crops = self.dir(id).join("crops");
-        fs::create_dir_all(&crops)?;
-        let n = (1..)
-            .find(|n| !crops.join(format!("u{n:03}.png")).exists())
-            .expect("sempre há um número livre");
-        let nome = format!("u{n:03}");
-        img.save_with_format(crops.join(format!("{nome}.png")), image::ImageFormat::Png)
-            .with_context(|| format!("falha ao gravar crops/{nome}.png"))?;
-        Ok(nome)
-    }
-
-    fn save_rendered(&self, id: &str, rendered: &Rendered) -> Result<()> {
-        let dir = self.dir(id);
-        // Validate all paths first before copying anything (atomic validation)
-        let mut copies = Vec::new();
-        for img in &rendered.images {
-            let (from, to) = (inside(&dir, &img.from)?, inside(&dir, &img.to)?);
-            copies.push((from, to));
-        }
-        // Now copy all images
-        for (from, to) in copies {
-            if let Some(parent) = to.parent() {
-                fs::create_dir_all(parent)?;
-            }
-            fs::copy(&from, &to).with_context(|| format!("crop ausente: {}", from.display()))?;
-        }
-        write_atomic(&dir.join(MANUAL_MD), rendered.markdown.as_bytes())
-    }
-
     fn read_file(&self, id: &str, rel: &str) -> Result<Vec<u8>> {
         let path = inside(&self.dir(id), rel)?;
         fs::read(&path).with_context(|| format!("arquivo ausente: {rel}"))
     }
 
-    fn save_published(&self, id: &str, markdown: &str, images: &[(String, Vec<u8>)]) -> Result<()> {
-        for (attachment, _) in images {
-            if attachment.is_empty()
-                || !attachment
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
-            {
-                bail!("id de anexo inválido: {attachment:?}");
-            }
-        }
-        let dir = self.dir(id).join(PUBLISHED);
-        let img_dir = dir.join("img");
-        remove_if_exists(&img_dir, |p| fs::remove_dir_all(p))?;
-        fs::create_dir_all(&img_dir)?;
-        for (attachment, bytes) in images {
-            fs::write(img_dir.join(format!("{attachment}.png")), bytes)?;
-        }
-        write_atomic(&dir.join(MANUAL_MD), markdown.as_bytes())
+    fn pop(&self, id: &str) -> Result<Option<PopResult>> {
+        read_json(&self.file(id, POP))
     }
 
-    fn publish_state(&self, id: &str) -> Result<Option<PublishState>> {
-        read_json(&self.file(id, PUBLISH))
+    fn pop_md(&self, id: &str) -> Result<Option<String>> {
+        Ok(read_bytes(&self.file(id, POP_MD))?.map(|b| String::from_utf8_lossy(&b).into_owned()))
     }
 
-    fn save_publish_state(&self, id: &str, state: &PublishState) -> Result<()> {
-        write_json(&self.file(id, PUBLISH), state)
+    fn append_conversa(&self, id: &str, p: &Perguntas, r: &Respostas) -> Result<()> {
+        append_line(
+            &self.file(id, CONVERSA),
+            &serde_json::json!({ "t": utc_now_rfc3339(), "perguntas": p, "respostas": r }),
+        )
     }
 
-    fn append_feedback(&self, id: &str, text: &str) -> Result<()> {
-        let path = self.file(id, FEEDBACK);
-        let mut line =
-            serde_json::to_vec(&serde_json::json!({ "t": utc_now_rfc3339(), "texto": text }))?;
-        line.push(b'\n');
-        let mut file = OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)
-            .with_context(|| format!("falha ao abrir {}", path.display()))?;
-        file.write_all(&line)?;
-        Ok(())
+    fn append_ajuste(&self, id: &str, texto: &str) -> Result<()> {
+        append_line(
+            &self.file(id, AJUSTES),
+            &serde_json::json!({ "t": utc_now_rfc3339(), "texto": texto }),
+        )
     }
 
     fn perguntas(&self, id: &str) -> Result<Option<Perguntas>> {
@@ -304,6 +256,13 @@ impl SessionStore for FsStore {
 
     fn clear_perguntas(&self, id: &str) -> Result<()> {
         for f in [PERGUNTAS, RESPOSTAS] {
+            remove_if_exists(&self.file(id, f), |p| fs::remove_file(p))?;
+        }
+        Ok(())
+    }
+
+    fn clear_ia(&self, id: &str) -> Result<()> {
+        for f in [POP_MD, PERGUNTAS, RESPOSTAS, CONVERSA, AJUSTES, RESULT, POP] {
             remove_if_exists(&self.file(id, f), |p| fs::remove_file(p))?;
         }
         Ok(())
@@ -324,7 +283,7 @@ impl SessionStore for FsStore {
                 .iter()
                 .any(|e| matches!(e, Event::SessionEnd { .. })),
             has_candidates: self.file(id, CANDIDATES).is_file(),
-            publish: self.publish_state(id)?,
+            pop: self.pop(id)?,
             error: read_bytes(&self.file(id, ERROR))?
                 .map(|b| String::from_utf8_lossy(&b).into_owned()),
             perguntas_pendentes: self.file(id, PERGUNTAS).is_file()
@@ -344,7 +303,7 @@ impl SessionStore for FsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use screenmanual_core::domain::{ImageCopy, SCHEMA_VERSION};
+    use screenmanual_core::domain::{PopFase, PopTipo, SCHEMA_VERSION};
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -363,25 +322,11 @@ mod tests {
             title: "Emitir NFS-e".into(),
             started_at: "2026-09-30T14:03:05-03:00".into(),
             duration_ms: None,
+            tipo: PopTipo::default(),
+            alvo: None,
+            escopo: None,
+            o_que_mudou: None,
         }
-    }
-
-    #[test]
-    fn add_image_converte_jpeg_e_recusa_lixo() {
-        let root = temp_root("add-image");
-        let store = FsStore::new(&root);
-        store.create(&meta("s")).unwrap();
-        let mut jpg = std::io::Cursor::new(Vec::new());
-        image::RgbImage::new(4, 4)
-            .write_to(&mut jpg, image::ImageFormat::Jpeg)
-            .unwrap();
-        assert_eq!(store.add_image("s", jpg.get_ref()).unwrap(), "u001");
-        assert_eq!(store.add_image("s", jpg.get_ref()).unwrap(), "u002");
-        assert!(image::open(root.join("s/crops/u001.png")).is_ok());
-        let e = store.add_image("s", b"texto copiado").unwrap_err();
-        assert_eq!(e.to_string(), "não é uma imagem PNG ou JPEG");
-        assert!(!root.join("s/crops/u003.png").exists());
-        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]
@@ -473,7 +418,7 @@ mod tests {
     }
 
     #[test]
-    fn candidates_manual_and_publish_roundtrip() {
+    fn candidates_e_pop_roundtrip() {
         let root = temp_root("roundtrip");
         let store = FsStore::new(&root);
         store.create(&meta("s")).unwrap();
@@ -484,133 +429,8 @@ mod tests {
             .contains("candidates.json"));
         store.save_candidates("s", &[]).unwrap();
         assert!(store.candidates("s").unwrap().is_empty());
-        assert_eq!(store.manual("s").unwrap(), None);
-        fs::write(
-            root.join("s").join("steps.json"),
-            r#"{"schema_version":1,"titulo":"T","secoes":[]}"#,
-        )
-        .unwrap();
-        assert_eq!(store.manual("s").unwrap().unwrap().titulo, "T");
-        assert_eq!(store.publish_state("s").unwrap(), None);
-        let mut p = PublishState::new("col");
-        p.outline_id = Some("doc".into());
-        store.save_publish_state("s", &p).unwrap();
-        assert_eq!(store.publish_state("s").unwrap(), Some(p));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn rendered_images_are_copied_and_paths_stay_inside_the_session() {
-        let root = temp_root("rendered");
-        let store = FsStore::new(&root);
-        store.create(&meta("s")).unwrap();
-        let dir = root.join("s");
-        fs::create_dir_all(dir.join("crops")).unwrap();
-        fs::write(dir.join("crops").join("c001.png"), b"png").unwrap();
-        let rendered = Rendered {
-            markdown: "# T\n".into(),
-            images: vec![ImageCopy {
-                from: "crops/c001.png".into(),
-                to: "img/c001.png".into(),
-            }],
-        };
-        store.save_rendered("s", &rendered).unwrap();
-        assert_eq!(fs::read(dir.join("img").join("c001.png")).unwrap(), b"png");
-        assert_eq!(fs::read_to_string(dir.join("manual.md")).unwrap(), "# T\n");
-        assert_eq!(store.read_file("s", "img/c001.png").unwrap(), b"png");
-        for bad in [
-            "../outra/session.json",
-            "C:/Windows/win.ini",
-            "/etc/passwd",
-            "",
-        ] {
-            let err = store.read_file("s", bad).unwrap_err().to_string();
-            assert!(err.contains("fora da pasta"), "{bad}: {err}");
-        }
-        let missing = Rendered {
-            markdown: String::new(),
-            images: vec![ImageCopy {
-                from: "crops/c999.png".into(),
-                to: "img/c999.png".into(),
-            }],
-        };
-        assert!(store
-            .save_rendered("s", &missing)
-            .unwrap_err()
-            .to_string()
-            .contains("crops/c999.png"));
-        // Test that save_rendered with bad 'to' path rejects and leaves no trace
-        let bad_to = Rendered {
-            markdown: String::new(),
-            images: vec![ImageCopy {
-                from: "crops/c001.png".into(),
-                to: "../fora.png".into(),
-            }],
-        };
-        let err = store.save_rendered("s", &bad_to).unwrap_err().to_string();
-        assert!(
-            err.contains("fora da pasta"),
-            "save_rendered with bad 'to': {err}"
-        );
-        assert!(
-            !root.join("fora.png").exists(),
-            "bad path should not create files outside session"
-        );
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn published_copy_replaces_previous_images() {
-        let root = temp_root("published");
-        let store = FsStore::new(&root);
-        store.create(&meta("s")).unwrap();
-        let img = root.join("s").join("published").join("img");
-        store
-            .save_published(
-                "s",
-                "v1",
-                &[
-                    ("att1".into(), b"a".to_vec()),
-                    ("att2".into(), b"b".to_vec()),
-                ],
-            )
-            .unwrap();
-        store
-            .save_published("s", "v2", &[("att3".into(), b"c".to_vec())])
-            .unwrap();
-        assert_eq!(
-            fs::read_to_string(root.join("s").join("published").join("manual.md")).unwrap(),
-            "v2"
-        );
-        assert!(!img.join("att1.png").exists());
-        assert_eq!(fs::read(img.join("att3.png")).unwrap(), b"c");
-        assert!(store
-            .save_published("s", "x", &[("../fora".into(), vec![])])
-            .is_err());
-        assert!(
-            img.join("att3.png").exists(),
-            "id inválido não apaga a cópia anterior"
-        );
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn feedback_lines_are_appended_with_a_utc_timestamp() {
-        let root = temp_root("feedback");
-        let store = FsStore::new(&root);
-        store.create(&meta("s")).unwrap();
-        store
-            .append_feedback("s", "troque a imagem do passo 2")
-            .unwrap();
-        store.append_feedback("s", "linha\ncom quebra").unwrap();
-        let text = fs::read_to_string(root.join("s").join("feedback.jsonl")).unwrap();
-        let lines: Vec<serde_json::Value> = text
-            .lines()
-            .map(|l| serde_json::from_str(l).unwrap())
-            .collect();
-        assert_eq!(lines.len(), 2);
-        assert_eq!(lines[1]["texto"], "linha\ncom quebra");
-        assert!(lines[0]["t"].as_str().unwrap().ends_with('Z'));
+        assert_eq!(store.pop("s").unwrap(), None);
+        assert_eq!(store.pop_md("s").unwrap(), None);
         fs::remove_dir_all(root).unwrap();
     }
 
@@ -646,6 +466,95 @@ mod tests {
         assert!(store.delete("..").is_err());
         assert!(store.delete("a/b").is_err());
         assert!(store.delete("").is_err());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn pop_le_pop_json() {
+        let root = temp_root("pop");
+        let store = FsStore::new(&root);
+        store.create(&meta("s")).unwrap();
+        fs::write(
+            root.join("s/pop.json"),
+            r#"{"fase":"publicado","doc_id":"d","url":"https://wiki.auster.local/doc/x","codigo":"FIS-33"}"#,
+        )
+        .unwrap();
+        fs::write(root.join("s/pop.md"), "# POP\n").unwrap();
+        let p = store.pop("s").unwrap().unwrap();
+        assert_eq!(p.fase, PopFase::Publicado);
+        assert_eq!(p.codigo.as_deref(), Some("FIS-33"));
+        assert_eq!(store.facts("s").unwrap().pop, Some(p));
+        assert_eq!(store.pop_md("s").unwrap().as_deref(), Some("# POP\n"));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn perguntas() -> Perguntas {
+        serde_json::from_str(
+            r#"{"perguntas":[{"id":"q1","pergunta":"Qual sistema?","opcoes":["ERP","CRM"]}]}"#,
+        )
+        .unwrap()
+    }
+
+    fn respostas() -> Respostas {
+        serde_json::from_str(r#"{"respostas":[{"id":"q1","escolhas":["ERP"]}]}"#).unwrap()
+    }
+
+    #[test]
+    fn conversa_acumula_linhas() {
+        let root = temp_root("conversa");
+        let store = FsStore::new(&root);
+        store.create(&meta("s")).unwrap();
+        store
+            .append_conversa("s", &perguntas(), &respostas())
+            .unwrap();
+        store
+            .append_conversa("s", &perguntas(), &respostas())
+            .unwrap();
+        store.append_ajuste("s", "linha\ncom quebra").unwrap();
+        let text = fs::read_to_string(root.join("s/conversa.jsonl")).unwrap();
+        let linhas: Vec<serde_json::Value> = text
+            .lines()
+            .map(|l| serde_json::from_str(l).unwrap())
+            .collect();
+        assert_eq!(linhas.len(), 2);
+        assert!(linhas[0]["t"].as_str().unwrap().ends_with('Z'));
+        assert_eq!(linhas[1]["perguntas"]["perguntas"][0]["id"], "q1");
+        assert_eq!(linhas[1]["respostas"]["respostas"][0]["escolhas"][0], "ERP");
+        let ajuste: serde_json::Value = serde_json::from_str(
+            fs::read_to_string(root.join("s/ajustes.jsonl"))
+                .unwrap()
+                .trim(),
+        )
+        .unwrap();
+        assert_eq!(ajuste["texto"], "linha\ncom quebra");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn clear_ia_mantem_estado_json() {
+        let root = temp_root("clear-ia");
+        let store = FsStore::new(&root);
+        store.create(&meta("s")).unwrap();
+        for f in [
+            "pop.md",
+            "perguntas.json",
+            "respostas.json",
+            "conversa.jsonl",
+            "ajustes.jsonl",
+            "result.json",
+            "pop.json",
+            "estado.json",
+        ] {
+            fs::write(root.join("s").join(f), "x").unwrap();
+        }
+        store.clear_ia("s").unwrap();
+        store.clear_ia("s").unwrap(); // limpar duas vezes não falha
+        let mut restam: Vec<String> = fs::read_dir(root.join("s"))
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        restam.sort();
+        assert_eq!(restam, vec!["estado.json", "session.json"]);
         fs::remove_dir_all(root).unwrap();
     }
 }

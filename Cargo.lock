@@ -4003,7 +4003,6 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "screenmanual-core",
- "screenmanual-outline",
  "screenmanual-settings",
  "screenmanual-store",
  "serde_json",

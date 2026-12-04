@@ -1,5 +1,5 @@
 use super::CommandResult;
-use crate::domain::{session_id, CaptureConfig, SessionMeta, SCHEMA_VERSION};
+use crate::domain::{session_id, CaptureConfig, PopTipo, SessionMeta, SCHEMA_VERSION};
 use crate::ports::{Recorder, RecordingHandle, SessionStore};
 
 pub fn start_recording<S: SessionStore, R: Recorder>(
@@ -23,6 +23,10 @@ pub fn start_recording<S: SessionStore, R: Recorder>(
         title: title.trim().to_string(),
         started_at: started_at.to_string(),
         duration_ms: None,
+        tipo: PopTipo::default(),
+        alvo: None,
+        escopo: None,
+        o_que_mudou: None,
     })?;
     let handle = recorder.start(&store.dir(&id), cfg)?;
     Ok((id, handle))

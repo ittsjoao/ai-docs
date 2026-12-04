@@ -1,20 +1,9 @@
-use crate::pipeline::render::RenderError;
 use crate::ports::SessionStore;
 
 #[derive(Debug, thiserror::Error)]
 pub enum CommandError {
     #[error("ação inválida no estado atual: {0}")]
     InvalidState(&'static str),
-    #[error("steps.json não encontrado; gere o manual primeiro")]
-    NoSteps,
-    #[error("coleção do Outline não definida para esta sessão")]
-    NoCollection,
-    #[error(
-        "o documento foi editado no Outline (revisão {remote}; última publicada pelo app: {local})"
-    )]
-    EditedManually { local: u64, remote: u64 },
-    #[error(transparent)]
-    Render(#[from] RenderError),
     #[error(transparent)]
     Unknown(#[from] anyhow::Error),
 }

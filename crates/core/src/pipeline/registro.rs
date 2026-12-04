@@ -128,6 +128,10 @@ mod tests {
             title: "Apuração do ICMS".into(),
             started_at: "2026-12-04T10:31:00-03:00".into(),
             duration_ms: Some(62_000),
+            tipo: PopTipo::default(),
+            alvo: None,
+            escopo: None,
+            o_que_mudou: None,
         }
     }
 

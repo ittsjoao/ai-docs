@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use crate::commands::CommandResult;
-use crate::domain::{derive_status, Activity, SessionStatus};
+use crate::domain::{derive_status, Activity, PopTipo, SessionStatus};
 use crate::ports::SessionStore;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -12,6 +12,9 @@ pub struct SessionSummary {
     pub duration_ms: Option<u64>,
     pub status: SessionStatus,
     pub url: Option<String>,
+    /// Código do POP na wiki (ex.: FIS-33).
+    pub codigo: Option<String>,
+    pub tipo: PopTipo,
     pub error: Option<String>,
 }
 
@@ -28,7 +31,9 @@ pub fn get_session<S: SessionStore>(
         started_at: meta.started_at,
         duration_ms: meta.duration_ms,
         status: derive_status(&facts, activity),
-        url: facts.publish.and_then(|p| p.url),
+        url: facts.pop.as_ref().and_then(|p| p.url.clone()),
+        codigo: facts.pop.and_then(|p| p.codigo),
+        tipo: meta.tipo,
         error: facts.error,
     })
 }
@@ -50,6 +55,8 @@ pub fn list_sessions<S: SessionStore>(
                 duration_ms: None,
                 status: SessionStatus::Error,
                 url: None,
+                codigo: None,
+                tipo: PopTipo::default(),
                 error: Some(e.to_string()),
             },
         })

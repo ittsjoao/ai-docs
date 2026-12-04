@@ -109,7 +109,7 @@ fn ok_stream(text: &str) {
     );
     std::fs::write(
         "result.json",
-        r#"{"url":"https://wiki.x/doc/a","revision":2,"rodadas":0,"validacao":[]}"#,
+        r#"{"fase":"rascunho","doc_id":"a","url":"https://wiki.x/doc/a"}"#,
     )
     .unwrap();
     println!(

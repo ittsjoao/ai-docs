@@ -5,10 +5,11 @@ use std::time::{Duration, Instant};
 use screenmanual_agent::{
     check_claude, install_skill_dir, ClaudeAgent, LoginRequired, SKILL_FILES, SKILL_MD,
 };
-use screenmanual_core::ports::{AgentMode, AgentOutcome, AgentResult, ManualAgent};
+use screenmanual_core::domain::{PopAcao, PopFase, PopResult};
+use screenmanual_core::ports::{AgentOutcome, PopAgent};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake_claude");
-const STALE: &str = r#"{"url":"velho","revision":1,"rodadas":0}"#;
+const STALE: &str = r#"{"fase":"rascunho","url":"velho"}"#;
 
 fn session(name: &str, mode: &str) -> PathBuf {
     let nanos = std::time::SystemTime::now()
@@ -31,7 +32,7 @@ fn agent() -> ClaudeAgent {
     )
 }
 
-fn pronto(o: anyhow::Result<AgentOutcome>) -> AgentResult {
+fn pronto(o: anyhow::Result<AgentOutcome>) -> PopResult {
     let AgentOutcome::Pronto(r) = o.unwrap() else {
         panic!("esperava Pronto")
     };
@@ -41,10 +42,10 @@ fn pronto(o: anyhow::Result<AgentOutcome>) -> AgentResult {
 fn run(
     agent: &ClaudeAgent,
     dir: &Path,
-    mode: AgentMode,
+    acao: PopAcao,
 ) -> (anyhow::Result<AgentOutcome>, Vec<String>) {
     let mut seen = vec![];
-    let result = agent.run(dir, mode, &mut |p| seen.push(p.to_string()));
+    let result = agent.run(dir, acao, &mut |p| seen.push(p.to_string()));
     (result, seen)
 }
 
@@ -52,10 +53,10 @@ fn run(
 fn gerar_runs_claude_in_the_session_and_reads_result_json() {
     let dir = session("ok", "ok");
     std::fs::write(dir.join("result.json"), STALE).unwrap();
-    let (result, seen) = run(&agent(), &dir, AgentMode::Gerar);
+    let (result, seen) = run(&agent(), &dir, PopAcao::Criar);
     let result = pronto(result);
-    assert_eq!(result.url, "https://wiki.x/doc/a");
-    assert_eq!(result.revision, 2);
+    assert_eq!(result.url.as_deref(), Some("https://wiki.x/doc/a"));
+    assert_eq!(result.fase, PopFase::Rascunho);
     assert_eq!(
         seen,
         [
@@ -74,7 +75,7 @@ fn gerar_runs_claude_in_the_session_and_reads_result_json() {
         .iter()
         .map(|a| a.as_str().unwrap())
         .collect();
-    assert_eq!(&args[..2], ["-p", "/gerar-manual gerar"]);
+    assert_eq!(&args[..2], ["-p", "/criar-pop criar"]);
     assert!(args.contains(&"Edit(./result.json)") && args.contains(&"sonnet"));
     assert_eq!(fake["outline_url"], "https://wiki.x");
     assert_eq!(fake["token"], "tok-123");
@@ -111,7 +112,7 @@ fn gerar_runs_claude_in_the_session_and_reads_result_json() {
 fn missing_result_json_is_an_error_and_the_stale_one_is_gone() {
     let dir = session("noresult", "noresult");
     std::fs::write(dir.join("result.json"), STALE).unwrap();
-    let err = run(&agent(), &dir, AgentMode::Melhoria)
+    let err = run(&agent(), &dir, PopAcao::Ajustar)
         .0
         .unwrap_err()
         .to_string();
@@ -127,7 +128,7 @@ fn missing_result_json_is_an_error_and_the_stale_one_is_gone() {
 
 #[test]
 fn login_errors_are_typed_for_the_ui() {
-    let err = run(&agent(), &session("login", "login"), AgentMode::Gerar)
+    let err = run(&agent(), &session("login", "login"), PopAcao::Criar)
         .0
         .unwrap_err();
     assert!(err.downcast_ref::<LoginRequired>().is_some(), "{err}");
@@ -138,7 +139,7 @@ fn timeout_kills_claude() {
     let mut a = agent();
     a.timeout = Duration::from_secs(2);
     let started = Instant::now();
-    let err = run(&a, &session("timeout", "sleep"), AgentMode::Gerar)
+    let err = run(&a, &session("timeout", "sleep"), PopAcao::Criar)
         .0
         .unwrap_err()
         .to_string();
@@ -153,7 +154,7 @@ fn cancel_set_before_run_cancels_without_starting_claude() {
     let dir = session("precancel", "sleep");
     std::fs::write(dir.join("result.json"), STALE).unwrap();
     let started = Instant::now();
-    let err = run(&a, &dir, AgentMode::Gerar).0.unwrap_err().to_string();
+    let err = run(&a, &dir, PopAcao::Criar).0.unwrap_err().to_string();
     assert!(err.contains("cancelada"), "{err}");
     assert!(started.elapsed() < Duration::from_secs(2));
     assert!(
@@ -172,7 +173,7 @@ fn cancel_kills_claude() {
         cancel.store(true, Ordering::Relaxed);
     });
     let started = Instant::now();
-    let err = run(&a, &session("cancel", "sleep"), AgentMode::Gerar)
+    let err = run(&a, &session("cancel", "sleep"), PopAcao::Criar)
         .0
         .unwrap_err()
         .to_string();
@@ -183,16 +184,16 @@ fn cancel_kills_claude() {
 #[test]
 fn orphan_holding_stdout_does_not_hang_a_finished_run() {
     let started = Instant::now();
-    let result = pronto(run(&agent(), &session("orphan", "orphan"), AgentMode::Gerar).0);
-    assert_eq!(result.url, "https://wiki.x/doc/a");
+    let result = pronto(run(&agent(), &session("orphan", "orphan"), PopAcao::Criar).0);
+    assert_eq!(result.url.as_deref(), Some("https://wiki.x/doc/a"));
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
 #[test]
 fn success_text_mentioning_login_is_not_a_login_error() {
     let dir = session("okmentionslogin", "okmentionslogin");
-    let result = pronto(run(&agent(), &dir, AgentMode::Gerar).0);
-    assert_eq!(result.revision, 2);
+    let result = pronto(run(&agent(), &dir, PopAcao::Criar).0);
+    assert_eq!(result.fase, PopFase::Rascunho);
 }
 
 #[test]
@@ -222,7 +223,7 @@ fn args_vistos(dir: &Path) -> Vec<String> {
 #[test]
 fn perguntas_param_a_geracao_e_guardam_sessao_e_modo() {
     let dir = session("perg", "perguntas");
-    let (r, _) = run(&agent(), &dir, AgentMode::Gerar);
+    let (r, _) = run(&agent(), &dir, PopAcao::Criar);
     let AgentOutcome::Perguntas(p) = r.unwrap() else {
         panic!("esperava perguntas")
     };
@@ -232,7 +233,7 @@ fn perguntas_param_a_geracao_e_guardam_sessao_e_modo() {
             .unwrap();
     assert_eq!(
         (salvo["session_id"].as_str(), salvo["modo"].as_str()),
-        (Some("sess-1"), Some("gerar"))
+        (Some("sess-1"), Some("criar"))
     );
     assert!(args_vistos(&dir).contains(&"Edit(./perguntas.json)".to_string()));
 }
@@ -240,7 +241,7 @@ fn perguntas_param_a_geracao_e_guardam_sessao_e_modo() {
 #[test]
 fn continuar_usa_resume_e_arquiva_as_perguntas() {
     let dir = session("cont", "perguntas");
-    run(&agent(), &dir, AgentMode::Gerar).0.unwrap();
+    run(&agent(), &dir, PopAcao::Criar).0.unwrap();
     std::fs::write(
         dir.join("respostas.json"),
         r#"{"respostas":[{"id":"q1","escolhas":["ERP"]}]}"#,
@@ -252,7 +253,7 @@ fn continuar_usa_resume_e_arquiva_as_perguntas() {
     let i = args.iter().position(|a| a == "--resume").unwrap();
     assert_eq!(args[i + 1], "sess-1");
     assert!(
-        args[1].contains("respostas.json") && args[1].contains("gerar"),
+        args[1].contains("respostas.json") && args[1].contains("criar"),
         "{}",
         args[1]
     );
@@ -271,14 +272,14 @@ fn continuar_usa_resume_e_arquiva_as_perguntas() {
 #[test]
 fn resume_que_falha_roda_do_zero() {
     let dir = session("resume-falha", "resume_falha");
-    std::fs::write(dir.join("perguntas.json"), r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"melhoria"}"#).unwrap();
+    std::fs::write(dir.join("perguntas.json"), r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"ajustar"}"#).unwrap();
     std::fs::write(dir.join("respostas.json"), r#"{"pular":true}"#).unwrap();
     let r = agent().continuar(&dir, &mut |_| {}).unwrap();
     assert!(matches!(r, AgentOutcome::Pronto(_)));
     let args = args_vistos(&dir);
     assert_eq!(
         &args[..2],
-        ["-p", "/gerar-manual melhoria"],
+        ["-p", "/criar-pop ajustar"],
         "a 2ª rodada é do zero, no mesmo modo"
     );
 }
@@ -286,7 +287,7 @@ fn resume_que_falha_roda_do_zero() {
 #[test]
 fn perguntar_de_novo_depois_das_respostas_e_erro() {
     let dir = session("de-novo", "pergunta_de_novo");
-    std::fs::write(dir.join("perguntas.json"), r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"gerar"}"#).unwrap();
+    std::fs::write(dir.join("perguntas.json"), r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"criar"}"#).unwrap();
     std::fs::write(dir.join("respostas.json"), r#"{"pular":true}"#).unwrap();
     let e = agent().continuar(&dir, &mut |_| {}).unwrap_err();
     assert!(
@@ -306,7 +307,7 @@ fn gerar_de_novo_descarta_perguntas_velhas() {
     std::fs::write(dir.join("perguntas.json"), "{}").unwrap();
     std::fs::write(dir.join("respostas.json"), "{}").unwrap();
     assert!(matches!(
-        run(&agent(), &dir, AgentMode::Gerar).0.unwrap(),
+        run(&agent(), &dir, PopAcao::Criar).0.unwrap(),
         AgentOutcome::Pronto(_)
     ));
     assert!(!dir.join("perguntas.json").exists() && !dir.join("respostas.json").exists());
@@ -315,7 +316,7 @@ fn gerar_de_novo_descarta_perguntas_velhas() {
 #[test]
 fn continuar_melhoria_retoma_pela_escrita_do_steps() {
     let dir = session("cont-melhoria", "perguntas");
-    std::fs::write(dir.join("perguntas.json"), r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"melhoria"}"#).unwrap();
+    std::fs::write(dir.join("perguntas.json"), r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"ajustar"}"#).unwrap();
     std::fs::write(dir.join("respostas.json"), r#"{"pular":true}"#).unwrap();
     assert!(matches!(
         agent().continuar(&dir, &mut |_| {}).unwrap(),
@@ -324,7 +325,7 @@ fn continuar_melhoria_retoma_pela_escrita_do_steps() {
     let args = args_vistos(&dir);
     assert!(args.contains(&"--resume".to_string()));
     assert!(
-        args[1].contains("melhoria")
+        args[1].contains("ajustar")
             && args[1].contains("steps.json")
             && !args[1].contains("passo 3"),
         "{}",
@@ -335,14 +336,14 @@ fn continuar_melhoria_retoma_pela_escrita_do_steps() {
 #[test]
 fn resume_que_sai_so_com_stderr_roda_do_zero() {
     let dir = session("resume-stderr", "resume_stderr");
-    std::fs::write(dir.join("perguntas.json"), r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"melhoria"}"#).unwrap();
+    std::fs::write(dir.join("perguntas.json"), r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"ajustar"}"#).unwrap();
     std::fs::write(dir.join("respostas.json"), r#"{"pular":true}"#).unwrap();
     let r = agent().continuar(&dir, &mut |_| {}).unwrap();
     assert!(matches!(r, AgentOutcome::Pronto(_)));
     let args = args_vistos(&dir);
     assert_eq!(
         &args[..2],
-        ["-p", "/gerar-manual melhoria"],
+        ["-p", "/criar-pop ajustar"],
         "a 2ª rodada é do zero, no mesmo modo"
     );
 }
@@ -352,7 +353,7 @@ fn continuar_sem_sessao_roda_do_zero() {
     let dir = session("sem-sessao", "ok");
     std::fs::write(
         dir.join("perguntas.json"),
-        r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"modo":"gerar"}"#,
+        r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"modo":"criar"}"#,
     )
     .unwrap();
     std::fs::write(dir.join("respostas.json"), r#"{"pular":true}"#).unwrap();
@@ -362,13 +363,13 @@ fn continuar_sem_sessao_roda_do_zero() {
     ));
     let args = args_vistos(&dir);
     assert!(!args.contains(&"--resume".to_string()));
-    assert_eq!(&args[..2], ["-p", "/gerar-manual gerar"]);
+    assert_eq!(&args[..2], ["-p", "/criar-pop criar"]);
 }
 
 #[test]
 fn continuar_que_falha_devolve_as_perguntas_para_tentar_de_novo() {
     let dir = session("sempre-falha", "sempre_falha");
-    let perguntas = r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"gerar"}"#;
+    let perguntas = r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":["a","b"]}],"session_id":"sess-1","modo":"criar"}"#;
     std::fs::write(dir.join("perguntas.json"), perguntas).unwrap();
     std::fs::write(dir.join("respostas.json"), r#"{"pular":true}"#).unwrap();
     agent().continuar(&dir, &mut |_| {}).unwrap_err();
@@ -392,7 +393,7 @@ fn cancelar_antes_do_continuar_mantem_as_perguntas() {
     let dir = session("cancel-cont", "ok");
     std::fs::write(
         dir.join("perguntas.json"),
-        r#"{"perguntas":[],"modo":"gerar"}"#,
+        r#"{"perguntas":[],"modo":"criar"}"#,
     )
     .unwrap();
     let e = a.continuar(&dir, &mut |_| {}).unwrap_err();

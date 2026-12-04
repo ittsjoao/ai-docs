@@ -7,21 +7,18 @@ use anyhow::{anyhow, Result};
 use screenmanual_core::domain::*;
 use screenmanual_core::ports::*;
 
-/// markdown + (attachment id, bytes)
-pub type Published = (String, Vec<(String, Vec<u8>)>);
-
 #[derive(Default, Clone)]
 pub struct Sess {
     pub meta: Option<SessionMeta>,
     pub events: Vec<Event>,
     pub candidates: Option<Vec<Candidate>>,
     pub registro: Option<String>,
-    pub manual: Option<Manual>,
-    pub markdown: Option<String>,
     pub files: HashMap<String, Vec<u8>>,
-    pub published: Option<Published>,
-    pub publish: Option<PublishState>,
-    pub feedback: Vec<String>,
+    pub pop: Option<PopResult>,
+    pub pop_md: Option<String>,
+    /// linhas de conversa.jsonl: (perguntas, respostas)
+    pub conversa: Vec<(Perguntas, Respostas)>,
+    pub ajustes: Vec<String>,
     pub error: Option<String>,
     pub perguntas: Option<Perguntas>,
     pub respostas: Option<Respostas>,
@@ -46,12 +43,6 @@ impl FakeStore {
     }
     fn edit<T>(&self, id: &str, f: impl FnOnce(&mut Sess) -> T) -> T {
         f(self.s.lock().unwrap().entry(id.to_string()).or_default())
-    }
-    pub fn edit_publish(&self, id: &str, f: impl FnOnce(&mut PublishState)) {
-        self.edit(id, |s| f(s.publish.as_mut().expect("publish.json")));
-    }
-    pub fn edit_manual(&self, id: &str, f: impl FnOnce(&mut Manual)) {
-        self.edit(id, |s| f(s.manual.as_mut().expect("steps.json")));
     }
 }
 
@@ -90,35 +81,6 @@ impl SessionStore for FakeStore {
         self.edit(id, |s| s.registro = Some(md.to_string()));
         Ok(())
     }
-    fn manual(&self, id: &str) -> Result<Option<Manual>> {
-        Ok(self.get(id).manual)
-    }
-    fn save_manual(&self, id: &str, manual: &Manual) -> Result<()> {
-        self.edit(id, |s| s.manual = Some(manual.clone()));
-        Ok(())
-    }
-    fn add_image(&self, id: &str, bytes: &[u8]) -> Result<String> {
-        self.edit(id, |s| {
-            let n = s.files.keys().filter(|k| k.starts_with("crops/u")).count() + 1;
-            let img = format!("u{n:03}");
-            s.files.insert(format!("crops/{img}.png"), bytes.to_vec());
-            Ok(img)
-        })
-    }
-    fn save_rendered(&self, id: &str, rendered: &Rendered) -> Result<()> {
-        self.edit(id, |s| -> Result<()> {
-            for img in &rendered.images {
-                let bytes = s
-                    .files
-                    .get(&img.from)
-                    .cloned()
-                    .ok_or_else(|| anyhow!("crop ausente: {}", img.from))?;
-                s.files.insert(img.to.clone(), bytes);
-            }
-            s.markdown = Some(rendered.markdown.clone());
-            Ok(())
-        })
-    }
     fn read_file(&self, id: &str, rel: &str) -> Result<Vec<u8>> {
         self.get(id)
             .files
@@ -126,21 +88,18 @@ impl SessionStore for FakeStore {
             .cloned()
             .ok_or_else(|| anyhow!("arquivo ausente: {rel}"))
     }
-    fn save_published(&self, id: &str, markdown: &str, images: &[(String, Vec<u8>)]) -> Result<()> {
-        self.edit(id, |s| {
-            s.published = Some((markdown.to_string(), images.to_vec()))
-        });
+    fn pop(&self, id: &str) -> Result<Option<PopResult>> {
+        Ok(self.get(id).pop)
+    }
+    fn pop_md(&self, id: &str) -> Result<Option<String>> {
+        Ok(self.get(id).pop_md)
+    }
+    fn append_conversa(&self, id: &str, p: &Perguntas, r: &Respostas) -> Result<()> {
+        self.edit(id, |s| s.conversa.push((p.clone(), r.clone())));
         Ok(())
     }
-    fn publish_state(&self, id: &str) -> Result<Option<PublishState>> {
-        Ok(self.get(id).publish)
-    }
-    fn save_publish_state(&self, id: &str, state: &PublishState) -> Result<()> {
-        self.edit(id, |s| s.publish = Some(state.clone()));
-        Ok(())
-    }
-    fn append_feedback(&self, id: &str, text: &str) -> Result<()> {
-        self.edit(id, |s| s.feedback.push(text.to_string()));
+    fn append_ajuste(&self, id: &str, texto: &str) -> Result<()> {
+        self.edit(id, |s| s.ajustes.push(texto.to_string()));
         Ok(())
     }
     fn perguntas(&self, id: &str) -> Result<Option<Perguntas>> {
@@ -157,6 +116,17 @@ impl SessionStore for FakeStore {
         });
         Ok(())
     }
+    fn clear_ia(&self, id: &str) -> Result<()> {
+        self.edit(id, |s| {
+            s.pop = None;
+            s.pop_md = None;
+            s.perguntas = None;
+            s.respostas = None;
+            s.conversa.clear();
+            s.ajustes.clear();
+        });
+        Ok(())
+    }
     fn delete(&self, id: &str) -> Result<()> {
         self.s.lock().unwrap().remove(id);
         Ok(())
@@ -169,7 +139,7 @@ impl SessionStore for FakeStore {
                 .iter()
                 .any(|e| matches!(e, Event::SessionEnd { .. })),
             has_candidates: s.candidates.is_some(),
-            publish: s.publish,
+            pop: s.pop,
             error: s.error,
             perguntas_pendentes: s.perguntas.is_some() && s.respostas.is_none(),
         })
@@ -201,15 +171,19 @@ pub struct FakeAgent {
     pub result: Result<AgentOutcome, String>,
     /// resultado do `continuar`
     pub continued: Result<AgentOutcome, String>,
-    pub modes: Mutex<Vec<AgentMode>>,
+    pub acoes: Mutex<Vec<PopAcao>>,
 }
 
 pub fn pronto() -> AgentOutcome {
-    AgentOutcome::Pronto(AgentResult {
-        url: "https://wiki/doc/doc-1".into(),
-        revision: 2,
-        rodadas: 1,
-        validacao: vec![],
+    AgentOutcome::Pronto(PopResult {
+        fase: PopFase::Rascunho,
+        doc_id: Some("doc-1".into()),
+        url: Some("https://wiki.auster.local/doc/doc-1".into()),
+        codigo: Some("FIS-33".into()),
+        titulo: None,
+        departamento: None,
+        pdf: None,
+        mensagem: None,
     })
 }
 
@@ -222,154 +196,39 @@ impl FakeAgent {
         Self {
             result: Ok(pronto()),
             continued: Ok(pronto()),
-            modes: Mutex::default(),
+            acoes: Mutex::default(),
         }
     }
     pub fn failing(msg: &str) -> Self {
         Self {
             result: Err(msg.to_string()),
             continued: Err(msg.to_string()),
-            modes: Mutex::default(),
+            acoes: Mutex::default(),
         }
     }
     pub fn asking() -> Self {
         Self {
             result: Ok(AgentOutcome::Perguntas(perguntas())),
             continued: Ok(pronto()),
-            modes: Mutex::default(),
+            acoes: Mutex::default(),
         }
     }
 }
 
-impl ManualAgent for FakeAgent {
+impl PopAgent for FakeAgent {
     fn run(
         &self,
         _dir: &Path,
-        mode: AgentMode,
+        acao: PopAcao,
         progress: &mut dyn FnMut(&str),
     ) -> Result<AgentOutcome> {
         progress("trabalhando");
-        self.modes.lock().unwrap().push(mode);
+        self.acoes.lock().unwrap().push(acao);
         self.result.clone().map_err(|e| anyhow!(e))
     }
     fn continuar(&self, _dir: &Path, progress: &mut dyn FnMut(&str)) -> Result<AgentOutcome> {
         progress("continuando");
         self.continued.clone().map_err(|e| anyhow!(e))
-    }
-}
-
-/// docs: id → (título, texto, revisão, publicado)
-#[derive(Default)]
-pub struct FakeWiki {
-    pub docs: Mutex<HashMap<String, (String, String, u64, bool)>>,
-    pub uploads: Mutex<Vec<(String, Vec<u8>)>>,
-    /// (pai, ícone) de cada create_draft
-    pub created: Mutex<Vec<(Option<String>, String)>>,
-    /// ícone de cada update
-    pub updated_icons: Mutex<Vec<String>>,
-    pub deleted: Mutex<Vec<String>>,
-    pub fail_delete: Mutex<bool>,
-}
-
-impl FakeWiki {
-    pub fn external_edit(&self, id: &str) {
-        self.docs.lock().unwrap().get_mut(id).unwrap().2 += 1;
-    }
-    pub fn is_published(&self, id: &str) -> bool {
-        self.docs.lock().unwrap()[id].3
-    }
-    fn info_of(&self, id: &str) -> Result<DocInfo> {
-        let docs = self.docs.lock().unwrap();
-        let (_, text, revision, _) = docs.get(id).ok_or_else(|| anyhow!("doc não existe"))?;
-        Ok(DocInfo {
-            id: id.to_string(),
-            url: format!("https://wiki/doc/{id}"),
-            revision: *revision,
-            text: text.clone(),
-        })
-    }
-    fn edit_doc(
-        &self,
-        id: &str,
-        f: impl FnOnce(&mut (String, String, u64, bool)),
-    ) -> Result<DocInfo> {
-        {
-            let mut docs = self.docs.lock().unwrap();
-            let doc = docs.get_mut(id).ok_or_else(|| anyhow!("doc não existe"))?;
-            f(doc);
-            doc.2 += 1;
-        }
-        self.info_of(id)
-    }
-}
-
-impl Wiki for FakeWiki {
-    fn collections(&self) -> Result<Vec<Collection>> {
-        Ok(vec![Collection {
-            id: "col-1".into(),
-            name: "Manuais".into(),
-        }])
-    }
-    fn upload_image(&self, _doc_id: Option<&str>, name: &str, bytes: &[u8]) -> Result<String> {
-        let mut uploads = self.uploads.lock().unwrap();
-        uploads.push((name.to_string(), bytes.to_vec()));
-        Ok(format!("att-{}", uploads.len()))
-    }
-    fn documents(&self, _collection_id: &str) -> Result<Vec<DocNode>> {
-        Ok(vec![DocNode {
-            id: "pai-1".into(),
-            title: "Redes".into(),
-            children: vec![],
-        }])
-    }
-    fn create_draft(
-        &self,
-        _collection_id: &str,
-        parent: Option<&str>,
-        title: &str,
-        icon: &str,
-        text: &str,
-    ) -> Result<DocInfo> {
-        self.created
-            .lock()
-            .unwrap()
-            .push((parent.map(str::to_string), icon.to_string()));
-        let id = format!("doc-{}", self.docs.lock().unwrap().len() + 1);
-        self.docs
-            .lock()
-            .unwrap()
-            .insert(id.clone(), (title.to_string(), text.to_string(), 1, false));
-        self.info_of(&id)
-    }
-    fn update(&self, id: &str, title: &str, icon: &str, text: &str) -> Result<DocInfo> {
-        self.updated_icons.lock().unwrap().push(icon.to_string());
-        self.edit_doc(id, |d| {
-            d.0 = title.to_string();
-            d.1 = text.to_string();
-        })
-    }
-    fn info(&self, id: &str) -> Result<DocInfo> {
-        self.info_of(id)
-    }
-    fn publish(&self, id: &str) -> Result<DocInfo> {
-        self.edit_doc(id, |d| d.3 = true)
-    }
-    fn download_attachment(&self, attachment_id: &str) -> Result<Vec<u8>> {
-        let n: usize = attachment_id.trim_start_matches("att-").parse()?;
-        self.uploads
-            .lock()
-            .unwrap()
-            .get(n - 1)
-            .map(|u| u.1.clone())
-            .ok_or_else(|| anyhow!("anexo não existe"))
-    }
-    fn delete(&self, id: &str) -> Result<()> {
-        if *self.fail_delete.lock().unwrap() {
-            return Err(anyhow!("o Outline não respondeu"));
-        }
-        self.docs.lock().unwrap().remove(id);
-        self.deleted.lock().unwrap().push(id.to_string());
-        Ok(())
     }
 }
 
@@ -411,6 +270,10 @@ pub fn meta(id: &str, title: &str, started_at: &str) -> SessionMeta {
         title: title.into(),
         started_at: started_at.into(),
         duration_ms: None,
+        tipo: PopTipo::default(),
+        alvo: None,
+        escopo: None,
+        o_que_mudou: None,
     }
 }
 
@@ -428,28 +291,6 @@ pub fn cand(id: &str, crop: Option<&str>) -> Candidate {
         flags: vec![],
         crop: crop.map(str::to_string),
         context_shot: None,
-    }
-}
-
-pub fn manual_with_image(img: &str) -> Manual {
-    Manual {
-        schema_version: 1,
-        titulo: "Emitir NFS-e".into(),
-        objetivo: "Emitir nota.".into(),
-        pre_requisitos: vec![],
-        secoes: vec![Secao {
-            titulo: "Cadastro".into(),
-            passos: vec![Passo {
-                candidatos: vec![img.into()],
-                imagem: Some(img.into()),
-                texto: "Clique em **Nova nota**.".into(),
-                aviso: None,
-                dica: None,
-            }],
-        }],
-        descartados: vec![],
-        icone: None,
-        extras: vec![],
     }
 }
 

@@ -1,4 +1,4 @@
-//! Adapter `ManualAgent`: roda o Claude Code headless (`claude -p`) na pasta da sessão (spec §7.2).
+//! Adapter `PopAgent`: roda o Claude Code headless (`claude -p`) na pasta da sessão (spec §7.2).
 mod skill;
 mod skill_files;
 
@@ -16,7 +16,8 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use screenmanual_core::domain::Perguntas;
-use screenmanual_core::ports::{AgentMode, AgentOutcome, ManualAgent, PortResult};
+use screenmanual_core::domain::PopAcao;
+use screenmanual_core::ports::{AgentOutcome, PopAgent, PortResult};
 use serde_json::Value;
 
 /// Ferramentas liberadas (spec §7.2). `Write(...)` não libera escrita: a regra de arquivo é
@@ -68,22 +69,13 @@ pub fn check_claude(claude: &Path) -> Result<String> {
     }
 }
 
-pub fn prompt_of(mode: AgentMode) -> &'static str {
-    match mode {
-        AgentMode::Gerar => "/gerar-manual gerar",
-        AgentMode::Melhoria => "/gerar-manual melhoria",
-    }
-}
-
-fn modo_nome(mode: AgentMode) -> &'static str {
-    match mode {
-        AgentMode::Gerar => "gerar",
-        AgentMode::Melhoria => "melhoria",
-    }
+// ponytail: mapeamento mínimo até a Task 8 reescrever o agente para o modo app da /criar-pop
+pub fn prompt_of(acao: PopAcao) -> String {
+    format!("/criar-pop {}", acao.as_str())
 }
 
 fn prompt_continuar(modo: &str) -> String {
-    format!("As respostas do operador estão em respostas.json. Continue o modo {modo} do /gerar-manual de onde parou: aplique as respostas e siga a partir da escrita do steps.json.")
+    format!("As respostas do operador estão em respostas.json. Continue a ação {modo} da /criar-pop de onde parou: aplique as respostas e siga a partir da escrita do steps.json.")
 }
 
 pub fn claude_args(prompt: &str, resume: Option<&str>, model: &str) -> Vec<String> {
@@ -231,7 +223,7 @@ fn is_login_error(text: &str) -> bool {
 /// herdaram o stdout/stderr podem segurar os pipes, então passado isso paramos de esperar o EOF.
 const GRACE: Duration = Duration::from_secs(2);
 
-/// Adapter da porta `ManualAgent` (spec §7.2).
+/// Adapter da porta `PopAgent` (spec §7.2).
 pub struct ClaudeAgent {
     /// `claude.exe`/`claude.cmd` (veja `find_claude`).
     pub claude: PathBuf,
@@ -508,11 +500,11 @@ fn concluir(dir: &Path, modo: &str, e: Exec, pode_perguntar: bool) -> Result<Age
     Ok(AgentOutcome::Perguntas(p))
 }
 
-impl ManualAgent for ClaudeAgent {
+impl PopAgent for ClaudeAgent {
     fn run(
         &self,
         dir: &Path,
-        mode: AgentMode,
+        acao: PopAcao,
         progress: &mut dyn FnMut(&str),
     ) -> PortResult<AgentOutcome> {
         let dir = long_dir(dir);
@@ -525,10 +517,10 @@ impl ManualAgent for ClaudeAgent {
         arquivar(dir); // perguntas de uma rodada anterior não valem para esta
         let e = self.exec(
             dir,
-            claude_args(prompt_of(mode), None, &self.model),
+            claude_args(&prompt_of(acao), None, &self.model),
             progress,
         )?;
-        concluir(dir, modo_nome(mode), e, true)
+        concluir(dir, acao.as_str(), e, true)
     }
 
     fn continuar(&self, dir: &Path, progress: &mut dyn FnMut(&str)) -> PortResult<AgentOutcome> {
@@ -539,12 +531,8 @@ impl ManualAgent for ClaudeAgent {
         }
         let bytes = std::fs::read(dir.join(PERGUNTAS)).context("não há perguntas pendentes")?;
         let p: Perguntas = serde_json::from_slice(&bytes).context("perguntas.json inválido")?;
-        let modo = p.modo.clone().unwrap_or_else(|| "gerar".into());
-        let mode = if modo == "melhoria" {
-            AgentMode::Melhoria
-        } else {
-            AgentMode::Gerar
-        };
+        let modo = p.modo.clone().unwrap_or_else(|| "criar".into());
+        let acao = PopAcao::from_str(&modo).unwrap_or(PopAcao::Criar);
         let r = (|| {
             remover_result(dir)?;
             std::fs::create_dir_all(dir.join("logs")).context("falha ao criar logs/")?;
@@ -573,7 +561,7 @@ impl ManualAgent for ClaudeAgent {
             // sem sessão ou resume recusado: do zero, no mesmo modo; a skill lê respostas.json
             let e = self.exec(
                 dir,
-                claude_args(prompt_of(mode), None, &self.model),
+                claude_args(&prompt_of(acao), None, &self.model),
                 progress,
             )?;
             concluir(dir, &modo, e, false)
@@ -639,13 +627,13 @@ mod tests {
 
     #[test]
     fn args_follow_the_spec() {
-        let a = claude_args(prompt_of(AgentMode::Gerar), None, "sonnet");
+        let a = claude_args(&prompt_of(PopAcao::Criar), None, "sonnet");
         assert!(!a.contains(&"--resume".to_string()));
         assert_eq!(
             &a[..10],
             [
                 "-p",
-                "/gerar-manual gerar",
+                "/criar-pop criar",
                 "--output-format",
                 "stream-json",
                 "--verbose",
@@ -672,8 +660,8 @@ mod tests {
         );
         assert_eq!(a.len(), 10 + 1 + 13 + 3);
 
-        let m = claude_args(prompt_of(AgentMode::Melhoria), None, "");
-        assert_eq!(m[1], "/gerar-manual melhoria");
+        let m = claude_args(&prompt_of(PopAcao::Ajustar), None, "");
+        assert_eq!(m[1], "/criar-pop ajustar");
         assert!(!m.contains(&"--model".to_string()));
     }
 

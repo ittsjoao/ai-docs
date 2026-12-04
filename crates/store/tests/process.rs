@@ -20,6 +20,10 @@ fn processes_a_recorded_session_folder() {
             title: "Emitir NFS-e".into(),
             started_at: "2026-09-30T14:03:05-03:00".into(),
             duration_ms: Some(9000),
+            tipo: PopTipo::default(),
+            alvo: None,
+            escopo: None,
+            o_que_mudou: None,
         })
         .unwrap();
     let dir = store.dir("s1");
