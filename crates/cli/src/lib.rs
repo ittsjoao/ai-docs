@@ -31,13 +31,25 @@ pub fn run(args: &[String], env: &CliEnv) -> (i32, String) {
     }
 }
 
-/// Monta `python <skill>\scripts\<script>.py <args>`; o nome do script só aceita `[a-z_]+`.
+/// Argumento que sairia da pasta da sessão: caminho absoluto (`C:`, `\\servidor`, `\x`, `/x`)
+/// ou com `..`. Os scripts recebem caminhos relativos à pasta atual (SKILL.md, "Modo app").
+fn fora_da_pasta(arg: &str) -> bool {
+    let b = arg.as_bytes();
+    let unidade = b.len() >= 2 && b[0].is_ascii_alphabetic() && b[1] == b':';
+    unidade || arg.starts_with(['\\', '/']) || arg.split(['\\', '/']).any(|p| p == "..")
+}
+
+/// Monta `python <skill>\scripts\<script>.py <args>`; o nome do script só aceita `[a-z_]+` e
+/// nenhum argumento aponta para fora da pasta da sessão.
 pub fn comando_py(
     env: &CliEnv,
     script: &str,
     args: &[String],
 ) -> Result<(PathBuf, Vec<OsString>), (i32, String)> {
     if script.is_empty() || !script.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') {
+        return Err(uso());
+    }
+    if args.iter().any(|a| fora_da_pasta(a)) {
         return Err(uso());
     }
     let python = env
@@ -86,7 +98,7 @@ fn destino_seguro(cwd: &Path, arquivo: &str) -> Option<PathBuf> {
 }
 
 fn baixar(env: &CliEnv, url: &str, arquivo: &str) -> (i32, String) {
-    if !(url.starts_with("http://") || url.starts_with("https://")) {
+    if !url.starts_with("https://") {
         return uso();
     }
     let Some(destino) = destino_seguro(&env.cwd, arquivo) else {

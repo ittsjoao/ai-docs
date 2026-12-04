@@ -71,15 +71,49 @@ fn comando_py_monta_caminho_do_script() {
 #[test]
 fn baixar_recusa_caminho_fora_da_pasta() {
     let e = env(None, None);
-    assert_eq!(run(&args(&["baixar", "http://x/y", "C:\\x.html"]), &e).0, 2);
-    assert_eq!(run(&args(&["baixar", "http://x/y", "..\\x.html"]), &e).0, 2);
-    assert_eq!(run(&args(&["baixar", "http://x/y", "../x.html"]), &e).0, 2);
+    assert_eq!(run(&args(&["baixar", "https://x/y", "C:\\x.html"]), &e).0, 2);
+    assert_eq!(run(&args(&["baixar", "https://x/y", "..\\x.html"]), &e).0, 2);
+    assert_eq!(run(&args(&["baixar", "https://x/y", "../x.html"]), &e).0, 2);
 }
 
 #[test]
-fn baixar_recusa_esquema_que_nao_e_http() {
+fn baixar_recusa_esquema_que_nao_e_https() {
     let e = env(None, None);
     assert_eq!(run(&args(&["baixar", "file:///c:/x", "x.html"]), &e).0, 2);
+    assert_eq!(
+        run(&args(&["baixar", "http://intranet/x", "x.html"]), &e).0,
+        2,
+        "só https"
+    );
+}
+
+#[test]
+fn py_recusa_argumento_fora_da_pasta() {
+    let skill = skill_tmp("py-fora");
+    std::fs::write(skill.join("scripts").join("pop_md.py"), "").unwrap();
+    let e = env(Some("python"), Some(skill));
+    for arg in [
+        r"C:\Users\x\segredo.txt",
+        "c:/x",
+        r"\\servidor\pasta\x",
+        r"\x",
+        "/etc/passwd",
+        "..",
+        r"..\x",
+        "../x",
+        "material/../../x",
+    ] {
+        assert_eq!(
+            run(&args(&["py", "pop_md", "validar", arg]), &e).0,
+            2,
+            "{arg}"
+        );
+    }
+    // relativo, flag, URL e texto com reticências passam
+    let ok = |a: &[&str]| comando_py(&e, "pop_md", &args(a)).is_ok();
+    assert!(ok(&["normalizar", "pop.md", "--pops-wiki", "pops.json"]));
+    assert!(ok(&[r"material\imagens-x", "https://x/y"]));
+    assert!(ok(&["--titulo", "Conferir notas... e enviar"]));
 }
 
 /// Roda um script de verdade; sem Python no PATH o teste sai sem falhar.
