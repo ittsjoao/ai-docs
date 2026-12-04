@@ -2,7 +2,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use screenmanual_agent::{check_claude, ClaudeAgent, LoginRequired};
+use screenmanual_agent::{
+    check_claude, install_skill_dir, ClaudeAgent, LoginRequired, SKILL_FILES, SKILL_MD,
+};
 use screenmanual_core::ports::{AgentMode, AgentOutcome, AgentResult, ManualAgent};
 
 const FAKE: &str = env!("CARGO_BIN_EXE_fake_claude");
@@ -396,4 +398,100 @@ fn cancelar_antes_do_continuar_mantem_as_perguntas() {
     let e = a.continuar(&dir, &mut |_| {}).unwrap_err();
     assert!(e.to_string().contains("cancelada"), "{e}");
     assert!(dir.join("perguntas.json").exists());
+}
+
+fn home_temp(name: &str) -> PathBuf {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_nanos();
+    let dir = std::env::temp_dir().join(format!("smhome-{name}-{nanos}"));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn skill_instalada(home: &Path) -> PathBuf {
+    home.join(".claude").join("skills").join("criar-pop")
+}
+
+#[test]
+fn instala_todos_os_arquivos_da_skill() {
+    let home = home_temp("instala");
+    assert!(install_skill_dir(&home, SKILL_MD).unwrap());
+    let dir = skill_instalada(&home);
+    assert_eq!(
+        std::fs::read_to_string(dir.join("SKILL.md")).unwrap(),
+        SKILL_MD
+    );
+    assert!(dir.join("scripts").join("pop_md.py").is_file());
+    assert!(dir.join("modelo").join("modelo_pop.docx").is_file());
+}
+
+#[test]
+fn segunda_instalacao_nao_grava() {
+    let home = home_temp("segunda");
+    assert!(install_skill_dir(&home, SKILL_MD).unwrap());
+    assert!(!install_skill_dir(&home, SKILL_MD).unwrap());
+}
+
+#[test]
+fn arquivo_alterado_volta_ao_embutido() {
+    let home = home_temp("alterado");
+    install_skill_dir(&home, SKILL_MD).unwrap();
+    let codigos = skill_instalada(&home).join("scripts").join("codigos.py");
+    std::fs::write(&codigos, "print('mexido')").unwrap();
+    assert!(install_skill_dir(&home, SKILL_MD).unwrap());
+    let embutido = SKILL_FILES
+        .iter()
+        .find(|(rel, _)| *rel == "scripts/codigos.py")
+        .unwrap()
+        .1;
+    assert_eq!(std::fs::read(&codigos).unwrap(), embutido);
+}
+
+#[test]
+fn skill_md_personalizado_e_usado() {
+    let home = home_temp("personalizado");
+    let minha = "---\nname: criar-pop\n---\nX";
+    assert!(install_skill_dir(&home, minha).unwrap());
+    assert_eq!(
+        std::fs::read_to_string(skill_instalada(&home).join("SKILL.md")).unwrap(),
+        minha
+    );
+}
+
+/// Arquivo novo em `skill/criar-pop` sem a linha no `skill_files.rs` não seria instalado.
+#[test]
+fn skill_files_cobre_a_pasta_do_repo() {
+    fn walk(dir: &Path, out: &mut Vec<PathBuf>) {
+        for e in std::fs::read_dir(dir).unwrap() {
+            let p = e.unwrap().path();
+            if p.is_dir() {
+                if p.file_name().unwrap() != "__pycache__" {
+                    walk(&p, out);
+                }
+            } else {
+                out.push(p);
+            }
+        }
+    }
+    let raiz = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../skill/criar-pop");
+    let mut arquivos = Vec::new();
+    walk(&raiz, &mut arquivos);
+    let mut faltando = Vec::new();
+    for p in arquivos {
+        let rel = p
+            .strip_prefix(&raiz)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
+        if rel == "SKILL.md" || rel == ".gitignore" {
+            continue;
+        }
+        match SKILL_FILES.iter().find(|(r, _)| *r == rel) {
+            Some((_, bytes)) => assert_eq!(std::fs::read(&p).unwrap(), *bytes, "{rel}"),
+            None => faltando.push(rel),
+        }
+    }
+    assert!(faltando.is_empty(), "fora do SKILL_FILES: {faltando:?}");
 }

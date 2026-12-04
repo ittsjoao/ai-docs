@@ -1,7 +1,9 @@
 //! Adapter `ManualAgent`: roda o Claude Code headless (`claude -p`) na pasta da sessão (spec §7.2).
 mod skill;
+mod skill_files;
 
 pub use skill::CustomSkill;
+pub use skill_files::{install_skill_dir, SKILL_FILES, SKILL_MD};
 
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
@@ -16,9 +18,6 @@ use anyhow::{bail, Context, Result};
 use screenmanual_core::domain::Perguntas;
 use screenmanual_core::ports::{AgentMode, AgentOutcome, ManualAgent, PortResult};
 use serde_json::Value;
-
-/// Skill embutida; `install_skill` grava ela ou a cópia do operador (`CustomSkill`) em ~/.claude/skills/gerar-manual/.
-pub const SKILL: &str = include_str!("../../../skill/gerar-manual/SKILL.md");
 
 /// Ferramentas liberadas (spec §7.2). `Write(...)` não libera escrita: a regra de arquivo é
 /// `Edit` (validação de 2026-10-04).
@@ -49,18 +48,6 @@ impl std::fmt::Display for LoginRequired {
 }
 
 impl std::error::Error for LoginRequired {}
-
-/// Grava `content` como a skill quando falta ou mudou (spec §8). Devolve `true` se gravou.
-pub fn install_skill(home: &Path, content: &str) -> Result<bool> {
-    let dir = home.join(".claude").join("skills").join("gerar-manual");
-    let path = dir.join("SKILL.md");
-    if std::fs::read_to_string(&path).ok().as_deref() == Some(content) {
-        return Ok(false);
-    }
-    std::fs::create_dir_all(&dir)?;
-    std::fs::write(&path, content)?;
-    Ok(true)
-}
 
 /// `claude.exe` ou `claude.cmd` (npm) no PATH; senão o instalador nativo (`~/.local/bin`).
 pub fn find_claude(path_var: &OsStr, home: &Path) -> Option<PathBuf> {
@@ -827,27 +814,6 @@ mod tests {
             find_claude(&std::env::join_paths([&a]).unwrap(), &home),
             Some(native.join("claude.exe"))
         );
-    }
-
-    #[test]
-    fn skill_is_installed_only_when_it_changes() {
-        assert!(SKILL.contains("name: gerar-manual"));
-        let home = temp("skill");
-        assert!(install_skill(&home, SKILL).unwrap());
-        let path = home
-            .join(".claude")
-            .join("skills")
-            .join("gerar-manual")
-            .join("SKILL.md");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), SKILL);
-        assert!(!install_skill(&home, SKILL).unwrap());
-        assert!(install_skill(&home, "name: gerar-manual\nminha").unwrap());
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "name: gerar-manual\nminha"
-        );
-        assert!(install_skill(&home, SKILL).unwrap());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), SKILL);
     }
 
     #[test]

@@ -4,7 +4,7 @@ use std::sync::atomic::AtomicBool;
 use std::sync::Arc;
 
 use anyhow::{anyhow, bail, Context, Result};
-use screenmanual_agent::{check_claude, find_claude, install_skill, ClaudeAgent, CustomSkill};
+use screenmanual_agent::{check_claude, find_claude, install_skill_dir, ClaudeAgent, CustomSkill};
 use screenmanual_app::Deps;
 use screenmanual_capture::WinRecorder;
 use screenmanual_core::domain::SkillStatus;
@@ -39,8 +39,8 @@ impl RealDeps {
         let skill = CustomSkill::new(paths.skill_dir());
         // melhor esforço: a geração reinstala a skill e reporta o erro, então uma
         // skill inválida não trava o app depois de "Restaurar padrão"
-        if let Err(e) = skill.content().and_then(|c| install_skill(&home, &c)) {
-            eprintln!("skill /gerar-manual não instalada na abertura: {e:#}");
+        if let Err(e) = skill.content().and_then(|c| install_skill_dir(&home, &c)) {
+            eprintln!("skill /criar-pop não instalada na abertura: {e:#}");
         }
         let claude = match &claude_exe {
             None => Err("Claude Code não encontrado no PATH nem em ~/.local/bin".into()),
@@ -91,7 +91,7 @@ impl Deps for RealDeps {
     fn agent(&self, cfg: &AppConfig, token: &str, cancel: Arc<AtomicBool>) -> Result<ClaudeAgent> {
         self.claude.as_ref().map_err(|e| anyhow!("{e}"))?;
         // a cada geração: a edição ou a restauração da skill vale sem reiniciar o app
-        install_skill(&self.home, &self.skill.content()?)?;
+        install_skill_dir(&self.home, &self.skill.content()?)?;
         let exe = self
             .claude_exe
             .clone()

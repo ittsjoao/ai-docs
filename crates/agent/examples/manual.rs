@@ -11,7 +11,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use anyhow::{bail, Context, Result};
-use screenmanual_agent::{check_claude, find_claude, install_skill, ClaudeAgent};
+use screenmanual_agent::{check_claude, find_claude, install_skill_dir, ClaudeAgent, SKILL_MD};
 use screenmanual_core::commands::{generate_manual, improve_manual};
 use screenmanual_core::ports::Wiki;
 use screenmanual_outline::Outline;
@@ -81,10 +81,10 @@ fn main() -> Result<()> {
         );
     }
     let home = PathBuf::from(std::env::var_os("USERPROFILE").context("USERPROFILE não definida")?);
-    if install_skill(&home, screenmanual_agent::SKILL)? {
+    if install_skill_dir(&home, SKILL_MD)? {
         println!(
-            "skill /gerar-manual instalada em {}",
-            home.join(".claude\\skills\\gerar-manual").display()
+            "skill /criar-pop instalada em {}",
+            home.join(".claude\\skills\\criar-pop").display()
         );
     }
     let claude = find_claude(&std::env::var_os("PATH").unwrap_or_default(), &home)

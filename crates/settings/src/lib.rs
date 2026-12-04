@@ -32,9 +32,10 @@ impl Paths {
         self.data.join("logs")
     }
 
-    /// Cópia da skill personalizada pelo operador (spec 2026-10-14 §3).
+    /// Cópia do `SKILL.md` da /criar-pop personalizado pelo operador (spec 2026-10-14 §3). Pasta
+    /// própria: a `skill\` antiga guarda a cópia da /gerar-manual, que seria recusada.
     pub fn skill_dir(&self) -> PathBuf {
-        self.data.join("skill")
+        self.data.join("criar-pop")
     }
 }
 
@@ -181,7 +182,7 @@ mod tests {
             PathBuf::from(r"C:\L\screenManual\config.json")
         );
         assert_eq!(p.logs_dir(), PathBuf::from(r"C:\L\screenManual\logs"));
-        assert_eq!(p.skill_dir(), PathBuf::from(r"C:\L\screenManual\skill"));
+        assert_eq!(p.skill_dir(), PathBuf::from(r"C:\L\screenManual\criar-pop"));
     }
 
     #[test]
