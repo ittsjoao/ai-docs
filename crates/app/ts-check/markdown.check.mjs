@@ -42,8 +42,9 @@ assert.match(html, /<strong>Movimentos &#62; Apuração<\/strong>/);
 // "    - a. Se houver: x" vira lista aninhada dentro do item 2
 assert.match(html, /<li>Conferir a compensação\.<ul><li>a\. Se houver: x<\/li><li>b\. Se não houver: seguir para o passo 3\.<\/li><\/ul><\/li><li>Fim do processo\.<\/li><\/ol>/);
 
-// link com rótulo: data-link com a URL; nunca navega sozinho
-assert.match(html, /<a data-link="https:\/\/x" href="https:\/\/x">Tutorial Domínio<\/a>/);
+// link com rótulo: data-link com a URL e sem href, para o WebView nunca navegar sozinho
+assert.match(html, /<a data-link="https:\/\/x" role="link" tabindex="0">Tutorial Domínio<\/a>/);
+assert.doesNotMatch(html, /href=/);
 
 // HTML do texto aparece escapado
 const mal = markdownPop("Texto <script>alert(1)</script> e [x](javascript:alert(1))");

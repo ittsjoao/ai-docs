@@ -1,6 +1,6 @@
 // Lista "Seus POPs" no trilho: código, nome e situação de cada gravação.
 import type { Resumo, Status } from "./tipos.js";
-import { esc } from "./texto.js";
+import { esc, quando } from "./texto.js";
 
 /** Situações que esperam pela pessoa ou estão acontecendo agora: tinta âmbar. */
 export const AO_VIVO: Status[] = ["recording", "awaiting"];
@@ -14,10 +14,15 @@ export function situacao(s: Resumo): string {
     case "processing": return "Montando o registro";
     case "ready": return "Pronta para gerar o POP";
     case "generating": return s.tipo === "editar" ? "Atualizando · gerando texto" : "Gerando o texto";
+    // a contagem de perguntas não vem na lista: fica a frase sem número
     case "awaiting": return "Perguntas esperando você";
     case "draft": return "Rascunho na wiki";
     case "edit_ready": return "Alterações prontas para aplicar";
-    case "published": return "Publicado";
+    case "published": {
+      // a lista só traz a data da gravação: é a referência de quando o POP foi feito
+      const dia = quando(s.started_at).split(" ")[0];
+      return dia ? `Publicado · ${dia}` : "Publicado";
+    }
     case "error": return "Não deu certo · abra para ver";
   }
 }

@@ -57,7 +57,8 @@ async function carregar(): Promise<void> {
     const sel = st.sel && sessoes.some((s) => s.id === st.sel) ? st.sel : sessoes[0]?.id ?? null;
     const [det, texto, registro] = sel
       ? await Promise.all([
-        invoke<Detalhe>("detalhe", { id: sel }),
+        // excluída no meio de uma rajada de eventos: a próxima carga acerta
+        invoke<Detalhe>("detalhe", { id: sel }).catch(() => null),
         invoke<string | null>("texto_pop", { id: sel }).catch(() => null),
         invoke<Candidato[]>("registro", { id: sel }).catch(() => []),
       ])
@@ -216,7 +217,7 @@ function renderPainel(): void {
   if (st.falha) return trocar(p, htmlFalhaCarga(st.falha));
   if (!st.inicio) return;
   const d = st.det;
-  if (!d) return trocar(p, htmlPrimeiroUso());
+  if (!d) return trocar(p, st.sessoes.length ? "" : htmlPrimeiroUso());
   trocar(p, htmlPainel({
     det: d, texto: st.texto, progresso: st.progresso[d.id] ?? "", inicio: st.inicio, sessoes: st.sessoes,
     podeRepetir: !!st.ultima[d.id] || !d.pop, menuAberto: st.menu,
@@ -255,7 +256,18 @@ function fecharMenu(): void {
   renderPainel();
 }
 
+// links do POP não têm href; o clique do meio também não abre nada no WebView
+document.addEventListener("auxclick", (e) => {
+  if ((e.target as HTMLElement).closest("a")) e.preventDefault();
+});
+
 document.addEventListener("keydown", (e) => {
+  const link = (e.target as HTMLElement).closest?.<HTMLElement>("a[data-link]");
+  if (link && (e.key === "Enter" || e.key === " ")) {
+    e.preventDefault();
+    link.click();
+    return;
+  }
   if (e.key === "Escape" && st.menu && !document.querySelector("dialog[open]")) {
     fecharMenu();
     $('[data-acao="menu"]')?.focus();
@@ -287,7 +299,12 @@ document.addEventListener("click", async (ev) => {
     case "pausar": return tentar(() => invoke("pausar"));
     // parar só volta quando a IA termina: a tela segue pelos eventos
     case "parar":
-      invoke("parar").catch((e) => { st.aviso = mensagem(e); carregar(); });
+      (b as HTMLButtonElement).disabled = true; // o evento gravacao redesenha o trilho
+      invoke("parar").catch((e) => {
+        st.aviso = mensagem(e);
+        desenhado.delete($("#acoes-gravacao")); // mesmo HTML de antes: redesenha para reabilitar o botão
+        carregar();
+      });
       return;
     case "cancelar": return tentar(() => invoke("cancelar"));
     case "processar": return disparar(id, "processar");

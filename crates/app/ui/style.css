@@ -91,7 +91,9 @@ button:disabled { cursor: not-allowed; }
   padding: 9px 22px 9px 19px; text-align: left; background: transparent; border: 0; border-left: 3px solid transparent;
   transition: background var(--rapido);
 }
-.lista li .item:hover:not(.sel) { background: #3a6658; }
+/* hover muda de faixa sem baixar o contraste: ímpar → trilho-2, par → trilho-fundo */
+.lista li .item:hover:not(.sel) { background: var(--trilho-2); }
+.lista li:nth-child(even) .item:hover:not(.sel) { background: var(--trilho-fundo); }
 .item.sel { background: var(--papel); color: var(--tinta); border-left-color: var(--vivo); }
 #trilho .item.sel:focus-visible { outline-color: var(--trilho); outline-offset: -4px; }
 .cod { font: 600 13px var(--dado); }
@@ -174,7 +176,7 @@ h1 .ponto { color: var(--tinta-2); margin: 0 10px; font-weight: 400; }
 .pop li { margin-bottom: 5px; }
 .pop li > ol, .pop li > ul { margin: 5px 0 0; }
 .pop li::marker { color: var(--tinta-2); font-variant-numeric: tabular-nums; }
-.pop a { color: var(--trilho); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
+.pop a { cursor: pointer; color: var(--trilho); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
 .pop a:hover { text-decoration-thickness: 2px; }
 .pop code { font: 12.5px var(--dado); background: var(--faixa); padding: 0 4px; border-radius: 3px; }
 .img-ref { display: inline-block; font: 12px var(--dado); color: var(--tinta-2); background: var(--faixa); padding: 1px 6px; border-radius: 3px; }

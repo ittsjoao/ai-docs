@@ -60,11 +60,14 @@ export function htmlRegistro(d: Detalhe | null, itens: Candidato[]): string {
 }
 
 let urlAberta: string | null = null;
+/** Só a resposta do último print pedido entra no diálogo (cliques rápidos chegam fora de ordem). */
+let pedidoAtual = 0;
 
 /** Abre o print do passo num `<dialog>`; o `<img>` só nasce com a imagem já carregada. */
 export async function abrirPrint(id: string, c: Candidato): Promise<void> {
   const rel = print(c);
   if (!rel) return;
+  const n = ++pedidoAtual;
   const dlg = document.getElementById("print") as HTMLDialogElement;
   const corpo = document.getElementById("print-corpo")!;
   const legenda = document.getElementById("print-legenda")!;
@@ -74,7 +77,7 @@ export async function abrirPrint(id: string, c: Candidato): Promise<void> {
   if (!dlg.open) dlg.showModal();
   try {
     const bytes = await __TAURI__.core.invoke<ArrayBuffer>("print", { id, rel });
-    if (!dlg.open) return;
+    if (n !== pedidoAtual || !dlg.open) return;
     fecharUrl();
     urlAberta = URL.createObjectURL(new Blob([bytes], { type: /\.jpe?g$/i.test(rel) ? "image/jpeg" : "image/png" }));
     const img = document.createElement("img");
@@ -82,6 +85,7 @@ export async function abrirPrint(id: string, c: Candidato): Promise<void> {
     img.src = urlAberta;
     corpo.replaceChildren(img);
   } catch {
+    if (n !== pedidoAtual) return;
     corpo.innerHTML = `<p class="print-msg">Não foi possível abrir este print. Ele pode ter sido apagado da pasta da gravação.</p>`;
   }
 }
@@ -99,6 +103,7 @@ export function ligarPrint(): void {
     if (t === dlg || t.closest("[data-fechar]")) dlg.close();
   });
   dlg.addEventListener("close", () => {
+    pedidoAtual++; // resposta que ainda chegar é descartada
     fecharUrl();
     document.getElementById("print-corpo")!.replaceChildren();
   });

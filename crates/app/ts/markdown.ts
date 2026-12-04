@@ -19,8 +19,8 @@ function inline(s: string): string {
     const [, alt, , rotulo, url, negrito, codigo] = m;
     if (alt !== undefined) out += `<span class="img-ref">Imagem: ${esc(alt || "sem descrição")}</span>`;
     else if (rotulo !== undefined) {
-      // só http(s): o clique vai para o abrir_link, que recusa o resto
-      out += /^https?:\/\//.test(url) ? `<a data-link="${esc(url)}" href="${esc(url)}">${inline(rotulo)}</a>` : inline(rotulo);
+      // só http(s), sem href: o WebView nunca abre a URL sozinho (nem no clique do meio); quem abre é o abrir_link
+      out += /^https?:\/\//.test(url) ? `<a data-link="${esc(url)}" role="link" tabindex="0">${inline(rotulo)}</a>` : inline(rotulo);
     } else if (negrito !== undefined) out += `<strong>${inline(negrito)}</strong>`;
     else out += `<code>${esc(codigo)}</code>`;
   }
