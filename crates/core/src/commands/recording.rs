@@ -1,15 +1,17 @@
-use super::CommandResult;
-use crate::domain::{session_id, CaptureConfig, PopTipo, SessionMeta, SCHEMA_VERSION};
+use super::{CommandError, CommandResult};
+use crate::domain::{session_id, CaptureConfig, NovaGravacao, SessionMeta, SCHEMA_VERSION};
 use crate::ports::{Recorder, RecordingHandle, SessionStore};
 
 pub fn start_recording<S: SessionStore, R: Recorder>(
     store: &S,
     recorder: &R,
-    title: &str,
+    nova: &NovaGravacao,
     started_at: &str,
     cfg: &CaptureConfig,
 ) -> CommandResult<(String, R::Handle)> {
-    let base = session_id(started_at, title);
+    nova.validar()
+        .map_err(|m| CommandError::Unknown(anyhow::anyhow!(m)))?;
+    let base = session_id(started_at, &nova.titulo);
     let existing = store.list_ids()?;
     let mut id = base.clone();
     let mut n = 2;
@@ -20,13 +22,13 @@ pub fn start_recording<S: SessionStore, R: Recorder>(
     store.create(&SessionMeta {
         schema_version: SCHEMA_VERSION,
         id: id.clone(),
-        title: title.trim().to_string(),
+        title: nova.titulo.trim().to_string(),
         started_at: started_at.to_string(),
         duration_ms: None,
-        tipo: PopTipo::default(),
-        alvo: None,
-        escopo: None,
-        o_que_mudou: None,
+        tipo: nova.tipo,
+        alvo: nova.alvo.clone(),
+        escopo: Some(nova.escopo),
+        o_que_mudou: nova.o_que_mudou.clone(),
     })?;
     let handle = recorder.start(&store.dir(&id), cfg)?;
     Ok((id, handle))

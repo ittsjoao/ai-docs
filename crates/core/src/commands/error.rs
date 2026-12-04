@@ -4,6 +4,9 @@ use crate::ports::SessionStore;
 pub enum CommandError {
     #[error("ação inválida no estado atual: {0}")]
     InvalidState(&'static str),
+    /// Falha do ambiente (wiki fora do ar, VPN, etc.); a mensagem já é para a pessoa.
+    #[error("{0}")]
+    Ambiente(String),
     #[error(transparent)]
     Unknown(#[from] anyhow::Error),
 }

@@ -187,8 +187,21 @@ pub fn pronto() -> AgentOutcome {
     })
 }
 
+pub fn resultado(fase: PopFase, mensagem: Option<&str>) -> AgentOutcome {
+    AgentOutcome::Pronto(PopResult {
+        fase,
+        doc_id: None,
+        url: None,
+        codigo: None,
+        titulo: None,
+        departamento: None,
+        pdf: None,
+        mensagem: mensagem.map(str::to_string),
+    })
+}
+
 pub fn perguntas() -> Perguntas {
-    serde_json::from_str(r#"{"perguntas":[{"id":"q1","pergunta":"Qual sistema?","opcoes":["ERP","CRM"]}],"session_id":"sess-1","modo":"gerar"}"#).unwrap()
+    serde_json::from_str(r#"{"perguntas":[{"id":"q1","pergunta":"Qual sistema?","opcoes":["ERP","CRM"]}],"session_id":"sess-1","modo":"criar"}"#).unwrap()
 }
 
 impl FakeAgent {
