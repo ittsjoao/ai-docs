@@ -1,17 +1,14 @@
 //! Configuração do app: caminhos, config.json e token do Outline (spec §6.1.8, §8, D14).
-mod models;
-pub use models::{ensure_model, model_info, save_verified, ModelInfo};
-
 use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
-use screenmanual_core::domain::{BuildConfig, CaptureConfig, TranscribeConfig};
+use screenmanual_core::domain::{BuildConfig, CaptureConfig};
 use serde::{Deserialize, Serialize};
 
 /// Onde o app guarda seus dados (spec §8).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paths {
-    /// `%LOCALAPPDATA%\screenManual`: config.json, models\, logs\
+    /// `%LOCALAPPDATA%\screenManual`: config.json, logs\
     pub data: PathBuf,
     /// `%USERPROFILE%\screenManual\sessions`
     pub sessions: PathBuf,
@@ -29,10 +26,6 @@ impl Paths {
 
     pub fn config_file(&self) -> PathBuf {
         self.data.join("config.json")
-    }
-
-    pub fn models_dir(&self) -> PathBuf {
-        self.data.join("models")
     }
 
     pub fn logs_dir(&self) -> PathBuf {
@@ -56,7 +49,6 @@ pub struct AppConfig {
     pub documento_padrao: Option<String>,
     /// `--model` do `claude -p`; vazio = padrão da conta. Validação de 2026-10-04: o sonnet basta.
     pub modelo_claude: String,
-    pub transcricao: TranscribeConfig,
     pub captura: CaptureConfig,
     pub build: BuildConfig,
 }
@@ -68,7 +60,6 @@ impl Default for AppConfig {
             colecao_padrao: None,
             documento_padrao: None,
             modelo_claude: "sonnet".into(),
-            transcricao: TranscribeConfig::default(),
             captura: CaptureConfig::default(),
             build: BuildConfig::default(),
         }
@@ -134,7 +125,6 @@ pub fn delete_token() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use screenmanual_core::domain::TranscriptionModel;
 
     fn temp(name: &str) -> PathBuf {
         let nanos = std::time::SystemTime::now()
@@ -165,7 +155,6 @@ mod tests {
         .unwrap();
         let mut c = AppConfig::load(&path).unwrap();
         assert_eq!(c.outline_url, "https://wiki.x");
-        assert_eq!(c.transcricao.modelo, TranscriptionModel::Rapido);
         assert_eq!(c.build, BuildConfig::default());
         assert_eq!(c.modelo_claude, "sonnet");
 
@@ -191,7 +180,6 @@ mod tests {
             p.config_file(),
             PathBuf::from(r"C:\L\screenManual\config.json")
         );
-        assert_eq!(p.models_dir(), PathBuf::from(r"C:\L\screenManual\models"));
         assert_eq!(p.logs_dir(), PathBuf::from(r"C:\L\screenManual\logs"));
         assert_eq!(p.skill_dir(), PathBuf::from(r"C:\L\screenManual\skill"));
     }

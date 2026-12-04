@@ -18,7 +18,6 @@ screenmanual-settings = { path = "../settings" }
 screenmanual-agent = { path = "../agent" }
 screenmanual-store = { path = "../store" }
 screenmanual-capture = { path = "../capture" }
-screenmanual-whisper = { path = "../whisper" }
 screenmanual-outline = { path = "../outline" }
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-global-shortcut = "2"

@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::SeqCst};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -8,7 +8,7 @@ use anyhow::{bail, Result};
 use screenmanual_agent::LoginRequired;
 use screenmanual_app::Deps;
 use screenmanual_core::domain::{
-    CaptureConfig, CropSpec, Segment, SkillStatus, TranscribeConfig, TranscriptionModel,
+    CaptureConfig, CropSpec, SkillStatus,
 };
 use screenmanual_core::ports::*;
 use screenmanual_settings::AppConfig;
@@ -32,7 +32,6 @@ pub struct FakeDeps {
     /// Revisão do documento no Outline falso.
     pub remota: Arc<AtomicU64>,
     pub plano: Mutex<Plano>,
-    pub baixados: Mutex<Vec<TranscriptionModel>>,
     /// `revision` do publish.json no início do último `run` do agente.
     pub revisao_vista: Arc<Mutex<Option<u64>>>,
     /// Ids dos documentos que o Outline falso recebeu em `delete`.
@@ -40,8 +39,6 @@ pub struct FakeDeps {
     pub outline_falha: Arc<AtomicBool>,
     /// Se o steps.json existia no início do último `run` do agente.
     pub steps_antes: Arc<Mutex<Option<bool>>>,
-    /// Quantas vezes o transcritor falso rodou.
-    pub transcricoes: Arc<AtomicUsize>,
     pub skill: Arc<Mutex<SkillStatus>>,
     /// Quantas vezes o editor da skill foi aberto.
     pub skill_aberta: Arc<Mutex<usize>>,
@@ -57,12 +54,10 @@ impl FakeDeps {
             claude: Mutex::new(Ok("2.1.289 (Claude Code)".into())),
             remota: Arc::new(AtomicU64::new(1)),
             plano: Mutex::new(Plano::Ok),
-            baixados: Mutex::new(vec![]),
             revisao_vista: Arc::new(Mutex::new(None)),
             excluidos: Arc::default(),
             outline_falha: Arc::default(),
             steps_antes: Arc::default(),
-            transcricoes: Arc::default(),
             skill: Arc::default(),
             skill_aberta: Arc::default(),
         }
@@ -72,7 +67,6 @@ impl FakeDeps {
 impl Deps for FakeDeps {
     type Store = FsStore;
     type Recorder = FakeRecorder;
-    type Transcriber = FakeTranscriber;
     type Imaging = FakeImaging;
     type Wiki = FakeWiki;
     type Agent = FakeAgent;
@@ -88,25 +82,6 @@ impl Deps for FakeDeps {
     }
     fn claude(&self) -> Result<String, String> {
         self.claude.lock().unwrap().clone()
-    }
-    fn has_model(&self, m: TranscriptionModel) -> bool {
-        self.baixados.lock().unwrap().contains(&m)
-    }
-    fn ensure_model(
-        &self,
-        m: TranscriptionModel,
-        progress: &mut dyn FnMut(u64, u64),
-    ) -> Result<()> {
-        progress(50, 100);
-        progress(100, 100);
-        let mut b = self.baixados.lock().unwrap();
-        if !b.contains(&m) {
-            b.push(m);
-        }
-        Ok(())
-    }
-    fn transcriber(&self, _cfg: &TranscribeConfig) -> FakeTranscriber {
-        FakeTranscriber(self.transcricoes.clone())
     }
     fn wiki(&self, _url: &str, token: &str) -> Result<FakeWiki> {
         if token == "ruim" {
@@ -190,17 +165,7 @@ impl RecordingHandle for FakeHandle {
         )?;
         Ok(StopInfo {
             duration_ms: 900,
-            audio_offset_ms: None,
         })
-    }
-}
-
-pub struct FakeTranscriber(Arc<AtomicUsize>);
-
-impl Transcriber for FakeTranscriber {
-    fn transcribe(&self, _audio: &Path, _prompt: &str) -> PortResult<Vec<Segment>> {
-        self.0.fetch_add(1, SeqCst);
-        Ok(vec![])
     }
 }
 

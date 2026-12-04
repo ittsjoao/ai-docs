@@ -44,8 +44,6 @@ pub struct Candidate {
     #[serde(default)]
     pub keys: Vec<String>,
     #[serde(default)]
-    pub speech: Vec<String>,
-    #[serde(default)]
     pub flags: Vec<Flag>,
     pub crop: Option<String>,
     pub context_shot: Option<String>,
@@ -60,7 +58,7 @@ mod tests {
         let json = r#"{"id":"c012","t":52100,"kind":"fill","app":"erp.exe","window":"Cadastro de Clientes",
           "url":null,"el":{"name":"CNPJ","role":"Edit","quality":"uia","ancestors":["Dados","Cadastro"]},
           "input":{"chars":14,"password":false},"keys":["Enter"],
-          "speech":["aqui coloca o CNPJ sem pontuação"],"flags":[],
+          "flags":[],
           "crop":"crops/c012.png","context_shot":null}"#;
         let c: Candidate = serde_json::from_str(json).unwrap();
         assert_eq!(c.kind, CandidateKind::Fill);

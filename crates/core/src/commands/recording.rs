@@ -22,7 +22,6 @@ pub fn start_recording<S: SessionStore, R: Recorder>(
         id: id.clone(),
         title: title.trim().to_string(),
         started_at: started_at.to_string(),
-        audio_offset_ms: None,
         duration_ms: None,
     })?;
     let handle = recorder.start(&store.dir(&id), cfg)?;
@@ -37,7 +36,6 @@ pub fn stop_recording<S: SessionStore, H: RecordingHandle>(
     let info = handle.stop()?;
     let mut meta = store.meta(id)?;
     meta.duration_ms = Some(info.duration_ms);
-    meta.audio_offset_ms = info.audio_offset_ms;
     store.save_meta(&meta)?;
     Ok(())
 }

@@ -8,7 +8,6 @@ use screenmanual_core::domain::{CaptureConfig, Event};
 use screenmanual_core::ports::{PortResult, Recorder, RecordingHandle, StopInfo};
 
 use crate::aggregate::{Aggregator, Raw};
-use crate::audio::{self, Audio};
 use crate::hooks::{self, Hooks};
 use crate::sink::Sink;
 use crate::win::WinProbe;
@@ -98,15 +97,8 @@ impl Drop for WinHandle {
     }
 }
 
-fn write_all(sink: &mut Sink, events: Vec<Event>, audio: Option<&Audio>) -> anyhow::Result<()> {
+fn write_all(sink: &mut Sink, events: Vec<Event>) -> anyhow::Result<()> {
     for ev in &events {
-        if let Some(a) = audio {
-            match ev {
-                Event::Pause { .. } => a.set_paused(true),
-                Event::Resume { .. } => a.set_paused(false),
-                _ => {}
-            }
-        }
         sink.write(ev)?;
     }
     Ok(())
@@ -136,39 +128,21 @@ fn run(
             return Err(anyhow!(message));
         }
     };
-    let audio = match audio::start(dir.join("audio.wav"), t0) {
-        Ok(a) => Some(a),
-        Err(e) => {
-            eprintln!("gravando sem áudio: {e}");
-            None
-        }
-    };
     let mut agg = Aggregator::new(probe, cfg, std::process::id());
-    let end = write_all(&mut sink, agg.start(), audio.as_ref())
-        .and_then(|_| pump(&rx, &mut agg, &mut sink, audio.as_ref(), t0));
+    let end = write_all(&mut sink, agg.start()).and_then(|_| pump(&rx, &mut agg, &mut sink, t0));
     drop(agg); // libera o sender de PNG do probe antes de fechar o sink
     let closed = sink.close();
-    let stopped = match audio {
-        Some(a) => a.stop(),
-        None => Ok(None),
-    };
     let duration_ms = end?;
     closed?;
-    let audio_offset_ms = stopped?;
-    Ok(StopInfo {
-        duration_ms,
-        audio_offset_ms,
-    })
+    Ok(StopInfo { duration_ms })
 }
 
 fn pump(
     rx: &Receiver<Raw>,
     agg: &mut Aggregator<WinProbe>,
     sink: &mut Sink,
-    audio: Option<&Audio>,
     t0: Instant,
 ) -> anyhow::Result<u64> {
-    let mut audio_lost_reported = false;
     let mut last_tick = Instant::now();
     let mut pending: Option<Raw> = None;
     loop {
@@ -188,13 +162,9 @@ fn pump(
             Raw::Stop { t } => Some(t),
             _ => None,
         };
-        write_all(sink, agg.feed(raw), audio)?;
+        write_all(sink, agg.feed(raw))?;
         if let Some(t) = stop_at {
             return Ok(t);
-        }
-        if !audio_lost_reported && audio.is_some_and(Audio::lost) {
-            audio_lost_reported = true;
-            write_all(sink, agg.feed(Raw::AudioLost { t: now(t0) }), audio)?;
         }
         if last_tick.elapsed() >= TICK {
             // Tick extra só com a fila vazia, para não ultrapassar eventos com t menor.
@@ -202,7 +172,7 @@ fn pump(
                 Ok(raw) => pending = Some(raw),
                 Err(TryRecvError::Empty) => {
                     last_tick = Instant::now();
-                    write_all(sink, agg.feed(Raw::Tick { t: now(t0) }), audio)?;
+                    write_all(sink, agg.feed(Raw::Tick { t: now(t0) }))?;
                 }
                 Err(TryRecvError::Disconnected) => pending = Some(Raw::Stop { t: now(t0) }),
             }

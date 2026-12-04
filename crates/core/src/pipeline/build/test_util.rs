@@ -107,12 +107,3 @@ pub fn win(t: u64, title: &str) -> Event {
         url: None,
     }
 }
-
-pub fn seg(start: u64, end: u64, text: &str) -> Segment {
-    Segment {
-        start,
-        end,
-        text: text.into(),
-        words: vec![],
-    }
-}

@@ -117,9 +117,6 @@ pub enum Event {
     Resume {
         t: u64,
     },
-    AudioLost {
-        t: u64,
-    },
     SessionEnd {
         t: u64,
     },
@@ -136,7 +133,6 @@ impl Event {
             | Event::Marker { t }
             | Event::Pause { t, .. }
             | Event::Resume { t }
-            | Event::AudioLost { t }
             | Event::SessionEnd { t } => *t,
         }
     }

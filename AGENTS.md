@@ -13,7 +13,6 @@ screenManual: app Windows (Tauri v2 + Rust) que grava um procedimento e gera com
 ## Armadilhas
 
 - `screenmanual-cli.exe` precisa estar ao lado do `screenManual.exe` (`real.rs` procura em `current_exe().parent()`); o bundle o leva como resource, entao o CLI tem que ser compilado em release antes do `cargo tauri build`
-- whisper-rs-sys precisa de cmake e LLVM; fora do Developer Prompt o cmake nao esta no PATH (o script acha o do VS pelo vswhere). Flags de build em `.cargo/config.toml`
 - `cargo tauri build` extrai o NSIS em `%LOCALAPPDATA%\tauri`; no sandbox do Claude Code isso da "Acesso negado (os error 5)"
 
 <!-- hooks:start — gerenciado por ~/.claude/scripts; edite la, nao aqui -->

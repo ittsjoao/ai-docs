@@ -5,7 +5,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use screenmanual_core::domain::{
-    Candidate, Event, Manual, Perguntas, PublishState, Rendered, Respostas, Segment, SessionFacts,
+    Candidate, Event, Manual, Perguntas, PublishState, Rendered, Respostas, SessionFacts,
     SessionMeta,
 };
 use screenmanual_core::ports::SessionStore;
@@ -14,8 +14,6 @@ use serde::Serialize;
 
 const META: &str = "session.json";
 const EVENTS: &str = "events.jsonl";
-const AUDIO: &str = "audio.wav";
-const TRANSCRIPT: &str = "transcript.jsonl";
 const CANDIDATES: &str = "candidates.json";
 const STEPS: &str = "steps.json";
 const MANUAL_MD: &str = "manual.md";
@@ -25,8 +23,6 @@ const FEEDBACK: &str = "feedback.jsonl";
 const ERROR: &str = "error.txt";
 const PERGUNTAS: &str = "perguntas.json";
 const RESPOSTAS: &str = "respostas.json";
-/// Um WAV só com cabeçalho não tem áudio.
-const WAV_HEADER: u64 = 44;
 
 /// Pasta de sessões em disco (spec §3). Cada sessão é uma subpasta com `session.json`.
 pub struct FsStore {
@@ -92,15 +88,6 @@ fn read_jsonl<T: DeserializeOwned>(path: &Path) -> Result<Option<Vec<T>>> {
         }
     }
     Ok(Some(out))
-}
-
-fn write_jsonl<T: Serialize>(path: &Path, items: &[T]) -> Result<()> {
-    let mut buf = Vec::new();
-    for item in items {
-        serde_json::to_writer(&mut buf, item)?;
-        buf.push(b'\n');
-    }
-    write_atomic(path, &buf)
 }
 
 /// Resolve `rel` dentro de `dir`, recusando `..`, raiz e unidade (os caminhos vêm do steps.json).
@@ -204,21 +191,6 @@ impl SessionStore for FsStore {
 
     fn events(&self, id: &str) -> Result<Vec<Event>> {
         Ok(read_jsonl(&self.file(id, EVENTS))?.unwrap_or_default())
-    }
-
-    fn audio_path(&self, id: &str) -> Result<Option<PathBuf>> {
-        let path = self.file(id, AUDIO);
-        Ok(fs::metadata(&path)
-            .is_ok_and(|m| m.len() > WAV_HEADER)
-            .then_some(path))
-    }
-
-    fn transcript(&self, id: &str) -> Result<Option<Vec<Segment>>> {
-        read_jsonl(&self.file(id, TRANSCRIPT))
-    }
-
-    fn save_transcript(&self, id: &str, segments: &[Segment]) -> Result<()> {
-        write_jsonl(&self.file(id, TRANSCRIPT), segments)
     }
 
     fn candidates(&self, id: &str) -> Result<Vec<Candidate>> {
@@ -385,7 +357,6 @@ mod tests {
             id: id.into(),
             title: "Emitir NFS-e".into(),
             started_at: "2026-09-30T14:03:05-03:00".into(),
-            audio_offset_ms: None,
             duration_ms: None,
         }
     }
@@ -497,39 +468,10 @@ mod tests {
     }
 
     #[test]
-    fn audio_path_needs_samples_beyond_the_header() {
-        let root = temp_root("audio");
-        let store = FsStore::new(&root);
-        store.create(&meta("s")).unwrap();
-        assert_eq!(store.audio_path("s").unwrap(), None);
-        let wav = root.join("s").join("audio.wav");
-        fs::write(&wav, [0u8; 44]).unwrap();
-        assert_eq!(store.audio_path("s").unwrap(), None, "só cabeçalho");
-        fs::write(&wav, [0u8; 100]).unwrap();
-        assert_eq!(store.audio_path("s").unwrap(), Some(wav));
-        fs::remove_dir_all(root).unwrap();
-    }
-
-    #[test]
-    fn transcript_candidates_manual_and_publish_roundtrip() {
+    fn candidates_manual_and_publish_roundtrip() {
         let root = temp_root("roundtrip");
         let store = FsStore::new(&root);
         store.create(&meta("s")).unwrap();
-        assert_eq!(store.transcript("s").unwrap(), None);
-        let segs = vec![Segment {
-            start: 1500,
-            end: 2500,
-            text: "clico em nova nota".into(),
-            words: vec![],
-        }];
-        store.save_transcript("s", &segs).unwrap();
-        assert_eq!(store.transcript("s").unwrap(), Some(segs));
-        store.save_transcript("s", &[]).unwrap();
-        assert_eq!(
-            store.transcript("s").unwrap(),
-            Some(vec![]),
-            "vazio ≠ ausente"
-        );
         assert!(store
             .candidates("s")
             .unwrap_err()

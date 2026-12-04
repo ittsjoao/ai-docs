@@ -49,7 +49,7 @@ fn same_minute_and_title_gets_suffix() {
 }
 
 #[test]
-fn stop_saves_duration_and_audio_offset() {
+fn stop_saves_duration() {
     let store = FakeStore::default();
     let rec = FakeRecorder::default();
     let (id, h) = start_recording(
@@ -63,9 +63,6 @@ fn stop_saves_duration_and_audio_offset() {
     let stopped = h.stopped.clone();
     stop_recording(&store, &id, h).unwrap();
     let meta = store.get(&id).meta.unwrap();
-    assert_eq!(
-        (meta.duration_ms, meta.audio_offset_ms),
-        (Some(60_000), Some(120))
-    );
+    assert_eq!(meta.duration_ms, Some(60_000));
     assert!(*stopped.lock().unwrap());
 }

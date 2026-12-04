@@ -226,7 +226,6 @@ fn main() {
             commands::conectar_outline,
             commands::colecoes,
             commands::documentos,
-            commands::baixar_modelo,
             commands::editar_skill,
             commands::restaurar_skill,
             commands::gravar,

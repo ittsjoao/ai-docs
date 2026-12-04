@@ -8,7 +8,6 @@ mod publish;
 mod session;
 mod skill;
 mod status;
-mod transcript;
 
 pub use candidate::*;
 pub use config::*;
@@ -20,4 +19,3 @@ pub use publish::*;
 pub use session::*;
 pub use skill::*;
 pub use status::*;
-pub use transcript::*;

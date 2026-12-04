@@ -1,5 +1,5 @@
 // UI do screenManual (adendo 2026-10-05): TS puro, sem framework; o Tauri vem em window.__TAURI__.
-import type { Status, Modelo, Desempenho, Resumo, Detalhe, Inicio, PassoUi, ImagemUi, Colecao, DocNode, Config, ApiError, Perguntas, AgentResult, Evento } from "./tipos.js";
+import type { Status, Resumo, Detalhe, Inicio, PassoUi, ImagemUi, Colecao, DocNode, Config, ApiError, Perguntas, AgentResult, Evento } from "./tipos.js";
 import { icone, type NomeIcone } from "./icones.js";
 import { esc } from "./texto.js";
 import { montarDestino } from "./destino.js";
@@ -12,19 +12,6 @@ const STATUS: Record<Status, string> = {
   recording: "gravando", interrupted: "interrompida", stopped: "parada", processing: "processando…",
   ready: "pronta", generating: "gerando…", awaiting: "aguardando respostas", draft: "rascunho", published: "publicado", error: "erro",
 };
-const MODELOS: [Modelo, string][] = [
-  ["minimo", "Mínimo"],
-  ["rapido", "Rápido"],
-  ["equilibrado", "Equilibrado"],
-  ["preciso", "Preciso (padrão)"],
-];
-const TAMANHO: Record<Modelo, string> = { minimo: "~75 MB", rapido: "~490 MB", equilibrado: "~540 MB", preciso: "~575 MB" };
-const DESEMPENHOS: OpcaoEscolha[] = [
-  { valor: "baixo", rotulo: "Baixo", detalhe: "2 núcleos" },
-  { valor: "medio", rotulo: "Médio (padrão)", detalhe: "metade dos núcleos" },
-  { valor: "alto", rotulo: "Alto", detalhe: "todos os núcleos" },
-];
-
 const st = {
   inicio: null as Inicio | null,
   sessoes: [] as Resumo[],
@@ -32,7 +19,6 @@ const st = {
   det: null as Detalhe | null,
   tela: "sessao" as "sessao" | "config",
   progresso: {} as Record<string, string>,
-  download: {} as Partial<Record<Modelo, string>>,
   colecoes: [] as Colecao[],
   destGerar: null as { colecao: string; pai: string | null } | null,
   destConfig: null as { colecao: string; pai: string | null } | null,
@@ -48,8 +34,6 @@ const st = {
   menu: null as string | null,
   menuExcluir: false,
   menuNovo: false,
-  /** Sessões cuja transcrição mudou depois do manual (retentar o áudio). */
-  avisoTranscricao: {} as Record<string, boolean>,
 };
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -142,13 +126,6 @@ async function selecionar(id: string): Promise<void> {
   }
   render();
   if (st.det?.status === "awaiting") abrirDuvidas(id);
-}
-
-function baixar(m: Modelo): void {
-  const pronto = st.inicio?.modelos.find((x) => x.modelo === m)?.baixado;
-  if (pronto || st.download[m]) return;
-  st.download[m] = "0%";
-  invoke("baixar_modelo", { modelo: m }).catch((e: ApiError) => { st.aviso = e.mensagem; render(); });
 }
 
 // ---------- ações ----------
@@ -267,7 +244,6 @@ function htmlMenu(s: Resumo): string {
   const sub = st.menuExcluir ? "aberto" : "";
   return `<div class="popover menu aberto ${st.menuNovo ? "novo" : ""}" data-menu>
     <button class="mi" data-acao="refazer-tudo" data-id="${id}" ${dis}>${icone("refresh-cw")} Refazer tudo</button>
-    <button class="mi" data-acao="retentar-audio" data-id="${id}" ${dis}>${icone("audio-lines")} Retentar o áudio</button>
     <div class="sep"></div>
     <button class="mi perigo ${st.menuExcluir ? "aberta" : ""}" data-acao="excluir-abrir" data-id="${id}" ${dis}>${icone("trash-2")} Excluir <span class="fim">${icone("chevron-down")}</span></button>
     <div class="sub ${sub}">
@@ -336,14 +312,12 @@ function renderPainel(): void {
   const cand = d.candidatos !== null ? ` · ${d.candidatos} passos candidatos` : "";
   const link = d.url ? `<button data-acao="link" data-url="${esc(d.url)}">${icone("external-link")} Abrir no Outline</button>` : "";
   const avisos = d.validacao.map((v) => `<p class="aviso">${icone("circle-alert")} ${esc(v.tipo)}: ${esc(v.detalhe)}</p>`).join("");
-  const transcricao = st.avisoTranscricao[d.id]
-    ? `<p class="aviso">${icone("circle-alert")} A transcrição mudou. Use Refazer tudo ou peça uma melhoria para que o manual use a nova fala.</p>` : "";
   const cab = `<div class="cartao">
     <div class="cabecalho">
       <div class="titulo"><span class="tile grande s-${d.status}">${icone(ICONE_STATUS[d.status])}</span>
         <div><h2>${esc(d.title)}</h2><p class="meta">${STATUS[d.status]}${dur}${cand}</p></div></div>
       ${link}
-    </div>${avisos}${transcricao}
+    </div>${avisos}
     <div class="linha-acoes">${htmlAcoes(d)}</div>
   </div>`;
   trocar(p, cab + htmlPassos(d));
@@ -402,15 +376,6 @@ function htmlConfig(): string {
   /** Uma linha da lista: nome e dica à esquerda, controle à direita. */
   const ajuste = (nome: string, dica: string, controle: string) =>
     `<div class="ajuste"><div class="nome">${nome}<p class="dica">${dica}</p></div><div class="ctl">${controle}</div></div>`;
-  const modelos = MODELOS.map(([m, nome]): OpcaoEscolha => ({
-    valor: m,
-    rotulo: nome,
-    detalhe: st.download[m] ? "baixando" : i.modelos.find((x) => x.modelo === m)?.baixado ? "baixado" : `${TAMANHO[m]} a baixar`,
-  }));
-  const baixando = (Object.entries(st.download) as [Modelo, string][]).map(([m, pct]) => {
-    const nome = MODELOS.find(([x]) => x === m)?.[1] ?? m;
-    return `<p class="progresso">Baixando ${esc(nome)}… <progress max="100" value="${parseInt(pct, 10) || 0}"></progress> ${esc(pct)}</p>`;
-  }).join("");
   const sk = i.skill;
   const quando = sk.editada_em
     ? new Date(sk.editada_em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).replace(",", "")
@@ -429,13 +394,6 @@ function htmlConfig(): string {
   </form>
   <form data-form="config">
     ${ajuste("Destino padrão", "Onde o manual é publicado.", `<div id="destino-config"></div>`)}
-    <p class="rotulo">Transcrição</p>
-    ${ajuste("Modelo", "Mínimo é o mais rápido e erra mais; Preciso leva ~3,5 min por minuto de fala.",
-      `${htmlEscolha("modelo", "audio-lines", modelos, c.transcricao.modelo)}${baixando}`)}
-    ${ajuste("Desempenho do PC", "Baixo deixa o PC livre; Alto transcreve mais rápido, mas pesa.",
-      htmlEscolha("desempenho", "gauge", DESEMPENHOS, c.transcricao.desempenho))}
-    ${ajuste("Vocabulário da sessão", "Experimental: usa títulos de janela como dica.",
-      `<label class="radio valor"><input type="checkbox" name="vocabulario" ${c.transcricao.vocabulario ? "checked" : ""}> Usar</label>`)}
     <p class="rotulo">Skill do manual</p>
     ${ajuste("Em uso", "Vale a partir da próxima geração.", skill)}
     <div class="rodape">${voltar}<button class="primario">Salvar</button></div>
@@ -580,7 +538,7 @@ document.addEventListener("click", async (ev) => {
     case "pausar": return tentar(() => invoke("pausar"));
     case "parar": return tentar(() => invoke("parar"));
     case "cancelar": return tentar(() => invoke("cancelar"));
-    case "processar": return executar(id, () => invoke("processar", { id, refazer: false }));
+    case "processar": return executar(id, () => invoke("processar", { id }));
     case "menu":
       st.menu = st.menu === alvoId ? null : alvoId; st.menuExcluir = false; st.menuNovo = st.menu !== null;
       return renderLista();
@@ -591,17 +549,8 @@ document.addEventListener("click", async (ev) => {
       return;
     case "refazer-tudo": {
       st.menu = null;
-      if (!(await perguntar("Isto transcreve de novo e reescreve o manual no mesmo documento. Trocas de imagem feitas no app se perdem. Continuar?"))) return renderLista();
-      delete st.avisoTranscricao[alvoId];
+      if (!(await perguntar("Isto remonta os passos e reescreve o manual no mesmo documento. Trocas de imagem feitas no app se perdem. Continuar?"))) return renderLista();
       return executar(alvoId, (sobrescrever) => invoke("refazer_tudo", { id: alvoId, sobrescrever }));
-    }
-    case "retentar-audio": {
-      st.menu = null;
-      if (!(await perguntar("Transcrever o áudio de novo?"))) return renderLista();
-      const tinhaManual = ["draft", "published"].includes(st.sessoes.find((x) => x.id === alvoId)?.status ?? "");
-      await executar(alvoId, () => invoke("processar", { id: alvoId, refazer: true }));
-      if (tinhaManual && !st.aviso) { st.avisoTranscricao[alvoId] = true; render(); }
-      return;
     }
     case "excluir-local":
     case "excluir-outline": {
@@ -610,7 +559,7 @@ document.addEventListener("click", async (ev) => {
       st.menu = null; st.menuExcluir = false;
       const texto = outline
         ? `Excluir a gravação "${titulo}" e mandar o documento para a lixeira do Outline?`
-        : `Excluir a gravação "${titulo}" deste computador? Prints, áudio e passos são apagados. O documento no Outline fica.`;
+        : `Excluir a gravação "${titulo}" deste computador? Prints e passos são apagados. O documento no Outline fica.`;
       if (!(await perguntar(texto))) return renderLista();
       document.querySelector(`li[data-id="${CSS.escape(alvoId)}"]`)?.classList.add("saindo");
       await new Promise((r) => setTimeout(r, 150));
@@ -652,14 +601,6 @@ document.addEventListener("click", async (ev) => {
   }
 });
 
-document.addEventListener("change", (ev) => {
-  const t = ev.target as HTMLInputElement;
-  if (t.name === "modelo" && t.type === "hidden") {
-    baixar(t.value as Modelo);
-    renderPainel();
-  }
-});
-
 document.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const f = ev.target as HTMLFormElement;
@@ -691,14 +632,12 @@ document.addEventListener("submit", async (ev) => {
     case "gerar": {
       const v = valorGerar();
       if (!v.colecao) { st.aviso = "Escolha onde publicar."; return render(); }
-      delete st.avisoTranscricao[id];
       return travar(f, () => executar(id, (sobrescrever) => invoke("gerar", { id, colecao: v.colecao, pai: v.pai, sobrescrever })));
     }
     case "melhoria": {
       if (st.det?.status === "published" &&
         !(await perguntar("Este manual já está publicado. A melhoria altera o documento publicado. Continuar?"))) return;
       const texto = s("texto");
-      delete st.avisoTranscricao[id];
       await travar(f, () => executar(id, (sobrescrever) => invoke("melhorar", { id, texto, sobrescrever })));
       if (!st.aviso && st.det?.id === id) limparForm("melhoria");
       return;
@@ -709,7 +648,6 @@ document.addEventListener("submit", async (ev) => {
         st.config = await invoke<Config>("config");
         st.aviso = "Outline conectado.";
         st.inicio = await invoke<Inicio>("inicio");
-        baixar(st.config.transcricao.modelo);
       });
     case "config": {
       const c = st.config!;
@@ -718,16 +656,9 @@ document.addEventListener("submit", async (ev) => {
         c.documento_padrao = st.destConfig.pai;
       }
       st.destConfig = null;
-      c.transcricao = {
-        ...c.transcricao,
-        modelo: (s("modelo") || c.transcricao.modelo) as Modelo,
-        vocabulario: v.has("vocabulario"),
-        desempenho: (s("desempenho") || c.transcricao.desempenho || "medio") as Desempenho,
-      };
       return tentar(async () => {
         await invoke("salvar_config", { cfg: c });
         st.aviso = "Configurações salvas.";
-        baixar(c.transcricao.modelo);
       });
     }
   }
@@ -752,14 +683,6 @@ __TAURI__.event.listen<Evento>("app", async ({ payload: ev }) => {
       return abrirDuvidas(ev.id);
     case "sessao":
     case "gravacao":
-      return carregar();
-    case "modelo":
-      st.download[ev.modelo] = `${Math.floor((ev.baixado * 100) / Math.max(ev.total, 1))}%`;
-      if (st.tela === "config") renderPainel();
-      return;
-    case "modelo_fim":
-      delete st.download[ev.modelo];
-      if (ev.erro) st.aviso = `O download do modelo falhou: ${ev.erro}`;
       return carregar();
     case "pedir_titulo":
       await carregar();

@@ -39,7 +39,6 @@ fn new_draft(t: u64, kind: CandidateKind, ctx: &Ctx, el: Option<Element>) -> Dra
             el,
             input: None,
             keys: vec![],
-            speech: vec![],
             flags: vec![],
             crop: None,
             context_shot: None,

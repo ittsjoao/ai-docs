@@ -1,22 +1,12 @@
 //! process_session sobre os adapters reais de arquivo, com uma pasta como a que a captura grava.
-use std::path::Path;
-
 use screenmanual_core::commands::process_session;
 use screenmanual_core::domain::*;
-use screenmanual_core::ports::{PortResult, SessionStore, Transcriber};
+use screenmanual_core::ports::SessionStore;
 use screenmanual_core::queries::get_session;
 use screenmanual_store::{FsStore, ImageCrops};
 
-struct NoAudio;
-
-impl Transcriber for NoAudio {
-    fn transcribe(&self, _audio: &Path, _prompt: &str) -> PortResult<Vec<Segment>> {
-        anyhow::bail!("sessão sem áudio não deveria ser transcrita")
-    }
-}
-
 #[test]
-fn processes_a_recorded_session_folder_without_audio() {
+fn processes_a_recorded_session_folder() {
     let nanos = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
@@ -29,7 +19,6 @@ fn processes_a_recorded_session_folder_without_audio() {
             id: "s1".into(),
             title: "Emitir NFS-e".into(),
             started_at: "2026-09-30T14:03:05-03:00".into(),
-            audio_offset_ms: None,
             duration_ms: Some(9000),
         })
         .unwrap();
@@ -73,15 +62,7 @@ fn processes_a_recorded_session_folder_without_audio() {
     lines.push_str("{\"type\":\"cli"); // última linha cortada por um crash
     std::fs::write(dir.join("events.jsonl"), lines).unwrap();
 
-    let n = process_session(
-        &store,
-        &NoAudio,
-        &ImageCrops,
-        "s1",
-        &BuildConfig::default(),
-        false,
-    )
-    .unwrap();
+    let n = process_session(&store, &ImageCrops, "s1", &BuildConfig::default()).unwrap();
 
     let candidates = store.candidates("s1").unwrap();
     assert_eq!(candidates.len(), n);
@@ -94,7 +75,6 @@ fn processes_a_recorded_session_folder_without_audio() {
         let img = image::open(dir.join(rel)).unwrap();
         assert!(img.width() <= 1280 && img.height() <= 1280, "{rel}");
     }
-    assert_eq!(store.transcript("s1").unwrap(), Some(vec![]));
     assert_eq!(
         get_session(&store, "s1", None).unwrap().status,
         SessionStatus::Ready

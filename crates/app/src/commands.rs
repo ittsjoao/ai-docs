@@ -2,7 +2,7 @@
 use screenmanual_app::{
     validar_id, ApiError, App, Deps, Detalhe, EstadoGravacao, ImagemUi, Inicio, PassoUi,
 };
-use screenmanual_core::domain::{Perguntas, Respostas, TranscriptionModel};
+use screenmanual_core::domain::{Perguntas, Respostas};
 use screenmanual_core::ports::{AgentOutcome, Collection, DocNode, SessionStore};
 use screenmanual_core::queries::SessionSummary;
 use screenmanual_settings::AppConfig;
@@ -74,11 +74,6 @@ pub async fn colecoes(st: St<'_>) -> Result<Vec<Collection>, ApiError> {
 }
 
 #[tauri::command]
-pub async fn baixar_modelo(st: St<'_>, modelo: TranscriptionModel) -> Result<(), ApiError> {
-    bloq(&st, move |a| a.baixar_modelo(modelo)).await
-}
-
-#[tauri::command]
 pub async fn editar_skill(st: St<'_>) -> Result<(), ApiError> {
     bloq(&st, |a| a.editar_skill()).await
 }
@@ -109,8 +104,8 @@ pub async fn parar(st: St<'_>) -> Result<String, ApiError> {
 }
 
 #[tauri::command]
-pub async fn processar(st: St<'_>, id: String, refazer: bool) -> Result<usize, ApiError> {
-    bloq(&st, move |a| a.processar(&id, refazer)).await
+pub async fn processar(st: St<'_>, id: String) -> Result<usize, ApiError> {
+    bloq(&st, move |a| a.processar(&id)).await
 }
 
 #[tauri::command]

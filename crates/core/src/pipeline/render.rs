@@ -120,7 +120,6 @@ mod tests {
             el: None,
             input: None,
             keys: vec![],
-            speech: vec![],
             flags: vec![],
             crop: crop.map(str::to_string),
             context_shot: None,

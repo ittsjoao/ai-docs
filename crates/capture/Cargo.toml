@@ -18,5 +18,3 @@ windows = { version = "0.61", features = [
 uiautomation = "0.25"
 xcap = "0.7"
 image = { version = "0.25", default-features = false, features = ["png"] }
-cpal = "0.15"
-hound = "3.5"

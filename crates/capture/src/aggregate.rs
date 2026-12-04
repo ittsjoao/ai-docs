@@ -40,9 +40,6 @@ pub(crate) enum Raw {
     Marker {
         t: u64,
     },
-    AudioLost {
-        t: u64,
-    },
     Stop {
         t: u64,
     },
@@ -249,7 +246,6 @@ impl<P: Probe> Aggregator<P> {
                 }
             }
             Raw::Marker { t } => out.push(Event::Marker { t }),
-            Raw::AudioLost { t } => out.push(Event::AudioLost { t }),
             Raw::Stop { t } => {
                 self.flush_typing(&mut out);
                 out.push(Event::SessionEnd { t });
@@ -992,10 +988,6 @@ mod tests {
         let out = a.feed(Raw::Stop { t: 500 });
         assert!(matches!(out[0], Event::Type { chars: 1, .. }));
         assert_eq!(out[1], Event::SessionEnd { t: 500 });
-        assert_eq!(
-            a.feed(Raw::AudioLost { t: 600 }),
-            vec![Event::AudioLost { t: 600 }]
-        );
         assert_eq!(
             a.feed(Raw::Marker { t: 700 }),
             vec![Event::Marker { t: 700 }]

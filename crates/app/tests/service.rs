@@ -9,7 +9,7 @@ use std::time::Duration;
 use fakes::*;
 use screenmanual_app::*;
 use screenmanual_core::commands::CommandError;
-use screenmanual_core::domain::{Respostas, SessionStatus, SkillStatus, TranscriptionModel};
+use screenmanual_core::domain::{Respostas, SessionStatus, SkillStatus};
 use screenmanual_core::ports::{AgentOutcome, SessionStore};
 use screenmanual_settings::AppConfig;
 
@@ -78,10 +78,6 @@ fn grava_pausa_marca_e_para_ate_pronta() {
         *app.deps().recorder.chamadas.lock().unwrap(),
         ["pause", "resume", "marker"]
     );
-    assert!(
-        app.deps().baixados.lock().unwrap().is_empty(),
-        "sem áudio não baixa modelo"
-    );
     let ev = eventos(&rx);
     let pos = |f: &dyn Fn(&Evento) -> bool| ev.iter().position(f).unwrap_or(usize::MAX);
     let parado = pos(&|e| {
@@ -118,21 +114,6 @@ fn uma_gravacao_por_vez() {
 }
 
 #[test]
-fn com_audio_baixa_o_modelo_antes_de_processar() {
-    let (app, rx) = app("audio");
-    let id = app.gravar("Com fala", QUANDO).unwrap();
-    std::fs::write(app.deps().store.dir(&id).join("audio.wav"), [0u8; 100]).unwrap();
-    app.parar().unwrap();
-    assert_eq!(
-        *app.deps().baixados.lock().unwrap(),
-        [TranscriptionModel::Preciso]
-    );
-    assert!(eventos(&rx).iter().any(|e| matches!(e,
-        Evento::Progresso { texto, .. } if texto == "baixando o modelo de transcrição: 100%")));
-    assert_eq!(status(&app, &id), SessionStatus::Ready);
-}
-
-#[test]
 fn conectar_outline_grava_token_e_url_so_se_der_certo() {
     let (app, _rx) = app("conectar");
     *app.deps().token.lock().unwrap() = None;
@@ -164,46 +145,14 @@ fn skill_personalizada_aparece_no_inicio_e_volta_ao_padrao() {
 }
 
 #[test]
-fn inicio_mostra_claude_ausente_e_modelos() {
-    let (app, rx) = app("inicio");
+fn inicio_mostra_claude_ausente() {
+    let (app, _rx) = app("inicio");
     *app.deps().claude.lock().unwrap() = Err("Claude Code não encontrado".into());
     let i = app.inicio().unwrap();
     assert_eq!(i.claude_versao, None);
     assert_eq!(i.claude_erro.as_deref(), Some("Claude Code não encontrado"));
     assert_eq!(i.gravacao, EstadoGravacao::Parado);
-    assert_eq!(i.modelo_atual, TranscriptionModel::Preciso);
-    assert!(i.modelos.iter().all(|m| !m.baixado));
-    assert_eq!(
-        i.modelos.iter().map(|m| m.modelo).collect::<Vec<_>>(),
-        [
-            TranscriptionModel::Minimo,
-            TranscriptionModel::Rapido,
-            TranscriptionModel::Equilibrado,
-            TranscriptionModel::Preciso
-        ]
-    );
     assert_eq!(i.skill, SkillStatus::default());
-
-    app.baixar_modelo(TranscriptionModel::Rapido).unwrap();
-    assert!(app
-        .inicio()
-        .unwrap()
-        .modelos
-        .iter()
-        .any(|m| m.modelo == TranscriptionModel::Rapido && m.baixado));
-    let ev = eventos(&rx);
-    assert!(ev.contains(&Evento::Modelo {
-        modelo: TranscriptionModel::Rapido,
-        baixado: 100,
-        total: 100
-    }));
-    assert_eq!(
-        ev.last(),
-        Some(&Evento::ModeloFim {
-            modelo: TranscriptionModel::Rapido,
-            erro: None
-        })
-    );
 }
 
 #[test]
@@ -236,7 +185,7 @@ fn erros_viram_kinds_que_a_ui_entende() {
 fn processar_sessao_gravando_e_ocupado() {
     let (app, _rx) = app("proc-gravando");
     let id = app.gravar("A", QUANDO).unwrap();
-    assert_eq!(app.processar(&id, false).unwrap_err().kind, "ocupado");
+    assert_eq!(app.processar(&id).unwrap_err().kind, "ocupado");
     assert_eq!(app.parar().unwrap(), id);
     assert_eq!(status(&app, &id), SessionStatus::Ready);
 }
@@ -296,7 +245,7 @@ fn uma_geracao_por_vez_e_cancelar() {
     assert_eq!(e.kind, "ocupado");
     assert!(e.mensagem.contains("Primeira"), "{}", e.mensagem);
     assert_eq!(app.melhorar(&b, "x", false).unwrap_err().kind, "ocupado");
-    assert_eq!(app.processar(&a, false).unwrap_err().kind, "ocupado");
+    assert_eq!(app.processar(&a).unwrap_err().kind, "ocupado");
 
     app.cancelar();
     let e = t.join().unwrap().unwrap_err();
@@ -469,7 +418,7 @@ fn id_invalido_e_recusado() {
     assert_eq!(app.detalhe("a/b").unwrap_err().kind, "estado_invalido");
     assert_eq!(app.detalhe("").unwrap_err().kind, "estado_invalido");
     assert_eq!(
-        app.processar("..", false).unwrap_err().kind,
+        app.processar("..").unwrap_err().kind,
         "estado_invalido"
     );
     assert_eq!(
@@ -497,15 +446,14 @@ fn ocupado_vale_durante_o_processamento() {
         config_file,
         Box::new(move |e| {
             let bloquear =
-                matches!(&e, Evento::Progresso { texto, .. } if texto.starts_with("baixando"));
+                matches!(&e, Evento::Progresso { texto, .. } if texto.starts_with("montando"));
             let _ = tx.lock().unwrap().send(e);
             if bloquear {
                 let _ = go_rx.lock().unwrap().recv_timeout(Duration::from_secs(5));
             }
         }),
     ));
-    let id = app.gravar("Com fala", QUANDO).unwrap();
-    std::fs::write(app.deps().store.dir(&id).join("audio.wav"), [0u8; 100]).unwrap();
+    app.gravar("Ocupada", QUANDO).unwrap();
     let app2 = app.clone();
     let t = std::thread::spawn(move || app2.parar());
     loop {
@@ -821,20 +769,6 @@ fn refazer_tudo_reprocessa_e_regera_no_mesmo_destino() {
             ..
         }
     )));
-}
-
-#[test]
-fn refazer_tudo_ao_sobrescrever_nao_retranscreve() {
-    let (app, _rx) = app("refazer-sobrescrever");
-    let id = pronta(&app, "Manual");
-    app.gerar(&id, "col", None, false).unwrap();
-    std::fs::write(app.deps().store.dir(&id).join("audio.wav"), [0u8; 100]).unwrap();
-    let n = || app.deps().transcricoes.load(Ordering::SeqCst);
-    let antes = n();
-    app.refazer_tudo(&id, false).unwrap();
-    assert_eq!(n(), antes + 1, "refazer tudo transcreve de novo");
-    app.refazer_tudo(&id, true).unwrap();
-    assert_eq!(n(), antes + 1, "a nova tentativa usa a transcrição em cache");
 }
 
 #[test]

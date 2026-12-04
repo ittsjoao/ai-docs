@@ -12,12 +12,11 @@ use screenmanual_core::commands::{
     start_recording, stop_recording, CommandError,
 };
 use screenmanual_core::domain::{
-    Activity, Perguntas, Respostas, SessionStatus, SkillStatus, TranscribeConfig,
-    TranscriptionModel,
+    Activity, Perguntas, Respostas, SessionStatus, SkillStatus,
 };
 use screenmanual_core::ports::{
     AgentOutcome, AgentResult, Collection, DocNode, Imaging, ManualAgent, Recorder,
-    RecordingHandle, SessionStore, Transcriber, Validacao, Wiki,
+    RecordingHandle, SessionStore, Validacao, Wiki,
 };
 use screenmanual_core::queries::{get_session, list_sessions, SessionSummary};
 use screenmanual_settings::AppConfig;
@@ -27,7 +26,6 @@ use serde::Serialize;
 pub trait Deps: Send + Sync + 'static {
     type Store: SessionStore + Send + Sync;
     type Recorder: Recorder + Send + Sync;
-    type Transcriber: Transcriber;
     type Imaging: Imaging + Send + Sync;
     type Wiki: Wiki;
     type Agent: ManualAgent;
@@ -37,14 +35,6 @@ pub trait Deps: Send + Sync + 'static {
     fn imaging(&self) -> &Self::Imaging;
     /// Versão do Claude Code, ou por que ele não está disponível.
     fn claude(&self) -> Result<String, String>;
-    fn has_model(&self, m: TranscriptionModel) -> bool;
-    /// Baixa o modelo se faltar (sha256 conferido).
-    fn ensure_model(
-        &self,
-        m: TranscriptionModel,
-        progress: &mut dyn FnMut(u64, u64),
-    ) -> anyhow::Result<()>;
-    fn transcriber(&self, cfg: &TranscribeConfig) -> Self::Transcriber;
     fn wiki(&self, url: &str, token: &str) -> anyhow::Result<Self::Wiki>;
     /// Novo a cada geração (A6), com o token e a config atuais.
     fn agent(
@@ -114,15 +104,6 @@ pub enum Evento {
     Progresso {
         id: String,
         texto: String,
-    },
-    Modelo {
-        modelo: TranscriptionModel,
-        baixado: u64,
-        total: u64,
-    },
-    ModeloFim {
-        modelo: TranscriptionModel,
-        erro: Option<String>,
     },
     Gravacao {
         estado: EstadoGravacao,
@@ -208,12 +189,6 @@ impl From<anyhow::Error> for ApiError {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct ModeloStatus {
-    pub modelo: TranscriptionModel,
-    pub baixado: bool,
-}
-
 /// O que a UI precisa ao abrir.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Inicio {
@@ -224,8 +199,6 @@ pub struct Inicio {
     pub gravacao: EstadoGravacao,
     pub gravando: Option<String>,
     pub gerando: Option<String>,
-    pub modelo_atual: TranscriptionModel,
-    pub modelos: Vec<ModeloStatus>,
     pub skill: SkillStatus,
 }
 
@@ -280,8 +253,6 @@ pub struct App<D: Deps> {
     config_file: PathBuf,
     emit: Box<dyn Fn(Evento) + Send + Sync>,
     st: Mutex<Estado<Handle<D>>>,
-    /// Um download de modelo por vez; quem chega depois espera e encontra o arquivo pronto.
-    modelo: Mutex<()>,
 }
 
 fn nome(a: Activity) -> &'static str {
@@ -311,7 +282,6 @@ impl<D: Deps> App<D> {
                 gravacao: None,
                 geracao: None,
             }),
-            modelo: Mutex::new(()),
         }
     }
 
@@ -365,18 +335,6 @@ impl<D: Deps> App<D> {
             gravacao: estado_gravacao(st.gravacao.as_ref().map(|g| g.pausado)),
             gravando: st.gravacao.as_ref().map(|g| g.id.clone()),
             gerando: st.geracao.as_ref().map(|g| g.0.clone()),
-            modelo_atual: cfg.transcricao.modelo,
-            modelos: [
-                TranscriptionModel::Minimo,
-                TranscriptionModel::Rapido,
-                TranscriptionModel::Equilibrado,
-                TranscriptionModel::Preciso,
-            ]
-            .map(|modelo| ModeloStatus {
-                modelo,
-                baixado: self.deps.has_model(modelo),
-            })
-            .to_vec(),
             skill: self.deps.skill_status(),
         })
     }
@@ -469,35 +427,6 @@ impl<D: Deps> App<D> {
             .documents(colecao)?)
     }
 
-    fn garantir_modelo(
-        &self,
-        m: TranscriptionModel,
-        progress: &mut dyn FnMut(u64, u64),
-    ) -> anyhow::Result<()> {
-        let _vez = self.modelo.lock().unwrap_or_else(|e| e.into_inner());
-        self.deps.ensure_model(m, progress)
-    }
-
-    pub fn baixar_modelo(&self, modelo: TranscriptionModel) -> Result<(), ApiError> {
-        let mut ultimo = u64::MAX;
-        let r = self.garantir_modelo(modelo, &mut |baixado, total| {
-            let pct = baixado * 100 / total.max(1);
-            if pct != ultimo {
-                ultimo = pct;
-                (self.emit)(Evento::Modelo {
-                    modelo,
-                    baixado,
-                    total,
-                });
-            }
-        });
-        (self.emit)(Evento::ModeloFim {
-            modelo,
-            erro: r.as_ref().err().map(|e| format!("{e:#}")),
-        });
-        Ok(r?)
-    }
-
     pub fn gravar(&self, titulo: &str, quando: &str) -> Result<String, ApiError> {
         if titulo.trim().is_empty() {
             return Err(ApiError::new(
@@ -567,7 +496,7 @@ impl<D: Deps> App<D> {
     pub fn parar(&self) -> Result<String, ApiError> {
         // Recording -> Processing sem instante livre: a sessão nunca fica sem Activity.
         let id = self.parar_gravacao(Some(Activity::Processing))?;
-        let r = self.processar_dentro(&id, false);
+        let r = self.processar_dentro(&id);
         self.liberar(&id, Acao::Processar, r.as_ref().err(), None);
         r?;
         Ok(id)
@@ -644,41 +573,23 @@ impl<D: Deps> App<D> {
         });
     }
 
-    /// Transcreve (baixando o modelo se preciso), monta candidatos e crops.
-    pub fn processar(&self, id: &str, refazer: bool) -> Result<usize, ApiError> {
+    /// Monta candidatos e crops.
+    pub fn processar(&self, id: &str) -> Result<usize, ApiError> {
         validar_id(id)?;
         self.ocupar(id, Activity::Processing)?;
-        let r = self.processar_dentro(id, refazer);
+        let r = self.processar_dentro(id);
         self.liberar(id, Acao::Processar, r.as_ref().err(), None);
         r
     }
 
-    fn processar_dentro(&self, id: &str, refazer: bool) -> Result<usize, ApiError> {
+    fn processar_dentro(&self, id: &str) -> Result<usize, ApiError> {
         let cfg = self.config()?;
-        let store = self.deps.store();
-        let transcrever =
-            store.audio_path(id)?.is_some() && (refazer || store.transcript(id)?.is_none());
-        if transcrever {
-            let mut ultimo = u64::MAX;
-            self.garantir_modelo(cfg.transcricao.modelo, &mut |baixado, total| {
-                let pct = baixado * 100 / total.max(1);
-                if pct != ultimo {
-                    ultimo = pct;
-                    self.progresso(id, &format!("baixando o modelo de transcrição: {pct}%"));
-                }
-            })?;
-            self.progresso(id, "transcrevendo o áudio e montando os passos");
-        } else {
-            self.progresso(id, "montando os passos");
-        }
-        let t = self.deps.transcriber(&cfg.transcricao);
+        self.progresso(id, "montando os passos");
         Ok(process_session(
-            store,
-            &t,
+            self.deps.store(),
             self.deps.imaging(),
             id,
             &cfg.build,
-            refazer,
         )?)
     }
 
@@ -799,7 +710,7 @@ impl<D: Deps> App<D> {
         r
     }
 
-    /// Transcreve de novo, remonta os passos e gera o manual do zero no mesmo destino e documento.
+    /// Remonta os passos e gera o manual do zero no mesmo destino e documento.
     pub fn refazer_tudo(&self, id: &str, sobrescrever: bool) -> Result<AgentOutcome, ApiError> {
         validar_id(id)?;
         let (cfg, token) = self.credenciais()?;
@@ -814,8 +725,8 @@ impl<D: Deps> App<D> {
         };
         let cancel = self.ocupar_geracao(id)?;
         let r = (|| -> Result<AgentOutcome, ApiError> {
-            self.processar_dentro(id, !sobrescrever)?;
-            // ao sobrescrever (nova tentativa) a transcrição em cache vale; sem o steps.json a skill parte do zero; com ele, trataria como melhoria
+            self.processar_dentro(id)?;
+            // sem o steps.json a skill parte do zero; com ele, trataria como melhoria
             let steps = self.deps.store().dir(id).join("steps.json");
             match std::fs::remove_file(&steps) {
                 Err(e) if e.kind() != std::io::ErrorKind::NotFound => {

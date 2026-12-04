@@ -5,14 +5,6 @@ $ErrorActionPreference = 'Stop'
 $raiz = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $raiz 'crates/app'
 
-# whisper-rs-sys compila o whisper.cpp com cmake; fora do Developer Prompt ele não está no PATH,
-# então usa o que vem com o Visual Studio (Build Tools)
-if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
-    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-    $vs = & $vswhere -latest -products * -property installationPath
-    $env:PATH = "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;$env:PATH"
-}
-
 Push-Location $app
 try {
     npm ci

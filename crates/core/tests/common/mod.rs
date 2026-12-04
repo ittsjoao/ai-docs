@@ -14,8 +14,6 @@ pub type Published = (String, Vec<(String, Vec<u8>)>);
 pub struct Sess {
     pub meta: Option<SessionMeta>,
     pub events: Vec<Event>,
-    pub has_audio: bool,
-    pub transcript: Option<Vec<Segment>>,
     pub candidates: Option<Vec<Candidate>>,
     pub manual: Option<Manual>,
     pub markdown: Option<String>,
@@ -77,19 +75,6 @@ impl SessionStore for FakeStore {
     }
     fn events(&self, id: &str) -> Result<Vec<Event>> {
         Ok(self.get(id).events)
-    }
-    fn audio_path(&self, id: &str) -> Result<Option<PathBuf>> {
-        Ok(self
-            .get(id)
-            .has_audio
-            .then(|| PathBuf::from(id).join("audio.wav")))
-    }
-    fn transcript(&self, id: &str) -> Result<Option<Vec<Segment>>> {
-        Ok(self.get(id).transcript)
-    }
-    fn save_transcript(&self, id: &str, segments: &[Segment]) -> Result<()> {
-        self.edit(id, |s| s.transcript = Some(segments.to_vec()));
-        Ok(())
     }
     fn candidates(&self, id: &str) -> Result<Vec<Candidate>> {
         self.get(id)
@@ -190,56 +175,18 @@ impl SessionStore for FakeStore {
     }
 }
 
-pub struct FakeTranscriber {
-    pub out: Result<Vec<Segment>, String>,
-    pub prompts: Mutex<Vec<String>>,
-    /// Contexto anyhow externo aplicado ao erro, para testar a cadeia.
-    pub context: Option<String>,
-}
-
-impl FakeTranscriber {
-    pub fn ok(out: Vec<Segment>) -> Self {
-        Self {
-            out: Ok(out),
-            prompts: Mutex::default(),
-            context: None,
-        }
-    }
-    pub fn failing(msg: &str) -> Self {
-        Self {
-            out: Err(msg.to_string()),
-            prompts: Mutex::default(),
-            context: None,
-        }
-    }
-    pub fn failing_with_context(msg: &str, context: &str) -> Self {
-        Self {
-            context: Some(context.to_string()),
-            ..Self::failing(msg)
-        }
-    }
-    pub fn calls(&self) -> usize {
-        self.prompts.lock().unwrap().len()
-    }
-}
-
-impl Transcriber for FakeTranscriber {
-    fn transcribe(&self, _audio: &Path, prompt: &str) -> Result<Vec<Segment>> {
-        self.prompts.lock().unwrap().push(prompt.to_string());
-        self.out.clone().map_err(|e| match &self.context {
-            Some(c) => anyhow!(e).context(c.clone()),
-            None => anyhow!(e),
-        })
-    }
-}
-
 #[derive(Default)]
 pub struct FakeImaging {
     pub specs: Mutex<Vec<CropSpec>>,
+    /// Quando preenchido, `render_crops` falha com esta mensagem.
+    pub fail: Option<String>,
 }
 
 impl Imaging for FakeImaging {
     fn render_crops(&self, _dir: &Path, specs: &[CropSpec]) -> Result<()> {
+        if let Some(msg) = &self.fail {
+            return Err(anyhow!(msg.clone()));
+        }
         self.specs.lock().unwrap().extend_from_slice(specs);
         Ok(())
     }
@@ -433,7 +380,6 @@ impl RecordingHandle for FakeHandle {
         *self.stopped.lock().unwrap() = true;
         Ok(StopInfo {
             duration_ms: 60_000,
-            audio_offset_ms: Some(120),
         })
     }
 }
@@ -459,7 +405,6 @@ pub fn meta(id: &str, title: &str, started_at: &str) -> SessionMeta {
         id: id.into(),
         title: title.into(),
         started_at: started_at.into(),
-        audio_offset_ms: None,
         duration_ms: None,
     }
 }
@@ -475,7 +420,6 @@ pub fn cand(id: &str, crop: Option<&str>) -> Candidate {
         el: None,
         input: None,
         keys: vec![],
-        speech: vec![],
         flags: vec![],
         crop: crop.map(str::to_string),
         context_shot: None,

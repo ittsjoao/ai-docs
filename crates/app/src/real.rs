@@ -7,11 +7,10 @@ use anyhow::{anyhow, bail, Context, Result};
 use screenmanual_agent::{check_claude, find_claude, install_skill, ClaudeAgent, CustomSkill};
 use screenmanual_app::Deps;
 use screenmanual_capture::WinRecorder;
-use screenmanual_core::domain::{SkillStatus, TranscribeConfig, TranscriptionModel};
+use screenmanual_core::domain::SkillStatus;
 use screenmanual_outline::Outline;
-use screenmanual_settings::{ensure_model, load_token, model_info, save_token, AppConfig, Paths};
+use screenmanual_settings::{load_token, save_token, AppConfig, Paths};
 use screenmanual_store::{FsStore, ImageCrops};
-use screenmanual_whisper::WhisperTranscriber;
 
 pub struct RealDeps {
     pub paths: Paths,
@@ -70,7 +69,6 @@ impl RealDeps {
 impl Deps for RealDeps {
     type Store = FsStore;
     type Recorder = WinRecorder;
-    type Transcriber = WhisperTranscriber;
     type Imaging = ImageCrops;
     type Wiki = Outline;
     type Agent = ClaudeAgent;
@@ -86,21 +84,6 @@ impl Deps for RealDeps {
     }
     fn claude(&self) -> Result<String, String> {
         self.claude.clone()
-    }
-    fn has_model(&self, m: TranscriptionModel) -> bool {
-        let info = model_info(m);
-        std::fs::metadata(self.paths.models_dir().join(info.file))
-            .is_ok_and(|md| md.len() == info.size)
-    }
-    fn ensure_model(
-        &self,
-        m: TranscriptionModel,
-        progress: &mut dyn FnMut(u64, u64),
-    ) -> Result<()> {
-        ensure_model(&self.paths.models_dir(), m, progress).map(|_| ())
-    }
-    fn transcriber(&self, cfg: &TranscribeConfig) -> WhisperTranscriber {
-        WhisperTranscriber::from_config(&self.paths.models_dir(), cfg)
     }
     fn wiki(&self, url: &str, token: &str) -> Result<Outline> {
         Outline::new(url, token)

@@ -6,10 +6,10 @@
  * in all copies. THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES. */
 
 export type NomeIcone = "circle-dot" | "file-video" | "loader" | "file-pen-line" | "book-check"
-  | "message-circle-question" | "circle-alert" | "more-horizontal" | "refresh-cw" | "audio-lines"
+  | "message-circle-question" | "circle-alert" | "more-horizontal" | "refresh-cw"
   | "trash-2" | "chevron-down" | "chevron-right" | "settings" | "external-link" | "check"
   | "send-horizontal" | "image" | "image-plus" | "image-off" | "upload" | "x" | "search" | "folder"
-  | "file-text" | "pause" | "square" | "gauge";
+  | "file-text" | "pause" | "square";
 
 const SVG: Record<NomeIcone, string> = {
   "circle-dot": '<circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="1" />',
@@ -21,7 +21,6 @@ const SVG: Record<NomeIcone, string> = {
   "circle-alert": '<circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" />',
   "more-horizontal": '<circle cx="12" cy="12" r="1" /><circle cx="19" cy="12" r="1" /><circle cx="5" cy="12" r="1" />',
   "refresh-cw": '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8" /><path d="M21 3v5h-5" /><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16" /><path d="M8 16H3v5" />',
-  "audio-lines": '<path d="M2 10v3" /><path d="M6 6v11" /><path d="M10 3v18" /><path d="M14 8v7" /><path d="M18 5v13" /><path d="M22 10v3" />',
   "trash-2": '<path d="M3 6h18" /><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6" /><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2" /><line x1="10" x2="10" y1="11" y2="17" /><line x1="14" x2="14" y1="11" y2="17" />',
   "chevron-down": '<path d="m6 9 6 6 6-6" />',
   "chevron-right": '<path d="m9 18 6-6-6-6" />',
@@ -39,7 +38,6 @@ const SVG: Record<NomeIcone, string> = {
   "file-text": '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z" /><path d="M14 2v4a2 2 0 0 0 2 2h4" /><path d="M10 9H8" /><path d="M16 13H8" /><path d="M16 17H8" />',
   "pause": '<rect x="14" y="4" width="4" height="16" rx="1" /><rect x="6" y="4" width="4" height="16" rx="1" />',
   "square": '<rect width="18" height="18" x="3" y="3" rx="2" />',
-  "gauge": '<path d="m12 14 4-4" /><path d="M3.34 19a10 10 0 1 1 17.32 0" />',
 };
 
 /** `<svg>` inline com a cor do texto em volta. */

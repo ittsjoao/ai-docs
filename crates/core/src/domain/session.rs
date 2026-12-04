@@ -9,7 +9,6 @@ pub struct SessionMeta {
     pub title: String,
     /// RFC 3339 com fuso local, ex.: 2026-09-29T14:30:02-03:00
     pub started_at: String,
-    pub audio_offset_ms: Option<i64>,
     pub duration_ms: Option<u64>,
 }
 

@@ -14,9 +14,6 @@ pub trait SessionStore {
     fn meta(&self, id: &str) -> PortResult<SessionMeta>;
     fn save_meta(&self, meta: &SessionMeta) -> PortResult<()>;
     fn events(&self, id: &str) -> PortResult<Vec<Event>>;
-    fn audio_path(&self, id: &str) -> PortResult<Option<PathBuf>>;
-    fn transcript(&self, id: &str) -> PortResult<Option<Vec<Segment>>>;
-    fn save_transcript(&self, id: &str, segments: &[Segment]) -> PortResult<()>;
     fn candidates(&self, id: &str) -> PortResult<Vec<Candidate>>;
     fn save_candidates(&self, id: &str, candidates: &[Candidate]) -> PortResult<()>;
     fn manual(&self, id: &str) -> PortResult<Option<Manual>>;
@@ -49,11 +46,6 @@ pub trait SessionStore {
     /// (persistida na pasta da sessão, ex.: `error.txt`) e limpa com `set_error(None)`; `perguntas_pendentes` = perguntas.json existe e respostas.json não.
     fn facts(&self, id: &str) -> PortResult<SessionFacts>;
     fn set_error(&self, id: &str, message: Option<&str>) -> PortResult<()>;
-}
-
-pub trait Transcriber {
-    /// Segmentos com tempos relativos ao início do áudio.
-    fn transcribe(&self, audio: &Path, prompt: &str) -> PortResult<Vec<Segment>>;
 }
 
 pub trait Imaging {
@@ -156,7 +148,6 @@ pub trait Wiki {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StopInfo {
     pub duration_ms: u64,
-    pub audio_offset_ms: Option<i64>,
 }
 
 pub trait RecordingHandle: Send {
