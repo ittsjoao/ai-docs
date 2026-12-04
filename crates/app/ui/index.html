@@ -20,6 +20,7 @@
       <section id="painel"></section>
     </main>
     <aside id="registro" aria-labelledby="reg-titulo"></aside>
+    <section id="assistente" aria-labelledby="ass-titulo" hidden></section>
 
     <dialog id="print" aria-labelledby="print-legenda">
       <header class="print-cab">
@@ -30,14 +31,30 @@
       <div id="print-corpo"></div>
     </dialog>
 
-    <!-- Diálogos provisórios: a Task 12 troca pelos definitivos. -->
-    <dialog id="nova" aria-labelledby="nova-rot">
-      <form data-form="nova">
-        <label id="nova-rot" for="nova-titulo" class="pergunta">O que você vai documentar?</label>
-        <input id="nova-titulo" name="titulo" required autofocus />
+    <dialog id="nova" aria-labelledby="nova-cab">
+      <form data-form="nova" novalidate>
+        <h2 id="nova-cab">Gravar novo POP</h2>
+        <div class="campo-bloco">
+          <label for="nova-titulo" class="pergunta">O que você vai documentar?</label>
+          <input id="nova-titulo" name="titulo" autocomplete="off" data-falta="Escreva o que você vai documentar." aria-describedby="nova-titulo-erro" />
+          <p class="erro-campo" id="nova-titulo-erro"></p>
+        </div>
         <div data-so="editar" hidden>
-          <label for="nova-alvo" class="pergunta">Qual POP? (nome ou código)</label>
-          <input id="nova-alvo" name="alvo" />
+          <div class="campo-bloco">
+            <label for="nova-alvo" class="pergunta">Qual POP? (nome ou código)</label>
+            <input id="nova-alvo" name="alvo" autocomplete="off" data-falta="Escreva o nome ou o código do POP." aria-describedby="nova-alvo-erro" />
+            <p class="erro-campo" id="nova-alvo-erro"></p>
+          </div>
+          <fieldset class="escopo">
+            <legend class="pergunta">O que você vai gravar?</legend>
+            <label class="opcao"><input type="radio" name="escopo" value="inteiro" checked /><span>O processo inteiro</span></label>
+            <label class="opcao"><input type="radio" name="escopo" value="parte" /><span>Só a parte que mudou</span></label>
+          </fieldset>
+          <div class="campo-bloco" data-so="parte" hidden>
+            <label for="nova-mudou" class="pergunta">O que mudou?</label>
+            <textarea id="nova-mudou" name="o_que_mudou" rows="3" data-falta="Escreva o que mudou no processo." aria-describedby="nova-mudou-erro"></textarea>
+            <p class="erro-campo" id="nova-mudou-erro"></p>
+          </div>
         </div>
         <menu>
           <button type="button" class="btn sec" data-acao="fechar-dialogo">Cancelar</button>
@@ -45,34 +62,44 @@
         </menu>
       </form>
     </dialog>
+
+    <dialog id="duvidas" aria-labelledby="duvidas-titulo" aria-describedby="duvidas-rodada">
+      <form data-form="duvidas" novalidate>
+        <header class="dlg-cab">
+          <h2 id="duvidas-titulo">A IA tem perguntas</h2>
+          <p id="duvidas-rodada" class="rodada"></p>
+        </header>
+        <div id="lista-duvidas" class="duvidas"></div>
+        <p class="erro-campo" id="duvidas-aviso" role="alert"></p>
+        <menu>
+          <p class="dica" id="pular-dica">Em Pular, a IA decide por você.</p>
+          <button type="button" class="btn sec" data-acao="cancelar-perguntas">Cancelar</button>
+          <button type="button" class="btn sec" data-acao="pular" aria-describedby="pular-dica">Pular</button>
+          <button class="btn pri">Responder</button>
+        </menu>
+      </form>
+    </dialog>
+
     <dialog id="ajuste" aria-labelledby="ajuste-rot">
-      <form data-form="ajuste">
-        <label id="ajuste-rot" for="ajuste-texto" class="pergunta">O que precisa mudar no POP?</label>
-        <textarea id="ajuste-texto" name="texto" rows="4" required></textarea>
+      <form data-form="ajuste" novalidate>
+        <div class="campo-bloco">
+          <label id="ajuste-rot" for="ajuste-texto" class="pergunta">O que precisa mudar no POP?</label>
+          <textarea id="ajuste-texto" name="texto" rows="4" data-falta="Escreva o que precisa mudar." aria-describedby="ajuste-texto-erro"></textarea>
+          <p class="erro-campo" id="ajuste-texto-erro"></p>
+        </div>
         <menu>
           <button type="button" class="btn sec" data-acao="fechar-dialogo">Cancelar</button>
           <button class="btn pri">Pedir ajuste</button>
         </menu>
       </form>
     </dialog>
+
     <dialog id="pergunta" aria-labelledby="pergunta-texto">
       <p id="pergunta-texto"></p>
       <menu>
-        <button type="button" class="btn sec" value="nao">Não</button>
-        <button type="button" class="btn pri" value="sim">Sim</button>
+        <button type="button" class="btn sec" value="nao">Cancelar</button>
+        <button type="button" class="btn pri" value="sim"></button>
       </menu>
-    </dialog>
-    <dialog id="duvidas" aria-labelledby="duvidas-titulo">
-      <form data-form="duvidas">
-        <h2 id="duvidas-titulo">A IA tem perguntas</h2>
-        <div id="lista-duvidas"></div>
-        <p class="dica" id="duvidas-aviso" role="alert"></p>
-        <menu>
-          <button type="button" class="btn sec" data-acao="cancelar-perguntas">Cancelar</button>
-          <button type="button" class="btn sec" data-acao="pular">Pular</button>
-          <button class="btn pri">Responder</button>
-        </menu>
-      </form>
     </dialog>
   </body>
 </html>

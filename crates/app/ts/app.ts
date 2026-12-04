@@ -1,8 +1,12 @@
 // UI do Pops: TS puro, sem framework; o Tauri vem em window.__TAURI__.
-import type { Resumo, Detalhe, Inicio, Config, ApiError, Perguntas, Evento, NovaGravacao, PopTipo, Candidato } from "./tipos.js";
+import type { Resumo, Detalhe, Inicio, Config, ApiError, Perguntas, Evento, Candidato, Passo, PassoId } from "./tipos.js";
 import { icone, type NomeIcone } from "./icones.js";
 import { esc } from "./texto.js";
-import { ligarEscolhas } from "./escolha.js";
+import { ligarEscolhas, sincronizarEscolhas } from "./escolha.js";
+import {
+  abrirNova, lerNova, abrirPerguntas, lerRespostas, respostasCompletas, marcarRespondida, abrirAjuste, lerAjuste, perguntar, ligarDialogos,
+} from "./dialogos.js";
+import { htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk } from "./configuracao.js";
 import { htmlLista } from "./lista.js";
 import { htmlPainel, htmlPrimeiroUso, htmlFalhaCarga } from "./painel.js";
 import { htmlRegistro, abrirPrint, ligarPrint } from "./registro.js";
@@ -16,9 +20,12 @@ const st = {
   det: null as Detalhe | null,
   texto: null as string | null,
   registro: [] as Candidato[],
-  tela: "sessao" as "sessao" | "config",
+  tela: "sessao" as "sessao" | "config" | "assistente",
   progresso: {} as Record<string, string>,
   config: null as Config | null,
+  /** Frase depois de salvar o modelo nas Configurações. */
+  salvo: "",
+  ass: novoAssistente(false),
   aviso: "",
   login: false,
   /** A lista não carregou: o painel mostra o erro com "Tentar de novo". */
@@ -66,6 +73,8 @@ async function carregar(): Promise<void> {
     if (n !== cargaAtual) return;
     if (sel !== st.sel) st.menu = false;
     Object.assign(st, { inicio, sessoes, sel, det, texto, registro, falha: "" });
+    // primeiro uso, ou uma conferência falhou: a configuração inicial toma a tela
+    if (!inicio.configurado && st.tela === "sessao") abrirAssistente(false);
   } catch (e) {
     if (n !== cargaAtual) return;
     st.falha = mensagem(e);
@@ -81,26 +90,55 @@ function selecionar(id: string): Promise<void> {
 }
 
 async function abrirDuvidas(id: string): Promise<void> {
-  const p = await invoke<Perguntas | null>("perguntas", { id });
-  if (!p) return;
-  $("#lista-duvidas").innerHTML = p.perguntas.map((q) => `<fieldset data-q="${esc(q.id)}"><legend>${esc(q.pergunta)}</legend>
-    ${q.opcoes.map((o) => `<label class="opcao"><input type="${q.multipla ? "checkbox" : "radio"}" name="${esc(q.id)}" value="${esc(o)}"> ${esc(o)}</label>`).join("")}
-    <label class="outro">Outra resposta <input name="${esc(q.id)}__outro"></label></fieldset>`).join("");
-  $("#duvidas-aviso").textContent = "";
-  const dlg = $<HTMLDialogElement>("#duvidas");
-  dlg.dataset.id = id;
-  if (!dlg.open) dlg.showModal();
+  const p = await invoke<Perguntas | null>("perguntas", { id }).catch((e) => { st.aviso = mensagem(e); render(); return null; });
+  if (p) abrirPerguntas(id, p);
 }
 
-function lerRespostas(f: HTMLFormElement): { respostas: { id: string; escolhas: string[]; outro: string | null }[] } {
-  const v = new FormData(f);
-  return {
-    respostas: [...f.querySelectorAll<HTMLElement>("fieldset[data-q]")].map((fs) => {
-      const q = fs.dataset.q!;
-      const outro = String(v.get(`${q}__outro`) ?? "").trim();
-      return { id: q, escolhas: v.getAll(q).map(String), outro: outro || null };
-    }),
-  };
+// ---------- configuração inicial ----------
+
+function abrirAssistente(deConfig: boolean): void {
+  st.tela = "assistente";
+  st.ass = novoAssistente(deConfig);
+  void conferir();
+}
+
+/** Confere os cinco passos; devolve se está tudo ok. */
+async function conferir(): Promise<boolean> {
+  const a = st.ass;
+  a.conferindo = true;
+  a.erro = null;
+  render();
+  try {
+    a.passos = await invoke<Passo[]>("configuracao");
+  } catch (e) {
+    a.erro = { id: null, mensagem: mensagem(e) };
+  }
+  a.conferindo = false;
+  if (tudoOk(a.passos)) a.entrou = null;
+  render();
+  return tudoOk(a.passos);
+}
+
+/** O clique no botão do passo; o serviço instala, conecta ou abre o login e confere tudo de novo. */
+async function executarPasso(id: PassoId): Promise<void> {
+  const a = st.ass;
+  const p = a.passos?.find((x) => x.id === id);
+  if (p?.estado !== "falta" || a.executando || a.conferindo) return;
+  a.executando = { id, acao: p.acao };
+  a.erro = null;
+  if (p.acao === "entrar") a.entrou = id;
+  render();
+  try {
+    a.passos = await invoke<Passo[]>("executar_passo", { passo: id });
+  } catch (e) {
+    a.erro = { id, mensagem: mensagem(e) };
+  }
+  a.executando = null;
+  render();
+  // o botão clicado sumiu (o passo ficou pronto): o foco vai para o próximo botão
+  if (document.activeElement === document.body || !document.activeElement) {
+    $<HTMLElement>('#assistente [data-acao="passo"], #assistente [data-acao="comecar"]')?.focus();
+  }
 }
 
 // ---------- ações ----------
@@ -140,31 +178,6 @@ function repetir(d: Detalhe): void {
   disparar(d.id, d.candidatos === null ? "processar" : "gerar");
 }
 
-function perguntar(texto: string): Promise<boolean> {
-  const dlg = $<HTMLDialogElement>("#pergunta");
-  $("#pergunta-texto").textContent = texto;
-  dlg.showModal();
-  return new Promise((ok) => {
-    dlg.onclick = (e) => {
-      const v = (e.target as HTMLElement).closest("button")?.value;
-      if (!v) return;
-      dlg.close();
-      ok(v === "sim");
-    };
-    dlg.oncancel = () => ok(false);
-  });
-}
-
-function abrirNova(tipo: PopTipo): void {
-  if (st.inicio?.gravacao !== "parado") return;
-  const dlg = $<HTMLDialogElement>("#nova");
-  dlg.dataset.tipo = tipo;
-  const editar = dlg.querySelector<HTMLElement>('[data-so="editar"]')!;
-  editar.hidden = tipo !== "editar";
-  editar.querySelector("input")!.required = tipo === "editar";
-  dlg.showModal();
-}
-
 // ---------- render ----------
 
 const desenhado = new WeakMap<HTMLElement, string>();
@@ -174,7 +187,7 @@ function trocar(el: HTMLElement, html: string): void {
   if (desenhado.get(el) === html) return;
   const foco = document.activeElement as HTMLElement | null;
   const chave = foco && el.contains(foco)
-    ? ["data-sessao", "data-acao", "data-print"].map((a) => foco.hasAttribute(a) ? `[${a}="${CSS.escape(foco.getAttribute(a)!)}"]` : "").find(Boolean)
+    ? ["data-sessao", "data-passo", "data-acao", "data-print"].map((a) => foco.hasAttribute(a) ? `[${a}="${CSS.escape(foco.getAttribute(a)!)}"]` : "").find(Boolean)
     : undefined;
   el.innerHTML = html;
   desenhado.set(el, html);
@@ -182,6 +195,16 @@ function trocar(el: HTMLElement, html: string): void {
 }
 
 function render(): void {
+  const ass = st.tela === "assistente";
+  document.body.classList.toggle("com-assistente", ass);
+  const el = $("#assistente");
+  const abriu = ass && el.hidden;
+  el.hidden = !ass;
+  if (ass) {
+    trocar(el, htmlAssistente(st.ass));
+    if (abriu) $("#ass-titulo").focus();
+    return;
+  }
   renderTrilho();
   renderFaixa();
   renderPainel();
@@ -213,7 +236,11 @@ function renderFaixa(): void {
 
 function renderPainel(): void {
   const p = $("#painel");
-  if (st.tela === "config") return trocar(p, htmlConfig());
+  if (st.tela === "config") {
+    if (!st.config || !st.inicio) return;
+    trocar(p, htmlConfiguracoes({ config: st.config, inicio: st.inicio, salvo: st.salvo }));
+    return sincronizarEscolhas(p);
+  }
   if (st.falha) return trocar(p, htmlFalhaCarga(st.falha));
   if (!st.inicio) return;
   const d = st.det;
@@ -224,31 +251,11 @@ function renderPainel(): void {
   }));
 }
 
-/** Configurações provisórias (a Task 12 refaz esta tela). */
-function htmlConfig(): string {
-  const c = st.config;
-  const i = st.inicio;
-  if (!c || !i) return "";
-  const sk = i.skill;
-  const quando = sk.editada_em
-    ? new Date(sk.editada_em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).replace(",", "")
-    : "";
-  return `<h1>Configurações</h1>
-  <form data-form="config" class="config">
-    <div class="ajuste"><label for="cfg-modelo">Modelo do Claude<span class="dica">Vazio usa o padrão da sua conta.</span></label>
-      <input id="cfg-modelo" name="modelo_claude" value="${esc(c.modelo_claude)}"></div>
-    <div class="ajuste"><p>Skill do POP<span class="dica">Vale a partir da próxima geração.</span></p>
-      <div><p>${sk.personalizada ? `Personalizada${quando ? ` · editada ${esc(quando)}` : ""}` : "Padrão"}</p>
-      ${sk.personalizada && sk.desatualizada ? `<p class="aviso">${icone("circle-alert")}<span>A skill padrão mudou numa atualização. Restaure e refaça suas alterações.</span></p>` : ""}
-      <div class="botoes"><button type="button" class="btn sec" data-acao="editar-skill">Editar skill</button>${sk.personalizada ? `<button type="button" class="btn sec" data-acao="restaurar-skill">Restaurar padrão</button>` : ""}</div></div></div>
-    <div class="botoes"><button type="button" class="btn sec" data-acao="voltar">Voltar</button><button class="btn pri">Salvar</button></div>
-  </form>`;
-}
-
 // ---------- eventos do DOM ----------
 
 ligarEscolhas();
 ligarPrint();
+ligarDialogos();
 
 function fecharMenu(): void {
   if (!st.menu) return;
@@ -268,11 +275,35 @@ document.addEventListener("keydown", (e) => {
     link.click();
     return;
   }
-  if (e.key === "Escape" && st.menu && !document.querySelector("dialog[open]")) {
-    fecharMenu();
-    $('[data-acao="menu"]')?.focus();
-  }
+  if (st.menu && !document.querySelector("dialog[open]")) teclaMenu(e);
 });
+
+/** Menu ⋯: setas e Home/End andam pelos itens; Esc e Tab fecham e devolvem o foco ao botão. */
+function teclaMenu(e: KeyboardEvent): void {
+  if (e.key === "Escape" || e.key === "Tab") {
+    fecharMenu();
+    // o Tab segue do botão ⋯ para o próximo controle, como faria sem o menu
+    $('[data-acao="menu"]')?.focus();
+    if (e.key === "Escape") e.preventDefault();
+    return;
+  }
+  const itens = [...document.querySelectorAll<HTMLButtonElement>('.menu [role="menuitem"]:not(:disabled)')];
+  if (!itens.length) return;
+  const i = itens.indexOf(document.activeElement as HTMLButtonElement);
+  const proximo: Record<string, number> = {
+    ArrowDown: (i + 1) % itens.length, ArrowUp: i <= 0 ? itens.length - 1 : i - 1, Home: 0, End: itens.length - 1,
+  };
+  if (!(e.key in proximo)) return;
+  e.preventDefault();
+  itens[proximo[e.key]].focus();
+}
+
+function abrirNovaGravacao(tipo: "criar" | "editar"): void {
+  if (st.inicio?.gravacao !== "parado") return;
+  abrirNova(tipo);
+}
+
+const ocupadoNoAssistente = (b: HTMLElement) => b.closest("#assistente") && b.getAttribute("aria-disabled") === "true";
 
 document.addEventListener("click", async (ev) => {
   const alvo = ev.target as HTMLElement;
@@ -289,12 +320,12 @@ document.addEventListener("click", async (ev) => {
   if (linha && st.det) return abrirPrint(st.det.id, st.registro[Number(linha.dataset.print)]);
 
   const b = alvo.closest<HTMLElement>("[data-acao]");
-  if (!b || (b as HTMLButtonElement).disabled) return;
+  if (!b || (b as HTMLButtonElement).disabled || ocupadoNoAssistente(b)) return;
   const d = st.det;
   const id = d?.id ?? "";
   switch (b.dataset.acao) {
-    case "nova": return abrirNova("criar");
-    case "atualizar": return abrirNova("editar");
+    case "nova": return abrirNovaGravacao("criar");
+    case "atualizar": return abrirNovaGravacao("editar");
     case "fechar-dialogo": b.closest("dialog")?.close(); return;
     case "pausar": return tentar(() => invoke("pausar"));
     // parar só volta quando a IA termina: a tela segue pelos eventos
@@ -312,16 +343,13 @@ document.addEventListener("click", async (ev) => {
     case "repetir": return d && repetir(d);
     case "recarregar": return carregar();
     case "responder": return abrirDuvidas(id);
-    case "ajuste": {
-      $<HTMLFormElement>('form[data-form="ajuste"]').reset();
-      $<HTMLDialogElement>("#ajuste").showModal();
-      return;
-    }
+    case "ajuste": return abrirAjuste();
     case "publicar": {
-      const texto = d?.status === "edit_ready" || d?.pop?.fase === "edicao-pronta"
-        ? "Aplicar as alterações no POP publicado? A versão anterior fica no histórico da wiki."
-        : "Publicar o POP na wiki? Todos do departamento vão poder ver.";
-      if (await perguntar(texto)) disparar(id, "publicar");
+      const edicao = d?.status === "edit_ready" || d?.pop?.fase === "edicao-pronta";
+      const ok = edicao
+        ? await perguntar("Aplicar as alterações no POP publicado? A versão anterior fica no histórico da wiki.", "Aplicar na wiki")
+        : await perguntar("Publicar o POP na wiki? Todos do departamento vão poder ver.", "Publicar");
+      if (ok) disparar(id, "publicar");
       return;
     }
     case "menu":
@@ -331,11 +359,11 @@ document.addEventListener("click", async (ev) => {
       return;
     case "refazer":
       fecharMenu();
-      if (await perguntar("Isto descarta o texto do POP e a IA escreve de novo a partir da gravação. Continuar?")) disparar(id, "refazer");
+      if (await perguntar("Isto descarta o texto do POP e a IA escreve de novo a partir da gravação. Continuar?", "Refazer do zero", true)) disparar(id, "refazer");
       return;
     case "excluir":
       fecharMenu();
-      if (!(await perguntar("A gravação será apagada deste computador. O rascunho na wiki continua lá, visível só para você."))) return;
+      if (!(await perguntar("A gravação será apagada deste computador. O rascunho na wiki continua lá, visível só para você.", "Excluir", true))) return;
       return tentar(async () => {
         await invoke("excluir", { id });
         if (st.sel === id) st.sel = null;
@@ -343,6 +371,7 @@ document.addEventListener("click", async (ev) => {
     case "pular": {
       const sid = $<HTMLDialogElement>("#duvidas").dataset.id!;
       $<HTMLDialogElement>("#duvidas").close();
+      marcarRespondida(sid);
       return disparar(sid, "pular");
     }
     case "cancelar-perguntas": {
@@ -354,29 +383,55 @@ document.addEventListener("click", async (ev) => {
     case "login": return tentar(() => invoke("fazer_login"));
     case "editar-skill": return tentar(() => invoke("editar_skill"));
     case "restaurar-skill":
-      if (!(await perguntar("Descartar a skill personalizada e voltar à padrão?"))) return;
+      if (!(await perguntar("Descartar a skill personalizada e voltar à padrão?", "Restaurar padrão", true))) return;
       return tentar(() => invoke("restaurar_skill"));
     case "config":
       st.config = await invoke<Config>("config").catch((e) => { st.aviso = mensagem(e); return null; });
-      if (st.config) st.tela = "config";
-      return render();
-    case "voltar": st.tela = "sessao"; return render();
+      st.salvo = "";
+      // sem a config, o assistente aberto pelas Configurações volta para a lista
+      st.tela = st.config ? "config" : "sessao";
+      return carregar();
+    case "voltar": st.tela = "sessao"; return carregar();
+    case "assistente": return abrirAssistente(true);
+    case "conferir": return void conferir();
+    case "comecar":
+      if (await conferir()) {
+        st.tela = "sessao";
+        await carregar();
+        $('[data-acao="nova"]')?.focus();
+      }
+      return;
+    case "passo": return executarPasso(b.dataset.passo as PassoId);
     case "fechar-aviso": st.aviso = ""; return render();
   }
+});
+
+// o modelo do Claude salva assim que a pessoa escolhe
+document.addEventListener("change", async (ev) => {
+  const c = ev.target as HTMLInputElement;
+  if (c.name !== "modelo_claude" || !st.config) return;
+  const cfg = { ...st.config, modelo_claude: c.value };
+  try {
+    await invoke("salvar_config", { cfg });
+    st.config = cfg;
+    st.salvo = "Salvo.";
+  } catch (e) {
+    st.salvo = "";
+    st.aviso = mensagem(e);
+    desenhado.delete($("#painel")); // mesmo HTML de antes: redesenha para o campo voltar ao valor salvo
+  }
+  render();
 });
 
 document.addEventListener("submit", async (ev) => {
   ev.preventDefault();
   const f = ev.target as HTMLFormElement;
-  const v = new FormData(f);
-  const s = (k: string) => String(v.get(k) ?? "").trim();
   const id = st.det?.id ?? "";
   switch (f.dataset.form) {
     case "nova": {
-      const dlg = $<HTMLDialogElement>("#nova");
-      const tipo = dlg.dataset.tipo as PopTipo;
-      const nova: NovaGravacao = { titulo: s("titulo"), tipo, alvo: tipo === "editar" ? s("alvo") : null, escopo: "inteiro", o_que_mudou: null };
-      dlg.close();
+      const nova = lerNova(f);
+      if (!nova) return;
+      $<HTMLDialogElement>("#nova").close();
       f.reset();
       return tentar(async () => {
         st.sel = await invoke<string>("gravar", { nova, quando: agoraLocal() });
@@ -385,27 +440,22 @@ document.addEventListener("submit", async (ev) => {
       });
     }
     case "ajuste": {
+      const texto = lerAjuste(f);
+      if (texto === null) return;
       $<HTMLDialogElement>("#ajuste").close();
-      return disparar(id, "ajustar", { id, texto: s("texto") });
+      return disparar(id, "ajustar", { id, texto });
     }
     case "duvidas": {
       const dlg = $<HTMLDialogElement>("#duvidas");
       const sid = dlg.dataset.id!;
       const respostas = lerRespostas(f);
-      if (respostas.respostas.some((r) => r.escolhas.length === 0 && !r.outro)) {
+      if (!respostasCompletas(respostas)) {
         $("#duvidas-aviso").textContent = "Responda todas as perguntas ou clique em Pular.";
         return;
       }
       dlg.close();
-      return disparar(sid, "responder", { id: sid, respostas });
-    }
-    case "config": {
-      const c = { ...st.config!, modelo_claude: s("modelo_claude") };
-      return tentar(async () => {
-        await invoke("salvar_config", { cfg: c });
-        st.config = c;
-        st.aviso = "Configurações salvas.";
-      });
+      marcarRespondida(sid);
+      return disparar(sid, "responder", { id: sid, respostas: { respostas } });
     }
   }
 });
@@ -438,9 +488,9 @@ __TAURI__.event.listen<Evento>("app", async ({ payload: ev }) => {
       return carregar();
     case "pedir_titulo":
       await carregar();
-      return abrirNova("criar");
+      return abrirNovaGravacao("criar");
     case "confirmar_sair":
-      if (await perguntar("Há uma gravação ou a IA está trabalhando. Sair mesmo assim? A gravação é encerrada sem processar.")) {
+      if (await perguntar("Há uma gravação ou a IA está trabalhando. Sair mesmo assim? A gravação é encerrada sem processar.", "Sair", true)) {
         await invoke("sair");
       }
       return;

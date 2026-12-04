@@ -7,13 +7,15 @@ export interface OpcaoEscolha { valor: string; rotulo: string; detalhe?: string;
 /**
  * Campo de escolha. O valor vive num `<input type="hidden" name=…>`: entra no FormData do form e é
  * preservado pelo `trocar()` do painel; ao escolher, o input dispara `change` como um select faria.
+ * `rotuloId` é o id do texto que dá nome ao campo (lido junto com a opção escolhida).
  */
-export function htmlEscolha(nome: string, ic: NomeIcone, opcoes: OpcaoEscolha[], atual: string): string {
+export function htmlEscolha(nome: string, rotuloId: string, opcoes: OpcaoEscolha[], atual: string, ic: NomeIcone | null = null): string {
   const itens = opcoes.map((o) => `<button type="button" class="destino-item escolha-item" data-valor="${esc(o.valor)}">
       <span class="escolha-rotulo">${esc(o.rotulo)}</span>${o.detalhe ? `<span class="dica">${esc(o.detalhe)}</span>` : ""}${icone("check", "ic escolha-check")}</button>`).join("");
+  const valorId = `${esc(nome)}-valor`;
   return `<div class="destino escolha">
     <input type="hidden" name="${esc(nome)}" value="${esc(atual)}">
-    <button type="button" class="campo destino-campo">${icone(ic)}<span class="destino-caminho"></span>${icone("chevron-down")}</button>
+    <button type="button" class="campo destino-campo" aria-expanded="false" aria-labelledby="${esc(rotuloId)} ${valorId}">${ic ? icone(ic) : ""}<span class="destino-caminho" id="${valorId}"></span>${icone("chevron-down")}</button>
     <div class="popover destino-pop"><div class="destino-lista">${itens}</div></div>
   </div>`;
 }
@@ -32,8 +34,13 @@ export function sincronizarEscolhas(raiz: HTMLElement): void {
   });
 }
 
+function abrir(raiz: Element, aberto: boolean): void {
+  raiz.querySelector(".destino-pop")!.classList.toggle("aberto", aberto);
+  raiz.querySelector(".destino-campo")!.setAttribute("aria-expanded", String(aberto));
+}
+
 const fecharTodas = (exceto?: Element) =>
-  document.querySelectorAll(".escolha .destino-pop.aberto").forEach((p) => { if (p.parentElement !== exceto) p.classList.remove("aberto"); });
+  document.querySelectorAll(".escolha .destino-pop.aberto").forEach((p) => { if (p.parentElement !== exceto) abrir(p.parentElement!, false); });
 
 /** Liga os campos de escolha por delegação no documento; chamar uma vez. */
 export function ligarEscolhas(): void {
@@ -46,7 +53,7 @@ export function ligarEscolhas(): void {
     const item = alvo.closest<HTMLElement>(".escolha-item");
     if (item) {
       const input = raiz.querySelector<HTMLInputElement>("input[type=hidden]")!;
-      pop.classList.remove("aberto");
+      abrir(raiz, false);
       raiz.querySelector<HTMLElement>(".destino-campo")!.focus();
       if (input.value === item.dataset.valor) return;
       input.value = item.dataset.valor!;
@@ -55,7 +62,7 @@ export function ligarEscolhas(): void {
       return;
     }
     if (alvo.closest(".destino-campo")) {
-      pop.classList.toggle("aberto");
+      abrir(raiz, !pop.classList.contains("aberto"));
       pop.querySelector<HTMLElement>(".escolha-item.sel, .escolha-item")?.focus();
     }
   });
@@ -63,8 +70,15 @@ export function ligarEscolhas(): void {
     const raiz = (ev.target as HTMLElement).closest?.(".escolha");
     if (!raiz) return;
     const pop = raiz.querySelector<HTMLElement>(".destino-pop")!;
-    if (ev.key === "Escape" && pop.classList.contains("aberto")) {
-      pop.classList.remove("aberto");
+    const aberto = pop.classList.contains("aberto");
+    // Tab segue o foco normal a partir do campo, com a lista fechada
+    if (ev.key === "Tab" && aberto) {
+      abrir(raiz, false);
+      raiz.querySelector<HTMLElement>(".destino-campo")!.focus();
+      return;
+    }
+    if (ev.key === "Escape" && aberto) {
+      abrir(raiz, false);
       raiz.querySelector<HTMLElement>(".destino-campo")!.focus();
       ev.preventDefault();
       return;
@@ -72,7 +86,7 @@ export function ligarEscolhas(): void {
     if (ev.key !== "ArrowDown" && ev.key !== "ArrowUp") return;
     const itens = [...raiz.querySelectorAll<HTMLElement>(".escolha-item")];
     const i = itens.indexOf(document.activeElement as HTMLElement);
-    if (!pop.classList.contains("aberto")) { pop.classList.add("aberto"); (itens.find((x) => x.classList.contains("sel")) ?? itens[0])?.focus(); }
+    if (!aberto) { abrir(raiz, true); (itens.find((x) => x.classList.contains("sel")) ?? itens[0])?.focus(); }
     else itens[Math.max(0, Math.min(itens.length - 1, i + (ev.key === "ArrowDown" ? 1 : -1)))]?.focus();
     ev.preventDefault();
   });
