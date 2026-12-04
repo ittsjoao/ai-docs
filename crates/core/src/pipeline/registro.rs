@@ -221,13 +221,19 @@ c004 [00:25] erp.exe · Notas: clique sem nome (veja o recorte) [possível erro]
         let mut longo = cand("c002", 1000, CandidateKind::Fill, "a.exe", "A");
         longo.input = input(&"é".repeat(700));
         let r = render_registro(&m, &[f, longo]);
-        assert!(r.starts_with("# Registro da gravação: \"POP \\\"novo\\\"\\nlinha 2\"\n"), "{r}");
+        assert!(
+            r.starts_with("# Registro da gravação: \"POP \\\"novo\\\"\\nlinha 2\"\n"),
+            "{r}"
+        );
         assert!(
             r.contains("\nc001 [00:00] a.exe · A: digitou \"Rua \\\"A\\\"\\nCasa 2\\\\fundos\"\n"),
             "{r}"
         );
         let linha = r.lines().find(|l| l.starts_with("c002")).unwrap();
-        assert!(linha.ends_with(&format!("digitou \"{}…\"", "é".repeat(500))), "{linha}");
+        assert!(
+            linha.ends_with(&format!("digitou \"{}…\"", "é".repeat(500))),
+            "{linha}"
+        );
         assert_eq!(r.lines().filter(|l| l.starts_with('c')).count(), 2);
     }
 }

@@ -36,7 +36,10 @@ fn gerar_usa_criar_ou_editar_pelo_tipo() {
         let store = sessao(tipo, None);
         let agent = FakeAgent::ok();
         let mut seen = vec![];
-        gerar_pop(&store, &agent, "s1", &mut |m: &str| seen.push(m.to_string())).unwrap();
+        gerar_pop(&store, &agent, "s1", &mut |m: &str| {
+            seen.push(m.to_string())
+        })
+        .unwrap();
         assert_eq!(acoes(&agent), vec![esperada]);
         assert_eq!(seen, vec!["trabalhando"]);
         assert_eq!(store.get("s1").error, None);
@@ -79,7 +82,14 @@ fn cancelar_nao_grava_erro_e_mantem_o_estado() {
 fn ajustar_grava_o_pedido_e_roda_ajustar() {
     let store = sessao(PopTipo::Criar, Some(PopFase::Rascunho));
     let agent = FakeAgent::ok();
-    ajustar_pop(&store, &agent, "s1", "  junte os passos 3 e 4 ", &mut |_| {}).unwrap();
+    ajustar_pop(
+        &store,
+        &agent,
+        "s1",
+        "  junte os passos 3 e 4 ",
+        &mut |_| {},
+    )
+    .unwrap();
     assert_eq!(store.get("s1").ajustes, vec!["junte os passos 3 e 4"]);
     assert_eq!(acoes(&agent), vec![PopAcao::Ajustar]);
     // também vale para uma edição pronta
