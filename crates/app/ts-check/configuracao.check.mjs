@@ -25,14 +25,25 @@ assert.match(h, /Aguardando o passo anterior/);
 assert.doesNotMatch(h, /Começar a usar/);
 assert.match(h, /data-acao="config">Voltar/, "aberto pelas Configurações tem Voltar");
 
-// instalando: o passo mostra o andamento e todos os botões ficam travados
-a.executando = { id: "python", acao: "instalar" };
-h = htmlAssistente(a);
+// instalando: o passo mostra o andamento e todos os botões ficam travados, inclusive o Voltar
+const instalando = { id: "python", acao: "instalar" };
+h = htmlAssistente(a, instalando);
 assert.match(h, /data-estado="rodando"/);
 assert.match(h, /Instalando…/);
 assert.doesNotMatch(h, /data-passo="python"/);
 assert.match(h, /data-acao="conferir" aria-disabled="true"/);
-a.executando = null;
+assert.match(h, /data-acao="config" aria-disabled="true">Voltar/);
+
+// a tela aberta de novo no meio da instalação (estado novo) continua travada
+const reaberta = htmlAssistente(novoAssistente(true), instalando);
+assert.match(reaberta, /Python: Instalando…/);
+assert.match(reaberta, /data-acao="config" aria-disabled="true">Voltar/);
+assert.match(reaberta, /data-acao="conferir" aria-disabled="true"/);
+
+// conferência que falhou antes de devolver os passos: cada linha diz o próximo passo
+const falhou = novoAssistente(false);
+falhou.erro = { id: null, mensagem: "Não deu para conferir." };
+assert.equal((htmlAssistente(falhou).match(/Clique em Conferir de novo\./g) ?? []).length, 5);
 
 // erro do clique aparece no passo
 a.erro = { id: "python", mensagem: "Não consegui instalar." };
@@ -60,7 +71,7 @@ assert.match(htmlAssistente(t), /data-acao="comecar">Começar a usar/);
 
 // Configurações: modelo (sonnet padrão), configuração inicial, skill, atalhos
 const inicio = { configurado: true, gravacao: "parado", skill: { personalizada: false, editada_em: null, desatualizada: false } };
-const cfg = htmlConfiguracoes({ config: { modelo_claude: "sonnet", python: null }, inicio, salvo: "" });
+const cfg = htmlConfiguracoes({ config: { modelo_claude: "sonnet", python: null }, inicio, salvo: "", instalando: false });
 assert.match(cfg, /name="modelo_claude" value="sonnet"/);
 assert.match(cfg, /data-valor="sonnet">[\s\S]*?Padrão/);
 assert.match(cfg, /data-acao="assistente">Refazer a configuração inicial/);
@@ -68,9 +79,14 @@ assert.match(cfg, /data-acao="editar-skill"/);
 assert.match(cfg, /<kbd>Ctrl\+Alt\+P<\/kbd>/);
 assert.match(cfg, /<kbd>Ctrl\+Alt\+M<\/kbd>/);
 // modelo fora da lista continua escolhível
-assert.match(htmlConfiguracoes({ config: { modelo_claude: "claude-x", python: null }, inicio, salvo: "" }), /data-valor="claude-x"/);
+assert.match(htmlConfiguracoes({ config: { modelo_claude: "claude-x", python: null }, inicio, salvo: "", instalando: false }), /data-valor="claude-x"/);
+// instalando: não dá para refazer a configuração inicial (abriria uma segunda instalação)
+assert.match(htmlConfiguracoes({ config: { modelo_claude: "sonnet", python: null }, inicio, salvo: "", instalando: true }),
+  /data-acao="assistente" disabled[\s\S]*Aguarde a instalação terminar\./);
+// o nome do campo de modelo é só o rótulo, sem a dica
+assert.match(cfg, /<span id="cfg-modelo-rot">Modelo do Claude<\/span>/);
 // gravando: não dá para refazer a configuração inicial
-assert.match(htmlConfiguracoes({ config: { modelo_claude: "sonnet", python: null }, inicio: { ...inicio, gravacao: "gravando" }, salvo: "" }),
+assert.match(htmlConfiguracoes({ config: { modelo_claude: "sonnet", python: null }, inicio: { ...inicio, gravacao: "gravando" }, salvo: "", instalando: false }),
   /data-acao="assistente" disabled/);
 
 console.log("configuração ok");

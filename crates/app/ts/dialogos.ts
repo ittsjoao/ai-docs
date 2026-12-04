@@ -89,7 +89,7 @@ export function marcarRespondida(id: string): void {
 }
 
 /** Rodada das perguntas desta sessão: começa em 1; reabrir sem responder não conta. */
-export function rodada(id: string): number {
+export function proximaRodada(id: string): number {
   const atual = rodadas.get(id);
   const n = atual === undefined ? 1 : respondidas.has(id) ? atual + 1 : atual;
   respondidas.delete(id);
@@ -127,7 +127,7 @@ export function abrirPerguntas(id: string, p: Perguntas): void {
   // a mesma rodada já está aberta: não apaga o que a pessoa marcou
   if (dlg.open && dlg.dataset.id === id) return;
   $("#lista-duvidas").innerHTML = htmlPerguntas(p);
-  $("#duvidas-rodada").textContent = `Rodada ${rodada(id)}`;
+  $("#duvidas-rodada").textContent = `Rodada ${proximaRodada(id)}`;
   $("#duvidas-aviso").textContent = "";
   $("#lista-duvidas").scrollTop = 0;
   dlg.dataset.id = id;

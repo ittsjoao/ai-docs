@@ -8,8 +8,6 @@ export interface Assistente {
   /** Resultado da última conferência; `null` antes da primeira. */
   passos: Passo[] | null;
   conferindo: boolean;
-  /** O passo cujo botão a pessoa clicou, enquanto o `executar_passo` roda. */
-  executando: { id: PassoId; acao: AcaoPasso } | null;
   /** Clicou em "Entrar" neste passo: mostra o que fazer na janela que abriu. */
   entrou: PassoId | null;
   /** Falha do último clique (`id` do passo) ou da conferência (`id` nulo). */
@@ -18,8 +16,11 @@ export interface Assistente {
   deConfig: boolean;
 }
 
+/** O passo cujo botão a pessoa clicou, enquanto o `executar_passo` roda. */
+export interface Execucao { id: PassoId; acao: AcaoPasso; }
+
 export const novoAssistente = (deConfig: boolean): Assistente =>
-  ({ passos: null, conferindo: false, executando: null, entrou: null, erro: null, deConfig });
+  ({ passos: null, conferindo: false, entrou: null, erro: null, deConfig });
 
 export const tudoOk = (p: Passo[] | null): boolean => !!p?.length && p.every((x) => x.estado === "ok");
 
@@ -44,14 +45,14 @@ const COMO_ENTRAR: Partial<Record<PassoId, string>> = {
 /** Python e LibreOffice instalam pelo winget, que pede o UAC. */
 const PEDE_ADMIN: PassoId[] = ["python", "libreoffice"];
 
-function htmlPasso(a: Assistente, id: PassoId, n: number): string {
-  const p = a.passos?.find((x) => x.id === id);
-  const rodando = a.executando?.id === id ? a.executando.acao : null;
+function htmlPasso(a: Assistente, x: Execucao | null, id: PassoId, n: number): string {
+  const p = a.passos?.find((y) => y.id === id);
+  const rodando = x?.id === id ? x.acao : null;
   // um clique por vez: o serviço não segura dois instaladores juntos
-  const travado = a.conferindo || !!a.executando ? ` aria-disabled="true"` : "";
+  const travado = a.conferindo || x ? ` aria-disabled="true"` : "";
   let estado = "conferindo";
   // a conferência falhou antes de devolver os passos
-  let texto = a.erro && !a.conferindo ? "Não conferido" : "Conferindo…";
+  let texto = a.erro && !a.conferindo ? "Clique em Conferir de novo." : "Conferindo…";
   let acao = "";
   const extra: string[] = [];
   if (p) {
@@ -93,28 +94,33 @@ function htmlPasso(a: Assistente, id: PassoId, n: number): string {
   </li>`;
 }
 
-function statusAssistente(a: Assistente): string {
+function statusAssistente(a: Assistente, x: Execucao | null): string {
+  if (x) return `${NOME[x.id]}: ${RODANDO[x.acao]}`;
   if (a.conferindo || (!a.passos && !a.erro)) return "Conferindo…";
-  if (a.executando) return `${NOME[a.executando.id]}: ${RODANDO[a.executando.acao]}`;
   if (a.erro && !a.erro.id) return a.erro.mensagem;
   if (tudoOk(a.passos)) return "Tudo pronto. Você já pode gravar seus POPs.";
   return "";
 }
 
-export function htmlAssistente(a: Assistente): string {
-  const ocupado = a.conferindo || !!a.executando ? ` aria-disabled="true"` : "";
+/**
+ * `executando` vem de fora do `Assistente`: a instalação continua mesmo se a pessoa sair e
+ * abrir a tela de novo, e até ela acabar nada deixa começar outra.
+ */
+export function htmlAssistente(a: Assistente, executando: Execucao | null = null): string {
+  const x = executando;
+  const ocupado = a.conferindo || x ? ` aria-disabled="true"` : "";
   const botoes = [
-    a.deConfig ? `<button type="button" class="btn sec" data-acao="config">Voltar</button>` : "",
+    a.deConfig ? `<button type="button" class="btn sec" data-acao="config"${x ? ` aria-disabled="true"` : ""}>Voltar</button>` : "",
     `<button type="button" class="btn sec" data-acao="conferir"${ocupado}>Conferir de novo</button>`,
     tudoOk(a.passos) ? `<button type="button" class="btn pri" data-acao="comecar"${ocupado}>Começar a usar</button>` : "",
   ];
   return `<div class="ass-trilho"><p class="marca">Pops</p></div>
   <div class="ass-corpo">
     <h1 id="ass-titulo" tabindex="-1">Configuração inicial</h1>
-    <p class="ass-intro">O Pops confere o que precisa neste computador. Cada passo depende do anterior, e nada é instalado sem o seu clique.</p>
-    <ol class="passos" aria-labelledby="ass-titulo">${ORDEM.map((id, i) => htmlPasso(a, id, i + 1)).join("")}</ol>
+    <p class="ass-intro">O Pops confere o que é preciso neste computador. Cada passo depende do anterior, e nada é instalado sem o seu clique.</p>
+    <ol class="passos" aria-labelledby="ass-titulo">${ORDEM.map((id, i) => htmlPasso(a, x, id, i + 1)).join("")}</ol>
     <div class="ass-fim">
-      <p class="ass-status${a.erro && !a.erro.id ? " falhou" : ""}" role="status">${esc(statusAssistente(a))}</p>
+      <p class="ass-status${a.erro && !a.erro.id ? " falhou" : ""}" role="status">${esc(statusAssistente(a, x))}</p>
       <div class="botoes">${botoes.join("")}</div>
     </div>
   </div>`;
@@ -134,9 +140,13 @@ function opcoesModelo(atual: string): OpcaoEscolha[] {
   return [...MODELOS, { valor: atual, rotulo: atual || "Padrão da sua conta" }];
 }
 
-export interface ContextoConfig { config: Config; inicio: Inicio; salvo: string; }
+export interface ContextoConfig {
+  config: Config; inicio: Inicio; salvo: string;
+  /** Um passo da configuração inicial ainda está instalando. */
+  instalando: boolean;
+}
 
-export function htmlConfiguracoes({ config: c, inicio: i, salvo }: ContextoConfig): string {
+export function htmlConfiguracoes({ config: c, inicio: i, salvo, instalando }: ContextoConfig): string {
   const sk = i.skill;
   const quando = sk.editada_em
     ? new Date(sk.editada_em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).replace(",", "")
@@ -145,15 +155,15 @@ export function htmlConfiguracoes({ config: c, inicio: i, salvo }: ContextoConfi
   return `<h1>Configurações</h1>
   <div class="config">
     <section class="ajuste">
-      <p id="cfg-modelo-rot">Modelo do Claude<span class="dica">Vale a partir da próxima geração.</span></p>
+      <p><span id="cfg-modelo-rot">Modelo do Claude</span><span class="dica">Vale a partir da próxima geração.</span></p>
       <div>${htmlEscolha("modelo_claude", "cfg-modelo-rot", opcoesModelo(c.modelo_claude), c.modelo_claude)}
         <p class="dica salvo" role="status">${esc(salvo)}</p></div>
     </section>
     <section class="ajuste">
       <p>Configuração inicial<span class="dica">Claude Code, skill, wiki, Python e LibreOffice.</span></p>
       <div><p>${i.configurado ? "Tudo pronto neste computador." : "Falta terminar a configuração."}</p>
-        <div class="botoes"><button type="button" class="btn sec" data-acao="assistente"${gravando ? " disabled" : ""}>Refazer a configuração inicial</button></div>
-        ${gravando ? `<p class="dica">Pare a gravação antes.</p>` : ""}</div>
+        <div class="botoes"><button type="button" class="btn sec" data-acao="assistente"${gravando || instalando ? " disabled" : ""}>Refazer a configuração inicial</button></div>
+        ${gravando ? `<p class="dica">Pare a gravação antes.</p>` : instalando ? `<p class="dica">Aguarde a instalação terminar.</p>` : ""}</div>
     </section>
     <section class="ajuste">
       <p>Skill do POP<span class="dica">Vale a partir da próxima geração.</span></p>

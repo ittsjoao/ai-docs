@@ -6,7 +6,7 @@ import { ligarEscolhas, sincronizarEscolhas } from "./escolha.js";
 import {
   abrirNova, lerNova, abrirPerguntas, lerRespostas, respostasCompletas, marcarRespondida, abrirAjuste, lerAjuste, perguntar, ligarDialogos,
 } from "./dialogos.js";
-import { htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk } from "./configuracao.js";
+import { htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk, type Execucao } from "./configuracao.js";
 import { htmlLista } from "./lista.js";
 import { htmlPainel, htmlPrimeiroUso, htmlFalhaCarga } from "./painel.js";
 import { htmlRegistro, abrirPrint, ligarPrint } from "./registro.js";
@@ -96,10 +96,17 @@ async function abrirDuvidas(id: string): Promise<void> {
 
 // ---------- configuração inicial ----------
 
+/**
+ * Instalação em andamento. Fica fora do `st.ass` (que cada abertura da tela troca) para nunca
+ * rodarem duas juntas: o serviço não tem trava própria.
+ */
+let instalando: Execucao | null = null;
+
 function abrirAssistente(deConfig: boolean): void {
   st.tela = "assistente";
   st.ass = novoAssistente(deConfig);
-  void conferir();
+  // com uma instalação rodando, o fim dela traz os passos
+  if (!instalando) void conferir();
 }
 
 /** Confere os cinco passos; devolve se está tudo ok. */
@@ -121,19 +128,25 @@ async function conferir(): Promise<boolean> {
 
 /** O clique no botão do passo; o serviço instala, conecta ou abre o login e confere tudo de novo. */
 async function executarPasso(id: PassoId): Promise<void> {
-  const a = st.ass;
-  const p = a.passos?.find((x) => x.id === id);
-  if (p?.estado !== "falta" || a.executando || a.conferindo) return;
-  a.executando = { id, acao: p.acao };
-  a.erro = null;
-  if (p.acao === "entrar") a.entrou = id;
+  const p = st.ass.passos?.find((x) => x.id === id);
+  if (p?.estado !== "falta" || instalando || st.ass.conferindo) return;
+  instalando = { id, acao: p.acao };
+  st.ass.erro = null;
+  if (p.acao === "entrar") st.ass.entrou = id;
   render();
+  let passos: Passo[] | null = null;
+  let erro = "";
   try {
-    a.passos = await invoke<Passo[]>("executar_passo", { passo: id });
+    // o serviço já confere tudo de novo no fim: a lista que volta é a conferência atual
+    passos = await invoke<Passo[]>("executar_passo", { passo: id });
   } catch (e) {
-    a.erro = { id, mensagem: mensagem(e) };
+    erro = mensagem(e);
   }
-  a.executando = null;
+  instalando = null;
+  // a tela pode ter sido aberta de novo no meio: o resultado vale para a de agora
+  if (passos) st.ass.passos = passos;
+  else await conferir();
+  if (erro) st.ass.erro = { id, mensagem: erro };
   render();
   // o botão clicado sumiu (o passo ficou pronto): o foco vai para o próximo botão
   if (document.activeElement === document.body || !document.activeElement) {
@@ -201,7 +214,7 @@ function render(): void {
   const abriu = ass && el.hidden;
   el.hidden = !ass;
   if (ass) {
-    trocar(el, htmlAssistente(st.ass));
+    trocar(el, htmlAssistente(st.ass, instalando));
     if (abriu) $("#ass-titulo").focus();
     return;
   }
@@ -238,7 +251,7 @@ function renderPainel(): void {
   const p = $("#painel");
   if (st.tela === "config") {
     if (!st.config || !st.inicio) return;
-    trocar(p, htmlConfiguracoes({ config: st.config, inicio: st.inicio, salvo: st.salvo }));
+    trocar(p, htmlConfiguracoes({ config: st.config, inicio: st.inicio, salvo: st.salvo, instalando: !!instalando }));
     return sincronizarEscolhas(p);
   }
   if (st.falha) return trocar(p, htmlFalhaCarga(st.falha));

@@ -1,4 +1,4 @@
-import { novaGravacao, faltandoNaNova, rodada, marcarRespondida, respostasCompletas, htmlPerguntas } from "../ui/dialogos.js";
+import { novaGravacao, faltandoNaNova, proximaRodada, marcarRespondida, respostasCompletas, htmlPerguntas } from "../ui/dialogos.js";
 import assert from "node:assert/strict";
 
 // nova gravação nos três modos: o que não vale para o modo vai como null
@@ -19,13 +19,13 @@ assert.deepEqual(faltandoNaNova(novaGravacao("editar", { titulo: "", alvo: "", e
 assert.deepEqual(faltandoNaNova(novaGravacao("editar", { titulo: "a", alvo: "b", escopo: "parte", o_que_mudou: " " })), ["o_que_mudou"]);
 
 // rodadas por sessão: começa em 1, reabrir sem responder não conta, responder ou pular conta
-assert.equal(rodada("s1"), 1);
-assert.equal(rodada("s1"), 1, "reabrir depois de Cancelar");
+assert.equal(proximaRodada("s1"), 1);
+assert.equal(proximaRodada("s1"), 1, "reabrir depois de Cancelar");
 marcarRespondida("s1");
-assert.equal(rodada("s1"), 2);
-assert.equal(rodada("s2"), 1, "cada sessão conta a sua");
+assert.equal(proximaRodada("s1"), 2);
+assert.equal(proximaRodada("s2"), 1, "cada sessão conta a sua");
 marcarRespondida("s1");
-assert.equal(rodada("s1"), 3);
+assert.equal(proximaRodada("s1"), 3);
 
 // resposta: opção marcada ou texto livre
 assert.ok(respostasCompletas([{ id: "a", escolhas: ["x"], outro: null }, { id: "b", escolhas: [], outro: "livre" }]));

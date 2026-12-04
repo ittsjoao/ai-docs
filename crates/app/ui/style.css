@@ -12,6 +12,7 @@
   --vivo: #d08a00;
   --vivo-texto: #8a5a00;
   --erro: #9b2c1a;
+  --erro-forte: #7c2214;
   --erro-fundo: #fbeae5;
   --no-trilho: #e9f1ec;
   --no-trilho-2: #b9d0c6;
@@ -58,7 +59,7 @@ button:disabled { cursor: not-allowed; }
 .btn.sec[aria-disabled="true"] { background: var(--papel); }
 .btn[aria-disabled="true"]:active { transform: none; }
 .btn.perigo { background: var(--erro); color: #fff; }
-.btn.perigo:hover { background: #7c2214; }
+.btn.perigo:hover:not(:disabled) { background: var(--erro-forte); }
 .btn.icone { padding: 7px 8px; }
 
 /* ---------- trilho ---------- */
