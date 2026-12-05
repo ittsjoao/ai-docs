@@ -8,7 +8,7 @@ export interface Assistente {
   /** Resultado da última conferência; `null` antes da primeira. */
   passos: Passo[] | null;
   conferindo: boolean;
-  /** Clicou em "Entrar" neste passo: mostra o que fazer na janela que abriu. */
+  /** Clicou em "Entrar" neste passo e o passo seguiu em falta: o login direto caiu no console. */
   entrou: PassoId | null;
   /** Falha do último clique (`id` do passo) ou da conferência (`id` nulo). */
   erro: { id: PassoId | null; mensagem: string } | null;
@@ -35,8 +35,14 @@ const NOME: Record<PassoId, string> = {
 };
 
 const BOTAO: Record<AcaoPasso, string> = { instalar: "Instalar", conectar: "Conectar", entrar: "Entrar" };
-const RODANDO: Record<AcaoPasso, string> = { instalar: "Instalando…", conectar: "Conectando…", entrar: "Abrindo a janela…" };
+const RODANDO: Record<AcaoPasso, string> = { instalar: "Instalando…", conectar: "Conectando…", entrar: "Abrindo o navegador… entre com seu usuário e volte aqui." };
 
+const NAVEGADOR: Partial<Record<PassoId, string>> = {
+  wiki: "O navegador vai abrir na página de login da Auster. Entre com seu usuário e autorize; o Pops confere sozinho quando você terminar.",
+  claude: "O navegador vai abrir na página de login do Claude. Entre na sua conta; o Pops confere sozinho quando você terminar.",
+};
+
+/** O login direto não funcionou e abriu o console do Claude. */
 const COMO_ENTRAR: Partial<Record<PassoId, string>> = {
   wiki: "Na janela que abriu, digite /mcp, escolha Wiki_Auster e autentique no navegador. Depois feche a janela e clique em Conferir de novo.",
   claude: "Na janela que abriu, faça login na sua conta. Depois feche a janela e clique em Conferir de novo.",
@@ -64,6 +70,7 @@ function htmlPasso(a: Assistente, x: Execucao | null, id: PassoId, n: number): s
         break;
       case "falta":
         texto = p.detalhe;
+        if (rodando === "entrar" && NAVEGADOR[id]) extra.push(`<p class="passo-nota como">${NAVEGADOR[id]}</p>`);
         acao = rodando
           ? `<span class="selo vivo">${RODANDO[rodando]}</span>`
           : `<button type="button" class="btn ${p.acao === "entrar" ? "sec" : "pri"}" data-acao="passo" data-passo="${id}"${travado}>${BOTAO[p.acao]}</button>`;

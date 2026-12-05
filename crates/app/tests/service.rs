@@ -1043,7 +1043,7 @@ fn executar_passo_reconfere() {
 }
 
 #[test]
-fn executar_passo_entrar_abre_o_login() {
+fn entrar_reconfere_o_passo() {
     let (app, _rx) = app("executar-login");
     app.deps().passos.lock().unwrap().insert(
         PassoId::Claude,
@@ -1053,11 +1053,31 @@ fn executar_passo_entrar_abre_o_login() {
         },
     );
     let passos = app.executar_passo(PassoId::Claude).unwrap();
-    assert_eq!(*app.deps().logins.lock().unwrap(), 1);
+    assert_eq!(*app.deps().logins.lock().unwrap(), [PassoId::Claude]);
     assert!(app.deps().instalados.lock().unwrap().is_empty());
     assert!(passos
         .iter()
         .all(|p| matches!(p.estado, EstadoPasso::Ok { .. })));
+}
+
+#[test]
+fn entrar_recebe_o_passo_clicado() {
+    let (app, _rx) = app("entrar-wiki");
+    // um passo em falta bloqueia os seguintes: cada login numa vez
+    for p in [PassoId::Claude, PassoId::Wiki] {
+        app.deps().passos.lock().unwrap().insert(
+            p,
+            EstadoPasso::Falta {
+                detalhe: "x".into(),
+                acao: AcaoPasso::Entrar,
+            },
+        );
+        app.executar_passo(p).unwrap();
+    }
+    assert_eq!(
+        *app.deps().logins.lock().unwrap(),
+        [PassoId::Claude, PassoId::Wiki]
+    );
 }
 
 #[test]

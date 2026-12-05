@@ -22,6 +22,8 @@ use screenmanual_store::{FsStore, ImageCrops};
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 /// Limite de cada conferência da configuração inicial (`claude mcp get` sem VPN demora).
 const CONFERIR: Duration = Duration::from_secs(20);
+/// Tempo para a pessoa entrar no navegador (`claude mcp login`, `claude auth login`).
+const ENTRAR: Duration = Duration::from_secs(5 * 60);
 /// Limite de uma instalação (winget, instalador do Claude).
 const INSTALAR: Duration = Duration::from_secs(15 * 60);
 /// A IA não abre sem o Claude: a UI reabre a configuração inicial.
@@ -405,8 +407,24 @@ impl Deps for RealDeps {
             PassoId::Libreoffice => winget("TheDocumentFoundation.LibreOffice"),
         }
     }
-    fn abrir_login(&self) -> Result<()> {
+    fn entrar(&self, p: PassoId) -> Result<()> {
         let exe = self.claude_exe().ok_or_else(|| anyhow!(SEM_CLAUDE))?;
+        let args: &[&str] = match p {
+            PassoId::Wiki => &["mcp", "login", MCP_NOME],
+            PassoId::Claude => &["auth", "login"],
+            outro => bail!("{outro:?} não tem login"),
+        };
+        match rodar(Command::new(&exe).args(args), ENTRAR) {
+            Ok(o) if o.code == 0 => return Ok(()),
+            Ok(o) => eprintln!(
+                "claude {} saiu com {}: {}",
+                args.join(" "),
+                o.code,
+                o.stdout.trim()
+            ),
+            Err(e) => eprintln!("claude {} falhou: {e:#}", args.join(" ")),
+        }
+        // sem o login direto: o console do `claude` de antes, e a UI mostra as instruções dele
         Command::new("cmd")
             .arg("/k")
             .arg(exe)

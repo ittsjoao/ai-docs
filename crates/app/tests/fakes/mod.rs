@@ -42,7 +42,7 @@ pub struct FakeDeps {
     /// Passos que `instalar` recebeu, em ordem.
     pub instalados: Mutex<Vec<PassoId>>,
     /// Quantas vezes o console de login foi aberto.
-    pub logins: Mutex<usize>,
+    pub logins: Mutex<Vec<PassoId>>,
     /// Quantos passos foram conferidos.
     pub conferidos: Mutex<usize>,
 }
@@ -133,8 +133,8 @@ impl Deps for FakeDeps {
         self.passos.lock().unwrap().remove(&p);
         Ok(())
     }
-    fn abrir_login(&self) -> Result<()> {
-        *self.logins.lock().unwrap() += 1;
+    fn entrar(&self, p: PassoId) -> Result<()> {
+        self.logins.lock().unwrap().push(p);
         self.passos.lock().unwrap().retain(|_, e| {
             !matches!(
                 e,

@@ -171,10 +171,10 @@ pub fn abrir_pasta(app: AppHandle, st: St<'_>, id: String) -> Result<(), ApiErro
         .map_err(falha)
 }
 
-/// Abre um console visível com `claude` para o operador fazer login (spec §7.2).
+/// Abre o login do Claude no navegador (spec §7.2); bloqueia até a pessoa terminar.
 #[tauri::command]
-pub fn fazer_login(st: St<'_>) -> Result<(), ApiError> {
-    st.deps().abrir_login().map_err(falha)
+pub async fn fazer_login(st: St<'_>) -> Result<(), ApiError> {
+    bloq(&st, |a| a.deps().entrar(PassoId::Claude).map_err(falha)).await
 }
 
 #[tauri::command]

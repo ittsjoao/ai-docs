@@ -48,8 +48,8 @@ pub trait Deps: Send + Sync + 'static {
     fn conferir(&self, p: PassoId) -> EstadoPasso;
     /// Instala ou conecta o que falta no passo (só a pedido da pessoa).
     fn instalar(&self, p: PassoId) -> anyhow::Result<()>;
-    /// Abre o console do Claude para a pessoa entrar na conta.
-    fn abrir_login(&self) -> anyhow::Result<()>;
+    /// Abre o navegador no login do passo (`Wiki` ou `Claude`) e espera a pessoa terminar.
+    fn entrar(&self, p: PassoId) -> anyhow::Result<()>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -395,7 +395,7 @@ impl<D: Deps> App<D> {
             Some(EstadoPasso::Falta {
                 acao: AcaoPasso::Entrar,
                 ..
-            }) => self.deps.abrir_login(),
+            }) => self.deps.entrar(p),
             Some(EstadoPasso::Bloqueado) => {
                 return Err(ApiError::new(
                     "configuracao",
