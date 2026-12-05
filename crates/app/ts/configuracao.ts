@@ -8,7 +8,7 @@ export interface Assistente {
   /** Resultado da última conferência; `null` antes da primeira. */
   passos: Passo[] | null;
   conferindo: boolean;
-  /** Clicou em "Entrar" neste passo e o passo seguiu em falta: o login direto caiu no console. */
+  /** Clicou em "Entrar" neste passo e o passo seguiu em falta: o login não terminou. */
   entrou: PassoId | null;
   /** Falha do último clique (`id` do passo) ou da conferência (`id` nulo). */
   erro: { id: PassoId | null; mensagem: string } | null;
@@ -35,18 +35,15 @@ const NOME: Record<PassoId, string> = {
 };
 
 const BOTAO: Record<AcaoPasso, string> = { instalar: "Instalar", conectar: "Conectar", entrar: "Entrar" };
-const RODANDO: Record<AcaoPasso, string> = { instalar: "Instalando…", conectar: "Conectando…", entrar: "Abrindo o navegador… entre com seu usuário e volte aqui." };
+const RODANDO: Record<AcaoPasso, string> = { instalar: "Instalando…", conectar: "Conectando…", entrar: "Abrindo o navegador… entre com seu usuário e volte aqui. Uma janelinha preta fica aberta enquanto isso; ela fecha sozinha." };
 
 const NAVEGADOR: Partial<Record<PassoId, string>> = {
   wiki: "O navegador vai abrir na página de login da Auster. Entre com seu usuário e autorize; o Pops confere sozinho quando você terminar.",
   claude: "O navegador vai abrir na página de login do Claude. Entre na sua conta; o Pops confere sozinho quando você terminar.",
 };
 
-/** O login direto não funcionou e abriu o console do Claude. */
-const COMO_ENTRAR: Partial<Record<PassoId, string>> = {
-  wiki: "Na janela que abriu, digite /mcp, escolha Wiki_Auster e autentique no navegador. Depois feche a janela e clique em Conferir de novo.",
-  claude: "Na janela que abriu, faça login na sua conta. Depois feche a janela e clique em Conferir de novo.",
-};
+/** O login terminou e o passo continua em falta. */
+const LOGIN_FALHOU = "Não deu para concluir o login. Clique em Entrar de novo; se o navegador não abrir, copie o endereço que aparece na janelinha.";
 
 /** Python e LibreOffice instalam pelo winget, que pede o UAC. */
 const PEDE_ADMIN: PassoId[] = ["python", "libreoffice"];
@@ -77,8 +74,8 @@ function htmlPasso(a: Assistente, x: Execucao | null, id: PassoId, n: number): s
         if (p.acao === "instalar" && PEDE_ADMIN.includes(id)) {
           extra.push(`<p class="passo-nota">${icone("circle-alert")}<span>O Windows vai pedir confirmação de administrador; é só aceitar.</span></p>`);
         }
-        if (p.acao === "entrar" && a.entrou === id && COMO_ENTRAR[id]) {
-          extra.push(`<p class="passo-nota como">${COMO_ENTRAR[id]}</p>`);
+        if (p.acao === "entrar" && a.entrou === id) {
+          extra.push(`<p class="passo-nota como">${LOGIN_FALHOU}</p>`);
         }
         break;
       case "bloqueado":

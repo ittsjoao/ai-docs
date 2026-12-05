@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::process::Command;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
 use screenmanual_agent::{
@@ -414,26 +414,41 @@ impl Deps for RealDeps {
             PassoId::Claude => &["auth", "login"],
             outro => bail!("{outro:?} não tem login"),
         };
-        match rodar(Command::new(&exe).args(args), ENTRAR) {
-            Ok(o) if o.code == 0 => return Ok(()),
-            Ok(o) => eprintln!(
-                "claude {} saiu com {}: {}",
-                args.join(" "),
-                o.code,
-                o.stdout.trim()
-            ),
-            Err(e) => eprintln!("claude {} falhou: {e:#}", args.join(" ")),
-        }
-        // sem o login direto: o console do `claude` de antes, e a UI mostra as instruções dele
-        Command::new("cmd")
-            .arg("/k")
-            .arg(exe)
+        // console visível: o login precisa de um terminal de verdade; a CLI abre o navegador sozinha
+        // e espera o retorno em localhost
+        let mut filho = Command::new(&exe)
+            .args(args)
             .creation_flags(CREATE_NEW_CONSOLE)
             .spawn()
             .map_err(|e| {
                 eprintln!("console do login não abriu: {e}");
                 anyhow!("Não consegui abrir a janela de login. Tente de novo.")
             })?;
+        let fim = Instant::now() + ENTRAR;
+        loop {
+            match filho.try_wait() {
+                Ok(Some(s)) => {
+                    if !s.success() {
+                        eprintln!("claude {} saiu com {s}", args.join(" "));
+                    }
+                    break;
+                }
+                Ok(None) if Instant::now() < fim => std::thread::sleep(Duration::from_millis(200)),
+                // limite ou erro ao esperar: fecha a janela; a reconferência decide o passo
+                r => {
+                    if let Err(e) = r {
+                        eprintln!("esperar o login falhou: {e}");
+                    }
+                    let _ = Command::new("taskkill")
+                        .args(["/PID", &filho.id().to_string(), "/T", "/F"])
+                        .creation_flags(0x0800_0000)
+                        .status();
+                    let _ = filho.kill();
+                    let _ = filho.wait();
+                    break;
+                }
+            }
+        }
         Ok(())
     }
 }

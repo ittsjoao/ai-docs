@@ -51,23 +51,24 @@ a.erro = { id: "python", mensagem: "Não consegui instalar." };
 assert.match(htmlAssistente(a), /role="alert">Não consegui instalar\./);
 a.erro = null;
 
-// "Entrar": rodando, o navegador; se o passo seguir em falta depois, as instruções do console
+// "Entrar": rodando, o navegador e a janelinha; se o passo seguir em falta depois, a frase de tentar de novo
 const w = novoAssistente(false);
 w.passos = passos(ok("claude"), ok("skill"), { id: "wiki", estado: "falta", detalhe: "Falta entrar", acao: "entrar" },
   { id: "python", estado: "bloqueado" }, { id: "libreoffice", estado: "bloqueado" });
+const FALHOU = /Não deu para concluir o login\. Clique em Entrar de novo; se o navegador não abrir, copie o endereço que aparece na janelinha\./;
 assert.match(htmlAssistente(w), /data-passo="wiki"[^>]*>Entrar</);
-assert.doesNotMatch(htmlAssistente(w), /Na janela que abriu/);
-const entrando = { id: "wiki", acao: "entrar" };
-const rodandoWiki = htmlAssistente(w, entrando);
-assert.match(rodandoWiki, /Abrindo o navegador… entre com seu usuário e volte aqui\./);
-assert.match(rodandoWiki, /O navegador vai abrir na página de login da Auster\. Entre com seu usuário e autorize; o Pops confere sozinho quando você terminar\./);
-assert.doesNotMatch(rodandoWiki, /Na janela que abriu/);
+assert.doesNotMatch(htmlAssistente(w), FALHOU);
+const rodandoWiki = htmlAssistente(w, { id: "wiki", acao: "entrar" });
+assert.match(rodandoWiki, /Abrindo o navegador… entre com seu usuário e volte aqui\. Uma janelinha preta fica aberta enquanto isso; ela fecha sozinha\./);
+assert.match(rodandoWiki, /O navegador vai abrir na página de login da Auster\./);
+assert.doesNotMatch(rodandoWiki, FALHOU);
 w.entrou = "wiki";
-assert.match(htmlAssistente(w), /Na janela que abriu, digite \/mcp, escolha Wiki_Auster e autentique no navegador\. Depois feche a janela e clique em Conferir de novo\./);
+assert.match(htmlAssistente(w), FALHOU);
+assert.doesNotMatch(htmlAssistente(w), /\/mcp/);
 w.passos[0] = { id: "claude", estado: "falta", detalhe: "Falta entrar na sua conta", acao: "entrar" };
 w.entrou = "claude";
-assert.match(htmlAssistente(w, { id: "claude", acao: "entrar" }), /O navegador vai abrir na página de login do Claude\. Entre na sua conta; o Pops confere sozinho quando você terminar\./);
-assert.match(htmlAssistente(w), /Na janela que abriu, faça login na sua conta\. Depois feche a janela e clique em Conferir de novo\./);
+assert.match(htmlAssistente(w, { id: "claude", acao: "entrar" }), /O navegador vai abrir na página de login do Claude\./);
+assert.match(htmlAssistente(w), FALHOU);
 
 // tudo ok: "Começar a usar"
 const t = novoAssistente(false);
