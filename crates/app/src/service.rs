@@ -164,6 +164,27 @@ impl ApiError {
     }
 }
 
+/// Config vinda da UI: atalho inválido é recusado com a frase do atalho, nunca trocado em silêncio.
+pub fn config_da_ui(valor: serde_json::Value) -> Result<AppConfig, ApiError> {
+    let texto = |k: &str| {
+        valor
+            .pointer(&format!("/captura/atalhos/{k}"))
+            .and_then(|v| v.as_str())
+            .map(str::to_owned)
+    };
+    for k in ["pausar", "marcar"] {
+        if let Some(t) = texto(k) {
+            screenmanual_core::domain::Atalho::parse(&t).map_err(|m| ApiError::new("outro", m))?;
+        }
+    }
+    serde_json::from_value(valor).map_err(|_| {
+        ApiError::new(
+            "outro",
+            "Não consegui salvar: as configurações estão incompletas.",
+        )
+    })
+}
+
 /// O id vira nome de pasta (`FsStore::dir`): exatamente um componente normal, sem `..`, barras
 /// nem prefixos como `C:`.
 pub fn validar_id(id: &str) -> Result<(), ApiError> {

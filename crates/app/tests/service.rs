@@ -1071,12 +1071,28 @@ fn salvar_config_com_atalho_invalido_e_recusado() {
     // nada foi gravado
     assert_eq!(app.config().unwrap(), AppConfig::default());
 
-    cfg.captura.atalhos.marcar = Atalho::parse("Alt+K").unwrap();
+    cfg.captura.atalhos.marcar = Atalho::parse("Ctrl+Alt+K").unwrap();
     app.salvar_config(&cfg).unwrap();
     assert_eq!(
         app.config().unwrap().captura.atalhos.marcar.to_string(),
-        "Alt+K"
+        "Ctrl+Alt+K"
     );
+}
+
+#[test]
+fn config_da_ui_recusa_atalho_ruim_em_vez_de_trocar() {
+    let json = |p: &str| {
+        serde_json::to_value(AppConfig::default()).map(|mut v| {
+            v["captura"]["atalhos"]["pausar"] = p.into();
+            v
+        })
+    };
+    let e = config_da_ui(json("Ctrl+K").unwrap()).unwrap_err();
+    assert_eq!(e.mensagem, "Use Ctrl+Alt e uma letra ou número.");
+    let e = config_da_ui(json("Ctrl+Alt+Q").unwrap()).unwrap_err();
+    assert!(e.mensagem.starts_with("Esse atalho já digita um caractere"));
+    let ok = config_da_ui(json("Ctrl+Alt+K").unwrap()).unwrap();
+    assert_eq!(ok.captura.atalhos.pausar.to_string(), "Ctrl+Alt+K");
 }
 
 #[test]
@@ -1084,7 +1100,7 @@ fn salvar_atalhos_durante_a_gravacao_e_recusado() {
     let (app, _rx) = app("atalho-gravando");
     app.gravar(&nova("Emitir NFS-e"), QUANDO).unwrap();
     let mut cfg = app.config().unwrap();
-    cfg.captura.atalhos.marcar = Atalho::parse("Alt+K").unwrap();
+    cfg.captura.atalhos.marcar = Atalho::parse("Ctrl+Alt+K").unwrap();
     let e = app.salvar_config(&cfg).unwrap_err();
     assert_eq!(e.kind, "ocupado");
     assert_eq!(e.mensagem, "Pare a gravação antes de trocar os atalhos.");
@@ -1097,6 +1113,6 @@ fn salvar_atalhos_durante_a_gravacao_e_recusado() {
     assert_eq!(app.config().unwrap().modelo_claude, "opus");
 
     app.parar().unwrap();
-    cfg.captura.atalhos.marcar = Atalho::parse("Alt+K").unwrap();
+    cfg.captura.atalhos.marcar = Atalho::parse("Ctrl+Alt+K").unwrap();
     app.salvar_config(&cfg).unwrap();
 }

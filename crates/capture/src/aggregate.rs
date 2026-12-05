@@ -809,13 +809,13 @@ mod tests {
     fn atalho_proprio_configurado_nao_entra_no_log() {
         let mut cfg = CaptureConfig::default();
         cfg.atalhos.pausar = Atalho::parse("Ctrl+Alt+K").unwrap();
-        cfg.atalhos.marcar = Atalho::parse("Alt+J").unwrap();
+        cfg.atalhos.marcar = Atalho::parse("Ctrl+Alt+J").unwrap();
         let mut a = agg_com(cfg);
         a.start();
         mapear(&mut a, &[(0x50, "p"), (0x4D, "m")]);
         assert!(key(&mut a, 100, 0x4B, true, true).is_empty()); // Ctrl+Alt+K
-        assert!(key(&mut a, 200, 0x4A, false, true).is_empty()); // Alt+J, só Alt
-                                                                 // Alt+K e Ctrl+K não são o atalho: seguem como atalhos comuns
+        assert!(key(&mut a, 200, 0x4A, true, true).is_empty()); // Ctrl+Alt+J
+        // Alt+K não é o atalho: segue como atalho comum
         assert_eq!(
             key(&mut a, 300, 0x4B, false, true),
             vec![Event::Key {

@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
-use screenmanual_core::domain::{BuildConfig, CaptureConfig};
+use screenmanual_core::domain::{Atalhos, BuildConfig, CaptureConfig};
 use serde::{Deserialize, Serialize};
 
 /// Onde o app guarda seus dados. Pastas novas: as sessões do screenManual ficam onde estão.
@@ -70,11 +70,29 @@ impl AppConfig {
     /// Arquivo ausente = configuração padrão (1º uso).
     pub fn load(path: &Path) -> Result<Self> {
         match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes)
+            Ok(bytes) => Self::ler(&bytes)
                 .with_context(|| format!("config.json inválido em {}", path.display())),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("falha ao ler {}", path.display())),
         }
+    }
+
+    /// Lê o config.json do disco perdoando só os atalhos: par inválido (escrito à mão ou de uma
+    /// versão antiga) vira o padrão em vez de derrubar a config inteira.
+    fn ler(bytes: &[u8]) -> Result<Self> {
+        let mut v: serde_json::Value = serde_json::from_slice(bytes)?;
+        if let Some(captura) = v.get_mut("captura").and_then(|c| c.as_object_mut()) {
+            if let Some(at) = captura.get("atalhos") {
+                let campo = |k: &str| at.get(k).and_then(|x| x.as_str());
+                let padrao = Atalhos::default();
+                let ok = Atalhos::ou_padrao(
+                    campo("pausar").unwrap_or(&padrao.pausar.to_string()),
+                    campo("marcar").unwrap_or(&padrao.marcar.to_string()),
+                );
+                captura.insert("atalhos".into(), serde_json::to_value(ok)?);
+            }
+        }
+        Ok(serde_json::from_value(v)?)
     }
 
     pub fn save(&self, path: &Path) -> Result<()> {
@@ -134,6 +152,31 @@ mod tests {
             .unwrap_err()
             .to_string()
             .contains("config.json inválido"));
+    }
+
+    #[test]
+    fn config_com_atalho_ruim_volta_ao_padrao_so_na_leitura() {
+        let path = temp("atalho").join("config.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let le = |j: &str| {
+            std::fs::write(&path, j).unwrap();
+            AppConfig::load(&path).unwrap().captura.atalhos
+        };
+        let padrao = Atalhos::default();
+        assert_eq!(le(r#"{"captura":{"atalhos":{"pausar":"P"}}}"#), padrao);
+        assert_eq!(
+            le(r#"{"captura":{"atalhos":{"pausar":"Alt+K","marcar":"Alt+K"}}}"#),
+            padrao
+        );
+        let a = le(r#"{"captura":{"atalhos":{"pausar":"Ctrl+Alt+K","marcar":"x"}}}"#);
+        assert_eq!(
+            (a.pausar.to_string(), a.marcar),
+            ("Ctrl+Alt+K".into(), padrao.marcar)
+        );
+        // o caminho estrito (IPC) recusa o mesmo conteúdo
+        assert!(
+            serde_json::from_str::<AppConfig>(r#"{"captura":{"atalhos":{"pausar":"P"}}}"#).is_err()
+        );
     }
 
     #[test]

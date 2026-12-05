@@ -11,6 +11,8 @@ pub const TIPO_PRINTS: &str = "prints";
 pub struct Pergunta {
     pub id: String,
     pub pergunta: String,
+    /// Ausente nas perguntas de prints, que trazem as opções em `passos`.
+    #[serde(default)]
     pub opcoes: Vec<String>,
     #[serde(default)]
     pub multipla: bool,
@@ -247,6 +249,15 @@ mod tests {
         p(&format!(
             r#"{{"perguntas":[{{"id":"prints","tipo":"prints","pergunta":"?","opcoes":[],"passos":[{passos}]}}]}}"#
         ))
+    }
+
+    #[test]
+    fn pergunta_de_prints_sem_opcoes_e_lida() {
+        let q = p(
+            r#"{"perguntas":[{"id":"prints","tipo":"prints","pergunta":"?","passos":[{"n":1,"texto":"a","opcoes":["crops/a.png"]}]}]}"#,
+        );
+        assert!(q.perguntas[0].opcoes.is_empty());
+        assert_eq!(q.validar(), Ok(()));
     }
 
     #[test]

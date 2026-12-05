@@ -18,6 +18,9 @@ use tauri_plugin_notification::NotificationExt;
 /// Atalhos de gravação registrados?
 static ATALHOS: AtomicBool = AtomicBool::new(false);
 
+/// Par efetivamente registrado no sistema; é este que se desregistra ao parar.
+static REGISTRADOS: Mutex<Option<Atalhos>> = Mutex::new(None);
+
 pub type AppState = Arc<App<real::RealDeps>>;
 
 /// Atalhos da config em uso; o handler global compara com estes.
@@ -61,6 +64,7 @@ pub fn trocar_atalhos(novos: Atalhos) {
 /// Registra os atalhos da gravação; o que outro programa já ocupa vira aviso na UI.
 fn registrar_atalhos(app: &AppHandle) {
     let a = atuais();
+    *REGISTRADOS.lock().unwrap() = Some(a);
     let atalhos = app.global_shortcut();
     let falhas: Vec<String> = [a.pausar, a.marcar]
         .into_iter()
@@ -131,7 +135,9 @@ fn ao_evento(app: &AppHandle, ev: Evento) {
             // preso, e `unregister_all` segura esse lock esperando a thread principal.
             if *estado == EstadoGravacao::Parado {
                 if ATALHOS.swap(false, Ordering::SeqCst) {
-                    let _ = atalhos.unregister_multiple(registrados(&atuais()));
+                    if let Some(a) = REGISTRADOS.lock().unwrap().take() {
+                        let _ = atalhos.unregister_multiple(registrados(&a));
+                    }
                 }
                 mostrar(app);
             } else if !ATALHOS.swap(true, Ordering::SeqCst) {
