@@ -1,6 +1,7 @@
 // Registro da gravação (coluna da direita): uma linha zebrada por passo, hora à direita; o clique abre o print.
 import type { Candidato, Detalhe } from "./tipos.js";
 import { esc, hora, duracao, quando } from "./texto.js";
+import { icone } from "./icones.js";
 
 /** O que a pessoa fez, numa linha: ação e alvo em negrito, texto digitado por extenso. */
 function descricao(c: Candidato): string {
@@ -34,8 +35,14 @@ function semPassos(d: Detalhe): string {
   }
 }
 
-export function htmlRegistro(d: Detalhe | null, itens: Candidato[]): string {
-  const cab = (sub: string) => `<header class="cab"><h2 id="reg-titulo">Registro da gravação</h2><p>${sub}</p></header>`;
+/** Recolhido, o registro vira uma faixa estreita só com o botão que o reabre. */
+export function htmlRegistro(d: Detalhe | null, itens: Candidato[], recolhido = false): string {
+  if (recolhido) {
+    return `<button type="button" class="btn sec icone" data-acao="registro" aria-expanded="false" aria-label="Abrir registro" title="Abrir registro">${icone("panel-right-open")}</button>
+      <h2 id="reg-titulo" class="reg-vertical">Registro da gravação</h2>`;
+  }
+  const cab = (sub: string) => `<header class="cab"><div class="cab-topo"><h2 id="reg-titulo">Registro da gravação</h2>
+    <button type="button" class="btn sec icone" data-acao="registro" aria-expanded="true" aria-label="Recolher registro" title="Recolher registro">${icone("panel-right-close")}</button></div><p>${sub}</p></header>`;
   if (!d) return cab("O registro de cada gravação aparece aqui.");
   const gravado = quando(d.started_at);
   const topo = cab(gravado ? `Gravado em ${gravado} · base do texto ao lado` : "Base do texto ao lado");

@@ -4,19 +4,38 @@ import { icone, type NomeIcone } from "./icones.js";
 import { esc } from "./texto.js";
 import { ligarEscolhas, sincronizarEscolhas } from "./escolha.js";
 import {
-  abrirNova, lerNova, abrirPerguntas, lerRespostas, respostasCompletas, marcarRespondida, abrirAjuste, lerAjuste, perguntar, ligarDialogos,
+  abrirNova, lerNova, abrirPerguntas, lerRespostas, respostasCompletas, marcarRespondida, abrirAjuste, lerAjuste, perguntar, perguntarSaida, ligarDialogos,
   escolherPrint,
 } from "./dialogos.js";
 import { abrirEditor, carregarFiguras, comMudanca, ligarEditor, semMudanca, textoAjusteComPrints, textoAjustePrints, type ModoEditor } from "./editor-print.js";
 import {
-  atalhoDoTeclado, atalhosAlterados, atalhosSalvos, htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk,
-  DICA_CAPTURA, type ChaveAtalho, type Execucao,
+  atalhoDoTeclado, atalhosAlterados, atalhosSalvos, decidirSaida, htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk,
+  DICA_CAPTURA, ERRO_ATALHOS_IGUAIS, type RespostaSaida, type ChaveAtalho, type Execucao,
 } from "./configuracao.js";
 import { htmlLista } from "./lista.js";
-import { htmlPainel, htmlPrimeiroUso, htmlFalhaCarga } from "./painel.js";
+import { htmlPainel, htmlPrimeiroUso, htmlFalhaCarga, rotuloPop } from "./painel.js";
 import { htmlRegistro, abrirPrint, ligarPrint } from "./registro.js";
 
 const invoke = __TAURI__.core.invoke;
+
+const CHAVE_REGISTRO = "pops.registro-recolhido";
+
+/** O storage pode estar bloqueado: sem ele o registro começa aberto. */
+function lerRegistroRecolhido(): boolean {
+  try {
+    return localStorage.getItem(CHAVE_REGISTRO) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function guardarRegistroRecolhido(v: boolean): void {
+  try {
+    localStorage.setItem(CHAVE_REGISTRO, v ? "1" : "0");
+  } catch {
+    // sem storage: vale só até fechar o app
+  }
+}
 
 const st = {
   inicio: null as Inicio | null,
@@ -42,6 +61,8 @@ const st = {
   /** "Tentar de novo": a última ação disparada para cada sessão. */
   ultima: {} as Record<string, () => void>,
   menu: false,
+  /** O registro da gravação está recolhido numa faixa estreita. */
+  registroRecolhido: lerRegistroRecolhido(),
   /** Prints mudados no rascunho de cada sessão, com o texto do POP em que foram feitos. */
   prints: {} as Record<string, { texto: string; lista: MudancaPrint[] }>,
 };
@@ -275,6 +296,10 @@ function trocar(el: HTMLElement, html: string): void {
 function render(): void {
   const ass = st.tela === "assistente";
   document.body.classList.toggle("com-assistente", ass);
+  // com as Configurações abertas o registro some e o centro ocupa o lugar
+  document.body.classList.toggle("sem-registro", st.tela === "config");
+  document.body.classList.toggle("registro-recolhido", st.registroRecolhido);
+  $("#registro").classList.toggle("recolhido", st.registroRecolhido);
   const el = $("#assistente");
   const abriu = ass && el.hidden;
   el.hidden = !ass;
@@ -286,7 +311,7 @@ function render(): void {
   renderTrilho();
   renderFaixa();
   renderPainel();
-  trocar($("#registro"), htmlRegistro(st.tela === "sessao" ? st.det : null, st.tela === "sessao" ? st.registro : []));
+  trocar($("#registro"), htmlRegistro(st.tela === "sessao" ? st.det : null, st.tela === "sessao" ? st.registro : [], st.registroRecolhido));
 }
 
 function renderTrilho(): void {
@@ -414,6 +439,54 @@ function iniciarRascunho(): void {
   st.avisoAtalho = "";
 }
 
+/** Grava os atalhos escolhidos; devolve se salvou (com atalhos iguais ou erro do serviço, não). */
+async function salvarAtalhos(): Promise<boolean> {
+  if (!st.config || !st.atalhos) return false;
+  if (st.atalhos.pausar === st.atalhos.marcar) {
+    st.avisoAtalho = ERRO_ATALHOS_IGUAIS;
+    return false;
+  }
+  const cfg: Config = { ...st.config, captura: { ...st.config.captura, atalhos: st.atalhos } };
+  try {
+    await invoke("salvar_config", { cfg });
+    st.config = cfg;
+    st.avisoAtalho = "Atalhos salvos.";
+    return true;
+  } catch (e) {
+    st.avisoAtalho = mensagem(e);
+    return false;
+  }
+}
+
+/**
+ * Antes de sair das Configurações: com alteração não salva pergunta "Salvar alterações?".
+ * Devolve se pode seguir; Continuar editando (ou um Salvar que falhou) deixa a tela como está.
+ */
+async function podeSairDaConfig(): Promise<boolean> {
+  if (st.tela !== "config") return true;
+  let resposta: RespostaSaida | null = null;
+  for (;;) {
+    const saida = decidirSaida(configuracoesAlteradas(), resposta);
+    if (saida === "sair") return true;
+    if (saida === "ficar") return false;
+    if (saida === "salvar") {
+      if (await salvarAtalhos()) return true;
+      render();
+      return false;
+    }
+    st.capturando = null;
+    resposta = await perguntarSaida();
+  }
+}
+
+/** Fecha as Configurações e volta à sessão que estava aberta. */
+async function fecharConfig(): Promise<void> {
+  if (!(await podeSairDaConfig())) return;
+  st.tela = "sessao";
+  await carregar();
+  $<HTMLElement>(".ir-config")?.focus();
+}
+
 function cancelarCaptura(): void {
   if (!st.capturando) return;
   st.capturando = null;
@@ -471,9 +544,9 @@ function teclaMenu(e: KeyboardEvent): void {
   itens[proximo[e.key]].focus();
 }
 
-function abrirNovaGravacao(tipo: "criar" | "editar"): void {
+function abrirNovaGravacao(tipo: "criar" | "editar", alvo?: string): void {
   if (st.inicio?.gravacao !== "parado") return;
-  abrirNova(tipo);
+  abrirNova(tipo, alvo);
 }
 
 const ocupadoNoAssistente = (b: HTMLElement) => b.closest("#assistente") && b.getAttribute("aria-disabled") === "true";
@@ -489,7 +562,10 @@ document.addEventListener("click", async (ev) => {
     return tentar(() => invoke("abrir_link", { url: link.dataset.link }));
   }
   const sessao = alvo.closest<HTMLElement>("[data-sessao]");
-  if (sessao) return selecionar(sessao.dataset.sessao!);
+  if (sessao) {
+    if (!(await podeSairDaConfig())) return;
+    return selecionar(sessao.dataset.sessao!);
+  }
   const linha = alvo.closest<HTMLElement>("#registro [data-print]");
   if (linha && st.det) return abrirPrint(st.det.id, st.registro[Number(linha.dataset.print)]);
 
@@ -500,6 +576,11 @@ document.addEventListener("click", async (ev) => {
   switch (b.dataset.acao) {
     case "nova": return abrirNovaGravacao("criar");
     case "atualizar": return abrirNovaGravacao("editar");
+    case "atualizar-este": return d && abrirNovaGravacao("editar", rotuloPop(d));
+    case "registro":
+      st.registroRecolhido = !st.registroRecolhido;
+      guardarRegistroRecolhido(st.registroRecolhido);
+      return render();
     case "fechar-dialogo": b.closest("dialog")?.close(); return;
     case "pausar": return tentar(() => invoke("pausar"));
     // parar só volta quando a IA termina: a tela segue pelos eventos
@@ -581,6 +662,8 @@ document.addEventListener("click", async (ev) => {
       if (!(await perguntar("Descartar a skill personalizada e voltar à padrão?", "Restaurar padrão", true))) return;
       return tentar(() => invoke("restaurar_skill"));
     case "config":
+      // com a tela aberta, o mesmo botão fecha e volta à sessão
+      if (st.tela === "config") return fecharConfig();
       st.config = await invoke<Config>("config").catch((e) => { st.aviso = mensagem(e); return null; });
       st.salvo = "";
       iniciarRascunho();
@@ -594,20 +677,13 @@ document.addEventListener("click", async (ev) => {
       return render();
     }
     case "descartar-atalhos": iniciarRascunho(); return render();
-    case "salvar-atalhos": {
-      if (!st.config || !st.atalhos) return;
-      const cfg: Config = { ...st.config, captura: { ...st.config.captura, atalhos: st.atalhos } };
-      try {
-        await invoke("salvar_config", { cfg });
-        st.config = cfg;
-        st.avisoAtalho = "Atalhos salvos.";
-      } catch (e) {
-        st.avisoAtalho = mensagem(e);
-      }
+    case "salvar-atalhos":
+      await salvarAtalhos();
       return render();
-    }
-    case "voltar": st.tela = "sessao"; return carregar();
-    case "assistente": return abrirAssistente(true);
+    case "voltar": return fecharConfig();
+    case "assistente":
+      if (!(await podeSairDaConfig())) return;
+      return abrirAssistente(true);
     case "conferir": return void conferir();
     case "comecar":
       if (await conferir()) {

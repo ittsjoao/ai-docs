@@ -5,7 +5,7 @@
  * fee is hereby granted, provided that the above copyright notice and this permission notice appear
  * in all copies. THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES. */
 
-export type NomeIcone = "more-horizontal" | "chevron-down" | "settings" | "external-link" | "check" | "x" | "circle-alert" | "pause" | "square" | "play";
+export type NomeIcone = "more-horizontal" | "chevron-down" | "settings" | "external-link" | "check" | "x" | "circle-alert" | "pause" | "square" | "play" | "panel-right-close" | "panel-right-open";
 
 const SVG: Record<NomeIcone, string> = {
   "circle-alert": '<circle cx="12" cy="12" r="10" /><line x1="12" x2="12" y1="8" y2="12" /><line x1="12" x2="12.01" y1="16" y2="16" />',
@@ -17,6 +17,8 @@ const SVG: Record<NomeIcone, string> = {
   "x": '<path d="M18 6 6 18" /><path d="m6 6 12 12" />',
   "pause": '<rect x="14" y="4" width="4" height="16" rx="1" /><rect x="6" y="4" width="4" height="16" rx="1" />',
   "square": '<rect width="18" height="18" x="3" y="3" rx="2" />',
+  "panel-right-close": '<rect width="18" height="18" x="3" y="3" rx="2" /><path d="M15 3v18" /><path d="m8 9 3 3-3 3" />',
+  "panel-right-open": '<rect width="18" height="18" x="3" y="3" rx="2" /><path d="M15 3v18" /><path d="m10 15-3-3 3-3" />',
   "play": '<polygon points="6 3 20 12 6 21 6 3" />',
 };
 

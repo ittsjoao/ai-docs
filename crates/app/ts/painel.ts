@@ -41,6 +41,12 @@ const FASE_STATUS: Partial<Record<PopFase, Status>> = {
   rascunho: "draft", "edicao-pronta": "edit_ready", publicado: "published", aplicado: "published",
 };
 
+/** Como o POP se chama na wiki: `CÓD · Título`, ou só o título sem código. */
+export function rotuloPop(d: Detalhe): string {
+  const nome = d.pop?.titulo || d.title;
+  return d.codigo ? `${d.codigo} · ${nome}` : nome;
+}
+
 const btn = (acao: string, rotulo: string, classe: "pri" | "sec", extra = "") =>
   `<button type="button" class="btn ${classe}" data-acao="${acao}"${extra}>${rotulo}</button>`;
 
@@ -56,7 +62,7 @@ function htmlAcoes(c: ContextoPainel, travado: boolean): string {
   switch (base) {
     case "draft": acoes.push(btn("ajuste", "Pedir ajuste", "sec", ia), wiki, btn("publicar", "Aprovar e publicar", "pri", ia)); break;
     case "edit_ready": acoes.push(btn("ajuste", "Pedir ajuste", "sec", ia), btn("publicar", "Aplicar na wiki", "pri", ia)); break;
-    case "published": acoes.push(wiki); break;
+    case "published": acoes.push(wiki, btn("atualizar-este", "Atualizar este POP", "pri")); break;
     case "awaiting": acoes.push(btn("responder", "Responder às perguntas", "pri", ia)); break;
     case "ready": acoes.push(btn("gerar", "Gerar POP", "pri", ia)); break;
     case "stopped":

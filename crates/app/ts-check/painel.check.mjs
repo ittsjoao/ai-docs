@@ -1,4 +1,4 @@
-import { figuraEditavel, htmlMudancas, printsEditaveis, htmlPainel } from "../ui/painel.js";
+import { figuraEditavel, htmlMudancas, printsEditaveis, htmlPainel, rotuloPop } from "../ui/painel.js";
 import assert from "node:assert/strict";
 
 // barra de edição: só na primeira figura do passo; figura sem passo fica sem barra
@@ -49,5 +49,14 @@ assert.match(htmlPainel(ctx("draft")), /print-barra/);
 const publicado = htmlPainel(ctx("published", m));
 assert.doesNotMatch(publicado, /print-barra|class="mudancas"/);
 assert.match(publicado, /<figure class="print-pop" data-print="crops\/c1\.png" data-passo="1">/);
+
+// "Atualizar este POP" só em publicado (e em erro cuja última fase boa foi publicar)
+const comPop = (status, fase) => ({ ...det(status, fase), codigo: "TI-004", pop: { fase, titulo: "Criar usuário" } });
+const botao = (d) => htmlPainel({ det: d, texto: null, progresso: "", inicio: null, sessoes: [], podeRepetir: false, menuAberto: false, mudancas: [] });
+assert.match(botao(comPop("published", "publicado")), /data-acao="atualizar-este">Atualizar este POP</);
+assert.match(botao(comPop("error", "publicado")), /data-acao="atualizar-este"/);
+for (const s of ["draft", "edit_ready", "awaiting", "ready", "generating", "stopped"]) assert.doesNotMatch(botao(comPop(s, "rascunho")), /atualizar-este/, s);
+assert.equal(rotuloPop(comPop("published", "publicado")), "TI-004 · Criar usuário");
+assert.equal(rotuloPop(det("published")), "T", "sem código, só o título");
 
 console.log("painel ok");

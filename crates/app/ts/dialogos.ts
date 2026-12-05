@@ -1,6 +1,7 @@
 // Diálogos do POP: nova gravação, perguntas da IA, pedir ajuste e as confirmações.
 import type { Escopo, NovaGravacao, Pergunta, Perguntas, PopTipo } from "./tipos.js";
 import { esc } from "./texto.js";
+import type { RespostaSaida } from "./configuracao.js";
 import { abrirImagem, urlDoPrint } from "./registro.js";
 
 /** `imagem: null` = o passo fica sem print. */
@@ -60,11 +61,13 @@ function mostrarEscopo(dlg: HTMLElement): void {
   dlg.querySelector<HTMLElement>('[data-so="parte"]')!.hidden = !parte;
 }
 
-export function abrirNova(tipo: PopTipo): void {
+/** `alvo`: o POP já escolhido (atualizar a partir do publicado); o escopo começa em "O processo inteiro". */
+export function abrirNova(tipo: PopTipo, alvo?: string): void {
   const dlg = $<HTMLDialogElement>("#nova");
   if (dlg.open) return;
   dlg.dataset.tipo = tipo;
   limparFaltas(dlg.querySelector("form")!);
+  if (alvo) $<HTMLInputElement>("#nova-alvo").value = alvo;
   $("#nova-cab").textContent = tipo === "editar" ? "Atualizar um POP publicado" : "Gravar novo POP";
   dlg.querySelector<HTMLElement>('[data-so="editar"]')!.hidden = tipo !== "editar";
   mostrarEscopo(dlg);
@@ -304,6 +307,8 @@ export function perguntar(texto: string, acao: string, perigo = false): Promise<
   const sim = dlg.querySelector<HTMLButtonElement>('button[value="sim"]')!;
   sim.textContent = acao;
   sim.className = `btn ${perigo ? "perigo" : "pri"}`;
+  dlg.querySelector<HTMLButtonElement>('button[value="nao"]')!.textContent = "Cancelar";
+  dlg.querySelector<HTMLButtonElement>('button[value="meio"]')!.hidden = true;
   dlg.showModal();
   dlg.querySelector<HTMLButtonElement>('button[value="nao"]')!.focus();
   return new Promise((ok) => {
@@ -314,6 +319,31 @@ export function perguntar(texto: string, acao: string, perigo = false): Promise<
       ok(v === "sim");
     };
     dlg.oncancel = () => ok(false);
+  });
+}
+
+/** Alterações não salvas nas Configurações: Salvar, Descartar ou Continuar editando (Esc também continua). */
+export function perguntarSaida(): Promise<RespostaSaida> {
+  const dlg = $<HTMLDialogElement>("#pergunta");
+  $("#pergunta-texto").textContent = "Salvar alterações?";
+  const sim = dlg.querySelector<HTMLButtonElement>('button[value="sim"]')!;
+  const meio = dlg.querySelector<HTMLButtonElement>('button[value="meio"]')!;
+  const nao = dlg.querySelector<HTMLButtonElement>('button[value="nao"]')!;
+  sim.textContent = "Salvar";
+  sim.className = "btn pri";
+  meio.textContent = "Descartar";
+  meio.hidden = false;
+  nao.textContent = "Continuar editando";
+  dlg.showModal();
+  nao.focus();
+  return new Promise((ok) => {
+    dlg.onclick = (e) => {
+      const v = (e.target as HTMLElement).closest("button")?.value;
+      if (!v) return;
+      dlg.close();
+      ok(v === "sim" ? "salvar" : v === "meio" ? "descartar" : "continuar");
+    };
+    dlg.oncancel = () => ok("continuar");
   });
 }
 

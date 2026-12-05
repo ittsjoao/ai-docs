@@ -155,6 +155,23 @@ export const atalhosSalvos = (c: Config): Atalhos => ({ ...ATALHOS_PADRAO, ...c.
 export const atalhosAlterados = (salvos: Atalhos, rascunho: Atalhos): boolean =>
   salvos.pausar !== rascunho.pausar || salvos.marcar !== rascunho.marcar;
 
+export type RespostaSaida = "salvar" | "descartar" | "continuar";
+export type Saida = "sair" | "perguntar" | "ficar" | "salvar";
+
+/**
+ * Sair das Configurações (fechar, trocar de tela): sem alteração sai direto; com alteração pergunta,
+ * e a resposta decide: Continuar editando fica, Descartar sai sem salvar, Salvar salva antes de sair.
+ */
+export function decidirSaida(sujo: boolean, resposta: RespostaSaida | null): Saida {
+  if (!sujo) return "sair";
+  switch (resposta) {
+    case "continuar": return "ficar";
+    case "descartar": return "sair";
+    case "salvar": return "salvar";
+    default: return "perguntar";
+  }
+}
+
 export const ERRO_ATALHOS_IGUAIS = "Os dois atalhos precisam ser diferentes.";
 export const ATALHOS_GRAVANDO = "Pare a gravação antes de trocar os atalhos.";
 export const DICA_CAPTURA = "Aperte Ctrl e/ou Alt junto com uma letra ou número. Esc cancela.";

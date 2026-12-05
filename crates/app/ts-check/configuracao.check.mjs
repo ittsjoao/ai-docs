@@ -1,4 +1,5 @@
-import { atalhoDoTeclado, atalhosAlterados, atalhosSalvos, htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk } from "../ui/configuracao.js";
+import test from "node:test";
+import { decidirSaida, atalhoDoTeclado, atalhosAlterados, atalhosSalvos, htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk } from "../ui/configuracao.js";
 import assert from "node:assert/strict";
 
 const ok = (id) => ({ id, estado: "ok", detalhe: "Pronto" });
@@ -139,3 +140,12 @@ assert.equal(tecla("ControlLeft", true, false), null, "só modificador");
 assert.equal(tecla("Semicolon", true, true), null);
 
 console.log("configuração ok");
+
+// sair das Configurações: sujo pergunta; Continuar fica; Descartar sai sem salvar; Salvar salva
+test("config_sujo_pergunta_ao_sair", () => {
+  assert.equal(decidirSaida(false, null), "sair", "sem alteração sai direto");
+  assert.equal(decidirSaida(true, null), "perguntar");
+  assert.equal(decidirSaida(true, "continuar"), "ficar");
+  assert.equal(decidirSaida(true, "descartar"), "sair");
+  assert.equal(decidirSaida(true, "salvar"), "salvar");
+});
