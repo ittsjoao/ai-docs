@@ -156,6 +156,7 @@ export const atalhosAlterados = (salvos: Atalhos, rascunho: Atalhos): boolean =>
   salvos.pausar !== rascunho.pausar || salvos.marcar !== rascunho.marcar;
 
 export const ERRO_ATALHOS_IGUAIS = "Os dois atalhos precisam ser diferentes.";
+export const ATALHOS_GRAVANDO = "Pare a gravação antes de trocar os atalhos.";
 export const DICA_CAPTURA = "Aperte Ctrl e/ou Alt junto com uma letra ou número. Esc cancela.";
 
 /**
@@ -182,19 +183,19 @@ export interface ContextoConfig {
   avisoAtalho?: string;
 }
 
-function htmlAtalhos(salvos: Atalhos, a: Atalhos, capturando: ChaveAtalho | null, aviso: string): string {
+function htmlAtalhos(salvos: Atalhos, a: Atalhos, capturando: ChaveAtalho | null, aviso: string, gravando: boolean): string {
   const alterado = atalhosAlterados(salvos, a);
   const iguais = a.pausar === a.marcar;
-  const frase = capturando ? DICA_CAPTURA : iguais ? ERRO_ATALHOS_IGUAIS : aviso;
+  const frase = gravando ? ATALHOS_GRAVANDO : capturando ? DICA_CAPTURA : iguais ? ERRO_ATALHOS_IGUAIS : aviso;
   const linhas = (Object.keys(ROTULO_ATALHO) as ChaveAtalho[]).map((k) => {
     const em = capturando === k;
     return `<div><dt>${em ? `<kbd class="captura">Aperte…</kbd>` : `<kbd>${esc(a[k])}</kbd>`}</dt>
       <dd>${ROTULO_ATALHO[k].dica}</dd>
-      <button type="button" class="btn sec" data-acao="trocar-atalho" data-atalho="${k}" aria-label="Trocar o atalho de ${ROTULO_ATALHO[k].nome.toLowerCase()}"${em ? ` aria-pressed="true"` : ""}>${em ? "Cancelar" : "Trocar"}</button></div>`;
+      <button type="button" class="btn sec" data-acao="trocar-atalho" data-atalho="${k}" aria-label="Trocar o atalho de ${ROTULO_ATALHO[k].nome.toLowerCase()}"${em ? ` aria-pressed="true"` : ""}${gravando ? " disabled" : ""}>${em ? "Cancelar" : "Trocar"}</button></div>`;
   }).join("");
   return `<dl class="atalhos">${linhas}</dl>
     <p class="dica atalho-aviso${iguais && !capturando ? " falhou" : ""}" role="status">${esc(frase)}</p>
-    ${alterado ? `<div class="botoes"><button type="button" class="btn pri" data-acao="salvar-atalhos"${iguais || capturando ? " disabled" : ""}>Salvar atalhos</button><button type="button" class="btn sec" data-acao="descartar-atalhos">Descartar</button></div>` : ""}`;
+    ${alterado ? `<div class="botoes"><button type="button" class="btn pri" data-acao="salvar-atalhos"${iguais || capturando || gravando ? " disabled" : ""}>Salvar atalhos</button><button type="button" class="btn sec" data-acao="descartar-atalhos">Descartar</button></div>` : ""}`;
 }
 
 export function htmlConfiguracoes({ config: c, inicio: i, salvo, instalando, atalhos, capturando = null, avisoAtalho = "" }: ContextoConfig): string {
@@ -224,7 +225,7 @@ export function htmlConfiguracoes({ config: c, inicio: i, salvo, instalando, ata
     </section>
     <section class="ajuste">
       <p>Atalhos<span class="dica">Valem em qualquer programa enquanto você grava.</span></p>
-      <div>${htmlAtalhos(atalhosSalvos(c), atalhos ?? atalhosSalvos(c), capturando, avisoAtalho)}</div>
+      <div>${htmlAtalhos(atalhosSalvos(c), atalhos ?? atalhosSalvos(c), capturando, avisoAtalho, gravando)}</div>
     </section>
     <div class="botoes"><button type="button" class="btn sec" data-acao="voltar">Voltar</button></div>
   </div>`;

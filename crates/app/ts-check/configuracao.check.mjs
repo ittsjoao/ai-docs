@@ -122,6 +122,12 @@ const iguais = htmlConfiguracoes({ config, inicio, salvo: "", instalando: false,
 assert.match(iguais, /Os dois atalhos precisam ser diferentes\./);
 assert.match(iguais, /data-acao="salvar-atalhos" disabled/);
 
+// gravando: Trocar e Salvar travados, com a frase de por quê
+const grav = htmlConfiguracoes({ config, inicio: { ...inicio, gravacao: "gravando" }, salvo: "", instalando: false, atalhos: mudado });
+assert.match(grav, /data-atalho="pausar"[^>]* disabled>Trocar/);
+assert.match(grav, /data-acao="salvar-atalhos" disabled/);
+assert.match(grav, /Pare a gravação antes de trocar os atalhos\./);
+
 // combinação do teclado: Ctrl e/ou Alt + letra ou dígito, pelo código físico da tecla
 const tecla = (code, ctrlKey, altKey) => atalhoDoTeclado({ code, ctrlKey, altKey });
 assert.equal(tecla("KeyK", true, true), "Ctrl+Alt+K");

@@ -56,4 +56,5 @@ export type Evento =
   | { evento: "fim"; id: string; titulo: string; acao: string; pop: PopResult | null; erro: string | null; kind: string | null }
   | { evento: "perguntas"; id: string; titulo: string }
   | { evento: "pedir_titulo" }
+  | { evento: "aviso"; texto: string }
   | { evento: "confirmar_sair" };

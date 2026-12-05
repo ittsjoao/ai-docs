@@ -53,15 +53,25 @@ fn registrados(a: &Atalhos) -> [Shortcut; 2] {
 
 /// Depois de salvar a config: passa a valer o novo par; se já estão registrados (gravando),
 /// troca no sistema. Chamado pelo comando `salvar_config`.
-pub fn trocar_atalhos(app: &AppHandle, novos: Atalhos) {
-    let antigos = ATUAIS.lock().unwrap().replace(novos).unwrap_or_default();
-    if antigos == novos || !ATALHOS.load(Ordering::SeqCst) {
-        return;
-    }
+/// O serviço recusa trocar atalhos durante a gravação, então aqui nada está registrado.
+pub fn trocar_atalhos(novos: Atalhos) {
+    *ATUAIS.lock().unwrap() = Some(novos);
+}
+
+/// Registra os atalhos da gravação; o que outro programa já ocupa vira aviso na UI.
+fn registrar_atalhos(app: &AppHandle) {
+    let a = atuais();
     let atalhos = app.global_shortcut();
-    let _ = atalhos.unregister_multiple(registrados(&antigos));
-    for s in registrados(&novos) {
-        let _ = atalhos.register(s);
+    let falhas: Vec<String> = [a.pausar, a.marcar]
+        .into_iter()
+        .filter(|x| atalhos.register(atalho(x)).is_err())
+        .map(|x| format!("Não consegui ativar o atalho {x}; use o botão Pausar."))
+        .collect();
+    if !falhas.is_empty() {
+        let _ = app.emit(
+            "app",
+            serde_json::json!({"evento": "aviso", "texto": falhas.join(" ")}),
+        );
     }
 }
 
@@ -125,9 +135,7 @@ fn ao_evento(app: &AppHandle, ev: Evento) {
                 }
                 mostrar(app);
             } else if !ATALHOS.swap(true, Ordering::SeqCst) {
-                for s in registrados(&atuais()) {
-                    let _ = atalhos.register(s);
-                }
+                registrar_atalhos(app);
             }
         }
         // a pessoa mesma clicou em Cancelar: não é falha para notificar

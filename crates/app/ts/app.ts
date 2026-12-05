@@ -364,10 +364,26 @@ function iniciarRascunho(): void {
   st.avisoAtalho = "";
 }
 
+function cancelarCaptura(): void {
+  if (!st.capturando) return;
+  st.capturando = null;
+  st.avisoAtalho = "";
+  render();
+}
+
+// sair do botão (foco em outro controle, clique fora, outra janela) também cancela a captura
+document.addEventListener("focusout", (e) => {
+  const para = e.relatedTarget as HTMLElement | null;
+  if (st.capturando && para && !para.closest('[data-acao="trocar-atalho"]')) cancelarCaptura();
+});
+window.addEventListener("blur", cancelarCaptura);
+
 /** Esperando a combinação do atalho: pega a tecla antes de qualquer outro tratador da tela. */
 document.addEventListener("keydown", (e) => {
   const k = st.capturando;
   if (!k || !st.atalhos) return;
+  // Tab segue o foco normal e encerra a captura
+  if (e.key === "Tab") return cancelarCaptura();
   if (["Control", "Alt", "Shift", "Meta", "AltGraph"].includes(e.key)) return;
   e.preventDefault();
   e.stopPropagation();
@@ -415,6 +431,7 @@ const ocupadoNoAssistente = (b: HTMLElement) => b.closest("#assistente") && b.ge
 document.addEventListener("click", async (ev) => {
   const alvo = ev.target as HTMLElement;
   if (st.menu && !alvo.closest(".mais")) fecharMenu();
+  if (st.capturando && !alvo.closest('[data-acao="trocar-atalho"]')) cancelarCaptura();
 
   const link = alvo.closest<HTMLAnchorElement>("a[data-link]");
   if (link) {
@@ -618,6 +635,9 @@ __TAURI__.event.listen<Evento>("app", async ({ payload: ev }) => {
     case "pedir_titulo":
       await carregar();
       return abrirNovaGravacao("criar");
+    case "aviso":
+      st.aviso = ev.texto;
+      return render();
     case "confirmar_sair":
       if (await perguntar("Há uma gravação ou a IA está trabalhando. Sair mesmo assim? A gravação é encerrada sem processar.", "Sair", true)) {
         await invoke("sair");

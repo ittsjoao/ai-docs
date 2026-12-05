@@ -79,11 +79,45 @@ impl From<Atalho> for String {
 }
 
 /// Atalhos de gravação: pausar/retomar e marcar um passo importante.
+/// Lê de forma branda: config.json escrito à mão com atalho inválido, ou os dois iguais, volta
+/// ao padrão em vez de derrubar a config inteira.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
+#[serde(from = "AtalhosTexto")]
 pub struct Atalhos {
     pub pausar: Atalho,
     pub marcar: Atalho,
+}
+
+#[derive(Deserialize)]
+#[serde(default)]
+struct AtalhosTexto {
+    pausar: String,
+    marcar: String,
+}
+
+impl Default for AtalhosTexto {
+    fn default() -> Self {
+        let p = Atalhos::default();
+        Self {
+            pausar: p.pausar.to_string(),
+            marcar: p.marcar.to_string(),
+        }
+    }
+}
+
+impl From<AtalhosTexto> for Atalhos {
+    fn from(t: AtalhosTexto) -> Self {
+        let padrao = Atalhos::default();
+        let a = Atalhos {
+            pausar: Atalho::parse(&t.pausar).unwrap_or(padrao.pausar),
+            marcar: Atalho::parse(&t.marcar).unwrap_or(padrao.marcar),
+        };
+        if a.validar().is_ok() {
+            a
+        } else {
+            padrao
+        }
+    }
 }
 
 impl Default for Atalhos {
@@ -201,10 +235,26 @@ mod tests {
             serde_json::from_str::<Atalhos>(&json).unwrap(),
             Atalhos::default()
         );
-        assert!(serde_json::from_str::<Atalhos>(r#"{"pausar":"P"}"#).is_err());
         // config antiga, sem o campo, volta ao padrão
         let c: CaptureConfig = serde_json::from_str("{}").unwrap();
         assert_eq!(c.atalhos, Atalhos::default());
+    }
+
+    #[test]
+    fn config_com_atalho_ruim_volta_ao_padrao() {
+        let le = |j: &str| serde_json::from_str::<CaptureConfig>(j).unwrap().atalhos;
+        let padrao = Atalhos::default();
+        assert_eq!(le(r#"{"atalhos":{"pausar":"P"}}"#), padrao);
+        assert_eq!(
+            le(r#"{"atalhos":{"pausar":"Alt+K","marcar":"Alt+K"}}"#),
+            padrao
+        );
+        // o campo bom é mantido quando só o outro é inválido
+        let a = le(r#"{"atalhos":{"pausar":"Alt+K","marcar":"x"}}"#);
+        assert_eq!(
+            (a.pausar.to_string(), a.marcar),
+            ("Alt+K".into(), padrao.marcar)
+        );
     }
 
     #[test]

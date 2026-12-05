@@ -68,10 +68,10 @@ pub async fn config(st: St<'_>) -> Result<AppConfig, ApiError> {
 }
 
 #[tauri::command]
-pub async fn salvar_config(app: AppHandle, st: St<'_>, cfg: AppConfig) -> Result<(), ApiError> {
+pub async fn salvar_config(st: St<'_>, cfg: AppConfig) -> Result<(), ApiError> {
     let atalhos = cfg.captura.atalhos;
     bloq(&st, move |a| a.salvar_config(&cfg)).await?;
-    crate::trocar_atalhos(&app, atalhos);
+    crate::trocar_atalhos(atalhos);
     Ok(())
 }
 

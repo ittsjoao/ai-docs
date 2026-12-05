@@ -335,6 +335,13 @@ impl<D: Deps> App<D> {
             .atalhos
             .validar()
             .map_err(|m| ApiError::new("outro", m))?;
+        // o agregador e o registro global guardam os atalhos da hora em que a gravação começou
+        if self.st().gravacao.is_some() && cfg.captura.atalhos != self.config()?.captura.atalhos {
+            return Err(ApiError::new(
+                "ocupado",
+                "Pare a gravação antes de trocar os atalhos.",
+            ));
+        }
         Ok(cfg.save(&self.config_file)?)
     }
 

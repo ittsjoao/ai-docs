@@ -1001,3 +1001,25 @@ fn salvar_config_com_atalho_invalido_e_recusado() {
         "Alt+K"
     );
 }
+
+#[test]
+fn salvar_atalhos_durante_a_gravacao_e_recusado() {
+    let (app, _rx) = app("atalho-gravando");
+    app.gravar(&nova("Emitir NFS-e"), QUANDO).unwrap();
+    let mut cfg = app.config().unwrap();
+    cfg.captura.atalhos.marcar = Atalho::parse("Alt+K").unwrap();
+    let e = app.salvar_config(&cfg).unwrap_err();
+    assert_eq!(e.kind, "ocupado");
+    assert_eq!(e.mensagem, "Pare a gravação antes de trocar os atalhos.");
+    assert_eq!(app.config().unwrap(), AppConfig::default());
+
+    // o resto da config segue salvável, com os atalhos como estavam
+    cfg.captura.atalhos = AppConfig::default().captura.atalhos;
+    cfg.modelo_claude = "opus".into();
+    app.salvar_config(&cfg).unwrap();
+    assert_eq!(app.config().unwrap().modelo_claude, "opus");
+
+    app.parar().unwrap();
+    cfg.captura.atalhos.marcar = Atalho::parse("Alt+K").unwrap();
+    app.salvar_config(&cfg).unwrap();
+}
