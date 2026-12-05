@@ -19,6 +19,16 @@ pub trait SessionStore {
     /// Grava `registro.md`, o texto da gravação que a IA lê.
     fn save_registro(&self, id: &str, md: &str) -> PortResult<()>;
     fn read_file(&self, id: &str, rel: &str) -> PortResult<Vec<u8>>;
+    /// Aplica `edicao` a `origem` (`crops/` ou `shots/`) e grava o resultado em `crops/u###.png`
+    /// (próximo número livre), sem tocar no original. Devolve o caminho relativo da cópia.
+    fn salvar_print_editado(
+        &self,
+        id: &str,
+        origem: &str,
+        edicao: &EdicaoPrint,
+    ) -> PortResult<String>;
+    /// Todos os `crops/*.png` e `shots/*.png` da sessão, em ordem.
+    fn prints(&self, id: &str) -> PortResult<Vec<String>>;
     /// `pop.json`: cópia do result.json de uma execução bem-sucedida.
     fn pop(&self, id: &str) -> PortResult<Option<PopResult>>;
     /// `pop.md`: o texto do POP escrito pela skill.
@@ -60,6 +70,11 @@ pub enum AgentOutcome {
 #[derive(Debug, thiserror::Error)]
 #[error("Geração cancelada.")]
 pub struct Cancelada;
+
+/// A área marcada num print não cabe nele (tamanho zero, fora da imagem ou recorte vazio).
+#[derive(Debug, thiserror::Error)]
+#[error("A área marcada está fora do print.")]
+pub struct AreaForaDoPrint;
 
 pub trait PopAgent {
     fn run(

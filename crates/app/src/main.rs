@@ -293,6 +293,8 @@ fn main() {
             commands::processar,
             commands::gerar,
             commands::ajustar,
+            commands::editar_print,
+            commands::prints,
             commands::publicar,
             commands::refazer,
             commands::cancelar,

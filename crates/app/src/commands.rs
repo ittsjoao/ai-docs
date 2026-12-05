@@ -2,7 +2,7 @@
 use screenmanual_app::{
     validar_id, ApiError, App, Deps, Detalhe, EstadoGravacao, Inicio, Passo, PassoId,
 };
-use screenmanual_core::domain::{Candidate, NovaGravacao, Perguntas, Respostas};
+use screenmanual_core::domain::{Candidate, EdicaoPrint, NovaGravacao, Perguntas, Respostas};
 use screenmanual_core::ports::{AgentOutcome, SessionStore};
 use screenmanual_core::queries::SessionSummary;
 use screenmanual_settings::AppConfig;
@@ -60,6 +60,21 @@ pub async fn print(st: St<'_>, id: String, rel: String) -> Result<tauri::ipc::Re
     bloq(&st, move |a| a.print(&id, &rel))
         .await
         .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+pub async fn editar_print(
+    st: St<'_>,
+    id: String,
+    origem: String,
+    edicao: EdicaoPrint,
+) -> Result<String, ApiError> {
+    bloq(&st, move |a| a.editar_print(&id, &origem, &edicao)).await
+}
+
+#[tauri::command]
+pub async fn prints(st: St<'_>, id: String) -> Result<Vec<String>, ApiError> {
+    bloq(&st, move |a| a.prints(&id)).await
 }
 
 #[tauri::command]

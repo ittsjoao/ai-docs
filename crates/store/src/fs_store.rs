@@ -5,11 +5,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use screenmanual_core::domain::{
-    Candidate, Event, Perguntas, PopResult, Respostas, SessionFacts, SessionMeta,
+    caminho_de_print_valido, Candidate, EdicaoPrint, Event, Perguntas, PopResult, Respostas,
+    SessionFacts, SessionMeta,
 };
 use screenmanual_core::ports::SessionStore;
 use serde::de::DeserializeOwned;
 use serde::Serialize;
+
+use crate::imaging::editar;
 
 const META: &str = "session.json";
 const EVENTS: &str = "events.jsonl";
@@ -115,6 +118,25 @@ fn inside(dir: &Path, rel: &str) -> Result<PathBuf> {
 /// Resolve um caminho relativo dentro da pasta da sessão, recusando `..`, raiz e unidade.
 pub fn session_path(dir: &Path, rel: &str) -> Result<PathBuf> {
     inside(dir, rel)
+}
+
+/// Maior `u###.png` já gravado em `crops/` mais um (1 se não há nenhum).
+fn proximo_numero_editado(crops: &Path) -> Result<u32> {
+    let entries = match fs::read_dir(crops) {
+        Ok(e) => e,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(1),
+        Err(e) => return Err(e).with_context(|| format!("falha ao listar {}", crops.display())),
+    };
+    let maior = entries
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter_map(|n| {
+            n.strip_prefix('u')?
+                .strip_suffix(".png")?
+                .parse::<u32>()
+                .ok()
+        })
+        .max();
+    Ok(maior.map_or(1, |n| n + 1))
 }
 
 fn remove_if_exists<F>(path: &Path, remove: F) -> Result<()>
@@ -224,6 +246,43 @@ impl SessionStore for FsStore {
         fs::read(&path).with_context(|| format!("arquivo ausente: {rel}"))
     }
 
+    fn salvar_print_editado(&self, id: &str, origem: &str, edicao: &EdicaoPrint) -> Result<String> {
+        if !caminho_de_print_valido(origem) {
+            bail!("imagem inválida: {origem:?}");
+        }
+        let dir = self.dir(id);
+        let img = image::open(inside(&dir, origem)?)
+            .with_context(|| format!("falha ao abrir {origem}"))?
+            .to_rgba8();
+        let nova = editar(&img, edicao)?;
+        let rel = format!(
+            "crops/u{:03}.png",
+            proximo_numero_editado(&dir.join("crops"))?
+        );
+        let mut png = std::io::Cursor::new(Vec::new());
+        nova.write_to(&mut png, image::ImageFormat::Png)?;
+        write_atomic(&dir.join(&rel), png.get_ref())?;
+        Ok(rel)
+    }
+
+    fn prints(&self, id: &str) -> Result<Vec<String>> {
+        let mut out = Vec::new();
+        for pasta in ["crops", "shots"] {
+            let entries = match fs::read_dir(self.file(id, pasta)) {
+                Ok(e) => e,
+                Err(e) if e.kind() == ErrorKind::NotFound => continue,
+                Err(e) => return Err(e).with_context(|| format!("falha ao listar {pasta}")),
+            };
+            let mut nomes: Vec<String> = entries
+                .filter_map(|e| e.ok()?.file_name().into_string().ok())
+                .filter(|n| n.ends_with(".png"))
+                .collect();
+            nomes.sort();
+            out.extend(nomes.into_iter().map(|n| format!("{pasta}/{n}")));
+        }
+        Ok(out)
+    }
+
     fn pop(&self, id: &str) -> Result<Option<PopResult>> {
         read_json(&self.file(id, POP))
     }
@@ -303,7 +362,7 @@ impl SessionStore for FsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use screenmanual_core::domain::{PopFase, PopTipo, SCHEMA_VERSION};
+    use screenmanual_core::domain::{PopFase, PopTipo, RetPrint, SCHEMA_VERSION};
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -327,6 +386,157 @@ mod tests {
             escopo: None,
             o_que_mudou: None,
         }
+    }
+
+    fn sessao_com_print(nome: &str) -> (PathBuf, FsStore) {
+        let root = temp_root(nome);
+        let store = FsStore::new(&root);
+        store.create(&meta("s")).unwrap();
+        fs::create_dir_all(root.join("s/shots")).unwrap();
+        image::RgbaImage::from_pixel(40, 20, image::Rgba([255, 255, 255, 255]))
+            .save(root.join("s/shots/001.png"))
+            .unwrap();
+        (root, store)
+    }
+
+    fn abrir(root: &Path, rel: &str) -> image::RgbaImage {
+        image::open(root.join("s").join(rel)).unwrap().to_rgba8()
+    }
+
+    #[test]
+    fn recortar_grava_copia_nova() {
+        let (root, store) = sessao_com_print("recorte");
+        let e = EdicaoPrint::Recortar {
+            x: 10,
+            y: 5,
+            w: 15,
+            h: 8,
+        };
+        let rel = store
+            .salvar_print_editado("s", "shots/001.png", &e)
+            .unwrap();
+        assert_eq!(rel, "crops/u001.png");
+        assert_eq!(abrir(&root, &rel).dimensions(), (15, 8));
+        assert_eq!(
+            abrir(&root, "shots/001.png").dimensions(),
+            (40, 20),
+            "original intacto"
+        );
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn tarjar_pinta_de_preto_e_preserva_original() {
+        let (root, store) = sessao_com_print("tarja");
+        let ret = |x, y, w, h| RetPrint { x, y, w, h };
+        let e = EdicaoPrint::Tarjar {
+            retangulos: vec![ret(2, 2, 4, 3), ret(30, 15, 50, 50)],
+        };
+        let rel = store
+            .salvar_print_editado("s", "shots/001.png", &e)
+            .unwrap();
+        let img = abrir(&root, &rel);
+        let preto = image::Rgba([0, 0, 0, 255]);
+        let branco = image::Rgba([255, 255, 255, 255]);
+        assert_eq!(*img.get_pixel(2, 2), preto);
+        assert_eq!(*img.get_pixel(5, 4), preto);
+        assert_eq!(*img.get_pixel(1, 2), branco, "sem margem");
+        assert_eq!(*img.get_pixel(6, 4), branco, "sem margem");
+        assert_eq!(
+            *img.get_pixel(39, 19),
+            preto,
+            "o que passa da borda é cortado"
+        );
+        assert_eq!(*abrir(&root, "shots/001.png").get_pixel(2, 2), branco);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn editar_print_recusa_retangulo_invalido() {
+        let (root, store) = sessao_com_print("invalido");
+        let ret = |x, y, w, h| RetPrint { x, y, w, h };
+        let ruins = [
+            EdicaoPrint::Recortar {
+                x: 0,
+                y: 0,
+                w: 0,
+                h: 5,
+            },
+            EdicaoPrint::Recortar {
+                x: 40,
+                y: 0,
+                w: 5,
+                h: 5,
+            },
+            EdicaoPrint::Tarjar { retangulos: vec![] },
+            EdicaoPrint::Tarjar {
+                retangulos: vec![ret(1, 1, 2, 2), ret(0, 0, 3, 0)],
+            },
+            EdicaoPrint::Tarjar {
+                retangulos: vec![ret(0, 20, 3, 3)],
+            },
+        ];
+        for e in ruins {
+            let err = store
+                .salvar_print_editado("s", "shots/001.png", &e)
+                .unwrap_err();
+            assert_eq!(
+                err.to_string(),
+                "A área marcada está fora do print.",
+                "{e:?}"
+            );
+        }
+        assert!(!root.join("s/crops").exists(), "nada gravado");
+        for origem in ["../session.json", "session.json", "crops/../session.json"] {
+            let e = EdicaoPrint::Recortar {
+                x: 0,
+                y: 0,
+                w: 5,
+                h: 5,
+            };
+            assert!(
+                store.salvar_print_editado("s", origem, &e).is_err(),
+                "{origem}"
+            );
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn numero_do_print_editado_e_o_proximo_livre() {
+        let (root, store) = sessao_com_print("numero");
+        fs::create_dir_all(root.join("s/crops")).unwrap();
+        fs::write(root.join("s/crops/u007.png"), "x").unwrap();
+        fs::write(root.join("s/crops/c001.png"), "x").unwrap();
+        let e = EdicaoPrint::Recortar {
+            x: 0,
+            y: 0,
+            w: 5,
+            h: 5,
+        };
+        assert_eq!(
+            store
+                .salvar_print_editado("s", "shots/001.png", &e)
+                .unwrap(),
+            "crops/u008.png"
+        );
+        assert_eq!(
+            store
+                .salvar_print_editado("s", "crops/u008.png", &e)
+                .unwrap(),
+            "crops/u009.png"
+        );
+        assert_eq!(
+            store.prints("s").unwrap(),
+            [
+                "crops/c001.png",
+                "crops/u007.png",
+                "crops/u008.png",
+                "crops/u009.png",
+                "shots/001.png"
+            ]
+        );
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[test]

@@ -4,8 +4,8 @@ use anyhow::Context;
 use image::imageops::{self, FilterType};
 use image::{Rgba, RgbaImage};
 use imageproc::drawing::{draw_hollow_circle_mut, draw_hollow_rect_mut};
-use screenmanual_core::domain::{CropSpec, Mark, Rect};
-use screenmanual_core::ports::{Imaging, PortResult};
+use screenmanual_core::domain::{CropSpec, EdicaoPrint, Mark, Rect};
+use screenmanual_core::ports::{AreaForaDoPrint, Imaging, PortResult};
 
 const RED: Rgba<u8> = Rgba([220, 38, 38, 255]);
 const STROKE: i32 = 3;
@@ -121,6 +121,43 @@ pub fn redact(path: &Path, x: u32, y: u32, w: u32, h: u32, margin: u32) -> anyho
     }
     img.save(path)
         .with_context(|| format!("falha ao gravar {}", path.display()))
+}
+
+/// Limita `x,y,w,h` à imagem; `None` se começa fora dela ou não tem área.
+fn dentro(iw: u32, ih: u32, x: u32, y: u32, w: u32, h: u32) -> Option<(u32, u32, u32, u32)> {
+    if w == 0 || h == 0 || x >= iw || y >= ih {
+        return None;
+    }
+    Some((x, y, w.min(iw - x), h.min(ih - y)))
+}
+
+/// Aplica a edição numa cópia da imagem: recorte ou tarjas pretas sólidas, sem margem.
+pub(crate) fn editar(img: &RgbaImage, edicao: &EdicaoPrint) -> Result<RgbaImage, AreaForaDoPrint> {
+    let (iw, ih) = img.dimensions();
+    match edicao {
+        EdicaoPrint::Recortar { x, y, w, h } => {
+            let (x, y, w, h) = dentro(iw, ih, *x, *y, *w, *h).ok_or(AreaForaDoPrint)?;
+            Ok(imageops::crop_imm(img, x, y, w, h).to_image())
+        }
+        EdicaoPrint::Tarjar { retangulos } => {
+            if retangulos.is_empty() {
+                return Err(AreaForaDoPrint);
+            }
+            let areas = retangulos
+                .iter()
+                .map(|r| dentro(iw, ih, r.x, r.y, r.w, r.h).ok_or(AreaForaDoPrint))
+                .collect::<Result<Vec<_>, _>>()?;
+            let mut out = img.clone();
+            for (x, y, w, h) in areas {
+                for yy in y..y + h {
+                    for xx in x..x + w {
+                        out.put_pixel(xx, yy, Rgba([0, 0, 0, 255]));
+                    }
+                }
+            }
+            Ok(out)
+        }
+    }
 }
 
 #[cfg(test)]

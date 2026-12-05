@@ -10,8 +10,8 @@ use fakes::*;
 use screenmanual_app::*;
 use screenmanual_core::commands::CommandError;
 use screenmanual_core::domain::{
-    Atalho, Escopo, NovaGravacao, PopAcao, PopFase, PopResult, PopTipo, Respostas, SessionStatus,
-    SkillStatus,
+    Atalho, EdicaoPrint, Escopo, NovaGravacao, PopAcao, PopFase, PopResult, PopTipo, Respostas,
+    SessionStatus, SkillStatus,
 };
 use screenmanual_core::ports::{AgentOutcome, SessionStore};
 use screenmanual_settings::AppConfig;
@@ -772,6 +772,59 @@ fn print_recusa_caminho_fora_das_pastas() {
             "{rel}"
         );
     }
+}
+
+#[test]
+fn editar_print_recusa_caminho_fora_da_sessao() {
+    let (app, _rx) = app("editar-print");
+    let id = rascunho(&app, "Manual");
+    let dir = app.deps().store.dir(&id);
+    std::fs::create_dir_all(dir.join("shots")).unwrap();
+    image::RgbaImage::new(10, 10)
+        .save(dir.join("shots/001.png"))
+        .unwrap();
+    let corte = EdicaoPrint::Recortar {
+        x: 0,
+        y: 0,
+        w: 5,
+        h: 5,
+    };
+    for rel in [
+        "../session.json",
+        "session.json",
+        "crops/../session.json",
+        "/shots/001.png",
+        r"shots.png",
+        "",
+    ] {
+        assert_eq!(
+            app.editar_print(&id, rel, &corte).unwrap_err().kind,
+            "estado_invalido",
+            "{rel}"
+        );
+    }
+    assert_eq!(
+        app.editar_print("..", "shots/001.png", &corte)
+            .unwrap_err()
+            .kind,
+        "estado_invalido"
+    );
+    let fora = EdicaoPrint::Recortar {
+        x: 50,
+        y: 0,
+        w: 5,
+        h: 5,
+    };
+    let e = app.editar_print(&id, "shots/001.png", &fora).unwrap_err();
+    assert_eq!(e.mensagem, "A área marcada está fora do print.");
+    assert_eq!(
+        app.editar_print(&id, "shots/001.png", &corte).unwrap(),
+        "crops/u001.png"
+    );
+    assert_eq!(
+        app.prints(&id).unwrap(),
+        ["crops/u001.png", "shots/001.png"]
+    );
 }
 
 fn erp() -> Respostas {

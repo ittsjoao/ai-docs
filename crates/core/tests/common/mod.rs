@@ -88,6 +88,20 @@ impl SessionStore for FakeStore {
             .cloned()
             .ok_or_else(|| anyhow!("arquivo ausente: {rel}"))
     }
+    fn salvar_print_editado(&self, _id: &str, _origem: &str, _e: &EdicaoPrint) -> Result<String> {
+        Err(anyhow!("edição de print não simulada"))
+    }
+    fn prints(&self, id: &str) -> Result<Vec<String>> {
+        let mut v: Vec<String> = self
+            .get(id)
+            .files
+            .keys()
+            .filter(|k| k.ends_with(".png") && (k.starts_with("crops/") || k.starts_with("shots/")))
+            .cloned()
+            .collect();
+        v.sort();
+        Ok(v)
+    }
     fn pop(&self, id: &str) -> Result<Option<PopResult>> {
         Ok(self.get(id).pop)
     }

@@ -1,6 +1,7 @@
 mod candidate;
 mod config;
 mod crop;
+mod edicao_print;
 mod event;
 mod perguntas;
 mod pop;
@@ -11,6 +12,7 @@ mod status;
 pub use candidate::*;
 pub use config::*;
 pub use crop::*;
+pub use edicao_print::*;
 pub use event::*;
 pub use perguntas::*;
 pub use pop::*;

@@ -11,11 +11,12 @@ use screenmanual_core::commands::{
     publicar_pop, refazer_pop, start_recording, stop_recording, CommandError,
 };
 use screenmanual_core::domain::{
-    caminho_de_print_valido, Activity, Candidate, Escopo, NovaGravacao, Perguntas, PopFase,
-    PopResult, Respostas, SessionStatus, SkillStatus,
+    caminho_de_print_valido, Activity, Candidate, EdicaoPrint, Escopo, NovaGravacao, Perguntas,
+    PopFase, PopResult, Respostas, SessionStatus, SkillStatus,
 };
 use screenmanual_core::ports::{
-    AgentOutcome, Cancelada, Imaging, PopAgent, Recorder, RecordingHandle, SessionStore,
+    AgentOutcome, AreaForaDoPrint, Cancelada, Imaging, PopAgent, Recorder, RecordingHandle,
+    SessionStore,
 };
 use screenmanual_core::queries::{get_session, list_sessions, SessionSummary};
 use screenmanual_settings::AppConfig;
@@ -462,6 +463,30 @@ impl<D: Deps> App<D> {
         validar_id(id)?;
         validar_print(rel)?;
         Ok(self.deps.store().read_file(id, rel)?)
+    }
+
+    /// Recorta ou tarja um print numa cópia nova (`crops/u###.png`) e devolve o caminho dela.
+    pub fn editar_print(
+        &self,
+        id: &str,
+        origem: &str,
+        edicao: &EdicaoPrint,
+    ) -> Result<String, ApiError> {
+        validar_id(id)?;
+        validar_print(origem)?;
+        self.deps
+            .store()
+            .salvar_print_editado(id, origem, edicao)
+            .map_err(|e| match e.downcast_ref::<AreaForaDoPrint>() {
+                Some(a) => ApiError::new("estado_invalido", a.to_string()),
+                None => e.into(),
+            })
+    }
+
+    /// Prints e recortes da sessão, para escolher outro no "Trocar".
+    pub fn prints(&self, id: &str) -> Result<Vec<String>, ApiError> {
+        validar_id(id)?;
+        Ok(self.deps.store().prints(id)?)
     }
 
     pub fn gravar(&self, nova: &NovaGravacao, quando: &str) -> Result<String, ApiError> {
