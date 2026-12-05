@@ -42,4 +42,27 @@ assert.equal((html.match(/Outra resposta/g) ?? []).length, 2);
 assert.match(html, /name="dep__outro"/);
 assert.doesNotMatch(html, /<b>/);
 
+// pergunta de prints: um grupo de rádios por passo, a primeira opção marcada, "Sem print" em todo passo
+const prints = htmlPerguntas({ perguntas: [{
+  id: "prints", tipo: "prints", pergunta: "Escolha o print de cada passo", opcoes: [], multipla: false,
+  passos: [
+    { n: 3, texto: "Clicar em **Gravar**", opcoes: ["crops/c004.png", "shots/00031200.png"] },
+    { n: 5, texto: "Salvar <já>", opcoes: ["crops/c007.png"] },
+  ],
+}] });
+assert.equal((prints.match(/type="radio" name="prints__p3"/g) ?? []).length, 3);
+assert.equal((prints.match(/type="radio" name="prints__p5"/g) ?? []).length, 2);
+assert.equal((prints.match(/Sem print/g) ?? []).length, 2);
+assert.match(prints, /name="prints__p3" value="crops\/c004.png" checked/);
+assert.match(prints, /name="prints__p3" value="" *>/, "Sem print sem marcar");
+assert.match(prints, /name="prints__p5" value="" *>/);
+assert.match(prints, /<img data-rel="crops\/c004.png" alt="Clicar em Gravar">/, "miniatura com o texto do passo");
+assert.match(prints, /data-ampliar="shots\/00031200.png"/);
+assert.match(prints, /Recorte do clique/);
+assert.match(prints, /Tela inteira/);
+assert.match(prints, /Clicar em <b>Gravar<\/b>/);
+assert.doesNotMatch(prints, /<já>/);
+assert.doesNotMatch(prints, /Outra resposta/);
+assert.ok(respostasCompletas([{ id: "prints", escolhas: [], outro: null, prints: [{ n: 3, imagem: null }] }]));
+
 console.log("diálogos ok");

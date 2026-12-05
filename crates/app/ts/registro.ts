@@ -63,23 +63,30 @@ let urlAberta: string | null = null;
 /** Só a resposta do último print pedido entra no diálogo (cliques rápidos chegam fora de ordem). */
 let pedidoAtual = 0;
 
-/** Abre o print do passo num `<dialog>`; o `<img>` só nasce com a imagem já carregada. */
-export async function abrirPrint(id: string, c: Candidato): Promise<void> {
+/** Abre o print do passo do registro. */
+export function abrirPrint(id: string, c: Candidato): Promise<void> {
   const rel = print(c);
-  if (!rel) return;
+  return rel ? abrirImagem(id, rel, descricao(c), hora(c.t)) : Promise.resolve();
+}
+
+/**
+ * Abre um print da sessão num `<dialog>`; o `<img>` só nasce com a imagem já carregada.
+ * `legendaHtml` já vem escapado.
+ */
+export async function abrirImagem(id: string, rel: string, legendaHtml: string, quando = ""): Promise<void> {
   const n = ++pedidoAtual;
   const dlg = document.getElementById("print") as HTMLDialogElement;
   const corpo = document.getElementById("print-corpo")!;
   const legenda = document.getElementById("print-legenda")!;
-  legenda.innerHTML = descricao(c);
-  document.getElementById("print-hora")!.textContent = hora(c.t);
+  legenda.innerHTML = legendaHtml;
+  document.getElementById("print-hora")!.textContent = quando;
   corpo.innerHTML = `<p class="print-msg">Abrindo o print.</p>`;
   if (!dlg.open) dlg.showModal();
   try {
     const bytes = await __TAURI__.core.invoke<ArrayBuffer>("print", { id, rel });
     if (n !== pedidoAtual || !dlg.open) return;
     fecharUrl();
-    urlAberta = URL.createObjectURL(new Blob([bytes], { type: /\.jpe?g$/i.test(rel) ? "image/jpeg" : "image/png" }));
+    urlAberta = urlDoPrint(bytes, rel);
     const img = document.createElement("img");
     img.alt = `Print do passo: ${legenda.textContent}`;
     img.src = urlAberta;
@@ -89,6 +96,10 @@ export async function abrirPrint(id: string, c: Candidato): Promise<void> {
     corpo.innerHTML = `<p class="print-msg">Não foi possível abrir este print. Ele pode ter sido apagado da pasta da gravação.</p>`;
   }
 }
+
+/** URL de blob para os bytes de um print (devolvidos pelo comando `print`). */
+export const urlDoPrint = (bytes: ArrayBuffer, rel: string) =>
+  URL.createObjectURL(new Blob([bytes], { type: /\.jpe?g$/i.test(rel) ? "image/jpeg" : "image/png" }));
 
 function fecharUrl(): void {
   if (urlAberta) URL.revokeObjectURL(urlAberta);

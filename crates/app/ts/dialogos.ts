@@ -1,8 +1,11 @@
 // Diálogos do POP: nova gravação, perguntas da IA, pedir ajuste e as confirmações.
-import type { Escopo, NovaGravacao, Perguntas, PopTipo } from "./tipos.js";
+import type { Escopo, NovaGravacao, Pergunta, Perguntas, PopTipo } from "./tipos.js";
 import { esc } from "./texto.js";
+import { abrirImagem, urlDoPrint } from "./registro.js";
 
-export interface Resposta { id: string; escolhas: string[]; outro: string | null; }
+/** `imagem: null` = o passo fica sem print. */
+export interface EscolhaPrint { n: number; imagem: string | null; }
+export interface Resposta { id: string; escolhas: string[]; outro: string | null; prints?: EscolhaPrint[]; }
 export type CampoNova = "titulo" | "alvo" | "o_que_mudou";
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -97,8 +100,51 @@ export function proximaRodada(id: string): number {
   return n;
 }
 
+/** Texto do passo com o negrito do POP (`**Gravar**`); o resto escapado. */
+const comNegrito = (s: string) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
+const semMarcas = (s: string) => s.replace(/\*\*/g, "");
+
+/** Nome de cada print do passo; o mesmo tipo repetido ganha número. */
+function nomesDosPrints(opcoes: string[]): string[] {
+  const nome = (o: string) => o.startsWith("crops/") ? "Recorte do clique" : "Tela inteira";
+  const total = new Map<string, number>();
+  for (const o of opcoes) total.set(nome(o), (total.get(nome(o)) ?? 0) + 1);
+  const visto = new Map<string, number>();
+  return opcoes.map((o) => {
+    const b = nome(o);
+    if (total.get(b)! < 2) return b;
+    const k = (visto.get(b) ?? 0) + 1;
+    visto.set(b, k);
+    return `${b} ${k}`;
+  });
+}
+
+/**
+ * Pergunta de prints: cada passo com as miniaturas e um rádio por print, mais "Sem print".
+ * A primeira opção vem marcada; as imagens chegam depois, por `carregarMiniaturas`.
+ */
+function htmlPrints(q: Pergunta): string {
+  const passos = (q.passos ?? []).map((p) => {
+    const nome = `${esc(q.id)}__p${p.n}`;
+    const nomes = nomesDosPrints(p.opcoes);
+    const legenda = `Passo ${p.n} · ${comNegrito(p.texto)}`;
+    const opcoes = p.opcoes.map((o, i) => `<div class="op-print">
+        <button type="button" class="miniatura" data-ampliar="${esc(o)}" data-legenda="${esc(legenda)}" aria-label="Ampliar ${esc(nomes[i].toLowerCase())} do passo ${p.n}" title="Ampliar"><img data-rel="${esc(o)}" alt="${esc(semMarcas(p.texto))}"></button>
+        <label class="opcao"><input type="radio" name="${nome}" value="${esc(o)}"${i === 0 ? " checked" : ""}><span>${esc(nomes[i])}</span></label>
+      </div>`).join("");
+    return `<li><fieldset class="passo-print" data-n="${p.n}"><legend><b>Passo ${p.n}</b> · ${comNegrito(p.texto)}</legend>
+      <div class="prints">${opcoes}<label class="opcao sem-print"><input type="radio" name="${nome}" value=""><span>Sem print</span></label></div>
+    </fieldset></li>`;
+  }).join("");
+  return `<fieldset data-q="${esc(q.id)}" data-tipo="prints"><legend>${esc(q.pergunta)}</legend>
+    <p class="dica">Clique na imagem para ver maior.</p>
+    <ol class="passos-print">${passos}</ol>
+  </fieldset>`;
+}
+
 export function htmlPerguntas(p: Perguntas): string {
   return p.perguntas.map((q) => {
+    if (q.tipo === "prints") return htmlPrints(q);
     const tipo = q.multipla ? "checkbox" : "radio";
     const opcoes = q.opcoes.map((o) =>
       `<label class="opcao"><input type="${tipo}" name="${esc(q.id)}" value="${esc(o)}"><span>${esc(o)}</span></label>`).join("");
@@ -114,19 +160,55 @@ export function lerRespostas(f: HTMLFormElement): Resposta[] {
   const v = new FormData(f);
   return [...f.querySelectorAll<HTMLElement>("fieldset[data-q]")].map((fs) => {
     const q = fs.dataset.q!;
+    if (fs.dataset.tipo === "prints") {
+      const prints = [...fs.querySelectorAll<HTMLElement>("fieldset[data-n]")].map((p) => {
+        const n = Number(p.dataset.n);
+        return { n, imagem: String(v.get(`${q}__p${n}`) ?? "") || null };
+      });
+      return { id: q, escolhas: [], outro: null, prints };
+    }
     const outro = String(v.get(`${q}__outro`) ?? "").trim();
     return { id: q, escolhas: v.getAll(q).map(String), outro: outro || null };
   });
 }
 
 /** Toda pergunta tem uma opção marcada ou uma resposta escrita. */
-export const respostasCompletas = (r: Resposta[]) => r.every((x) => x.escolhas.length > 0 || !!x.outro);
+export const respostasCompletas = (r: Resposta[]) => r.every((x) => x.escolhas.length > 0 || !!x.outro || !!x.prints?.length);
+
+/** URLs das miniaturas abertas; liberadas quando as perguntas fecham ou mudam. */
+let miniaturas: string[] = [];
+let carga = 0;
+
+function liberarMiniaturas(): void {
+  carga++; // miniatura que ainda chegar é descartada
+  miniaturas.forEach((u) => URL.revokeObjectURL(u));
+  miniaturas = [];
+}
+
+/** Pede ao app cada miniatura da pergunta de prints; a que não abrir vira um aviso curto. */
+function carregarMiniaturas(id: string, raiz: HTMLElement): void {
+  const minha = carga;
+  raiz.querySelectorAll<HTMLImageElement>("img[data-rel]").forEach(async (img) => {
+    const rel = img.dataset.rel!;
+    try {
+      const bytes = await __TAURI__.core.invoke<ArrayBuffer>("print", { id, rel });
+      if (minha !== carga) return;
+      const url = urlDoPrint(bytes, rel);
+      miniaturas.push(url);
+      img.src = url;
+    } catch {
+      if (minha === carga) img.replaceWith(Object.assign(document.createElement("span"), { className: "miniatura-msg", textContent: "Print não encontrado" }));
+    }
+  });
+}
 
 export function abrirPerguntas(id: string, p: Perguntas): void {
   const dlg = $<HTMLDialogElement>("#duvidas");
   // a mesma rodada já está aberta: não apaga o que a pessoa marcou
   if (dlg.open && dlg.dataset.id === id) return;
+  liberarMiniaturas();
   $("#lista-duvidas").innerHTML = htmlPerguntas(p);
+  carregarMiniaturas(id, $("#lista-duvidas"));
   $("#duvidas-rodada").textContent = `Rodada ${proximaRodada(id)}`;
   $("#duvidas-aviso").textContent = "";
   $("#lista-duvidas").scrollTop = 0;
@@ -175,6 +257,13 @@ export function perguntar(texto: string, acao: string, perigo = false): Promise<
 
 /** Liga os comportamentos dos diálogos por delegação; chamar uma vez. */
 export function ligarDialogos(): void {
+  const duvidas = $<HTMLDialogElement>("#duvidas");
+  duvidas.addEventListener("close", liberarMiniaturas);
+  // a miniatura amplia por cima das perguntas, no mesmo diálogo do registro
+  duvidas.addEventListener("click", (ev) => {
+    const b = (ev.target as HTMLElement).closest<HTMLElement>("[data-ampliar]");
+    if (b) abrirImagem(duvidas.dataset.id!, b.dataset.ampliar!, b.dataset.legenda!);
+  });
   document.addEventListener("change", (ev) => {
     const alvo = ev.target as HTMLInputElement;
     if (alvo.name === "escopo") mostrarEscopo(alvo.closest("dialog")!);

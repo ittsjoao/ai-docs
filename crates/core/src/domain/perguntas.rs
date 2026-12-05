@@ -3,6 +3,9 @@ use std::collections::HashSet;
 
 use serde::{Deserialize, Serialize};
 
+/// `tipo` da pergunta que pede o print de cada passo do POP.
+pub const TIPO_PRINTS: &str = "prints";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Pergunta {
     pub id: String,
@@ -10,6 +13,66 @@ pub struct Pergunta {
     pub opcoes: Vec<String>,
     #[serde(default)]
     pub multipla: bool,
+    /// `None`: pergunta de opções; `Some("prints")`: um print por passo, em `passos`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tipo: Option<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passos: Vec<PassoPrint>,
+}
+
+/// Passo da DESCRIÇÃO com os prints da gravação que podem ilustrá-lo.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PassoPrint {
+    pub n: u32,
+    pub texto: String,
+    /// Caminhos relativos à pasta da sessão, em `crops/` ou `shots/`.
+    pub opcoes: Vec<String>,
+}
+
+/// Print de `crops/` ou `shots/`, sem sair da pasta da sessão.
+fn print_da_sessao(rel: &str) -> bool {
+    (rel.starts_with("crops/") || rel.starts_with("shots/"))
+        && !rel.contains("..")
+        && !rel.contains('\\')
+        && rel.len() > "crops/".len()
+}
+
+impl Pergunta {
+    pub fn de_prints(&self) -> bool {
+        self.tipo.as_deref() == Some(TIPO_PRINTS)
+    }
+
+    fn validar(&self) -> Result<(), String> {
+        match self.tipo.as_deref() {
+            None => {
+                if !(2..=4).contains(&self.opcoes.len()) {
+                    return Err(format!("{}: de 2 a 4 opções", self.id));
+                }
+            }
+            Some(TIPO_PRINTS) => {
+                if !(1..=40).contains(&self.passos.len()) {
+                    return Err(format!("{}: de 1 a 40 passos", self.id));
+                }
+                let mut ns = HashSet::new();
+                for passo in &self.passos {
+                    if !ns.insert(passo.n) {
+                        return Err(format!("{}: passo {} repetido", self.id, passo.n));
+                    }
+                    if !(1..=4).contains(&passo.opcoes.len()) {
+                        return Err(format!("{}: passo {} com 1 a 4 prints", self.id, passo.n));
+                    }
+                    if let Some(o) = passo.opcoes.iter().find(|o| !print_da_sessao(o)) {
+                        return Err(format!(
+                            "{}: print fora de crops/ ou shots/: {o:?}",
+                            self.id
+                        ));
+                    }
+                }
+            }
+            Some(t) => return Err(format!("{}: tipo desconhecido {t:?}", self.id)),
+        }
+        Ok(())
+    }
 }
 
 /// `perguntas.json`: escrito pela skill; `session_id`, `modo` e `rodada` são acrescentados pelo
@@ -36,9 +99,7 @@ impl Perguntas {
             if p.id.trim().is_empty() || !ids.insert(p.id.as_str()) {
                 return Err(format!("id de pergunta vazio ou repetido: {:?}", p.id));
             }
-            if !(2..=4).contains(&p.opcoes.len()) {
-                return Err(format!("{}: de 2 a 4 opções", p.id));
-            }
+            p.validar()?;
         }
         Ok(())
     }
@@ -51,6 +112,38 @@ pub struct Resposta {
     pub escolhas: Vec<String>,
     #[serde(default)]
     pub outro: Option<String>,
+    /// Resposta da pergunta de prints: o print escolhido em cada passo.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub prints: Vec<EscolhaPrint>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct EscolhaPrint {
+    pub n: u32,
+    /// `None`: o passo fica sem print.
+    pub imagem: Option<String>,
+}
+
+/// Cada passo da pergunta respondido uma vez, com um dos prints dele ou nenhum.
+fn validar_prints(q: &Pergunta, prints: &[EscolhaPrint]) -> Result<(), String> {
+    let mut vistos = HashSet::new();
+    for e in prints {
+        let Some(passo) = q.passos.iter().find(|p| p.n == e.n) else {
+            return Err(format!("{}: o passo {} não existe", q.id, e.n));
+        };
+        if !vistos.insert(e.n) {
+            return Err(format!("{}: passo {} respondido duas vezes", q.id, e.n));
+        }
+        if let Some(img) = &e.imagem {
+            if !passo.opcoes.contains(img) {
+                return Err(format!("{}: {img:?} não é print do passo {}", q.id, e.n));
+            }
+        }
+    }
+    if vistos.len() != q.passos.len() {
+        return Err(format!("responda: {}", q.pergunta));
+    }
+    Ok(())
 }
 
 /// `respostas.json`, escrito pelo app.
@@ -68,11 +161,18 @@ impl Respostas {
             return Ok(());
         }
         for q in &p.perguntas {
-            let ok = self.respostas.iter().any(|r| {
-                r.id == q.id
-                    && (!r.escolhas.is_empty()
-                        || r.outro.as_deref().is_some_and(|o| !o.trim().is_empty()))
-            });
+            let mut ok = false;
+            for r in self.respostas.iter().filter(|r| r.id == q.id) {
+                if q.de_prints() {
+                    validar_prints(q, &r.prints)?;
+                    ok = true;
+                } else if !r.prints.is_empty() {
+                    return Err(format!("{}: não é pergunta de prints", q.id));
+                } else {
+                    ok |= !r.escolhas.is_empty()
+                        || r.outro.as_deref().is_some_and(|o| !o.trim().is_empty());
+                }
+            }
             if !ok {
                 return Err(format!("responda: {}", q.pergunta));
             }
@@ -130,5 +230,116 @@ mod tests {
         assert!(faltando.validar(&ps).is_err());
         let pular: Respostas = serde_json::from_str(r#"{"pular":true}"#).unwrap();
         assert_eq!(pular.validar(&ps), Ok(()));
+    }
+
+    const PRINTS: &str = r#"{"perguntas":[{"id":"prints","tipo":"prints","pergunta":"Escolha o print de cada passo","opcoes":[],
+        "passos":[{"n":3,"texto":"Clicar em **Gravar**","opcoes":["crops/c004.png","shots/00031200.png"]},
+                  {"n":5,"texto":"Salvar","opcoes":["crops/c007.png"]}]}]}"#;
+
+    fn prints_com(passos: &str) -> Perguntas {
+        p(&format!(
+            r#"{{"perguntas":[{{"id":"prints","tipo":"prints","pergunta":"?","opcoes":[],"passos":[{passos}]}}]}}"#
+        ))
+    }
+
+    #[test]
+    fn pergunta_de_prints_valida_passos() {
+        assert_eq!(p(PRINTS).validar(), Ok(()));
+        assert!(prints_com("").validar().is_err(), "sem passos");
+        assert!(
+            prints_com(r#"{"n":1,"texto":"a","opcoes":[]}"#)
+                .validar()
+                .is_err(),
+            "passo sem opção"
+        );
+        assert!(
+            prints_com(r#"{"n":1,"texto":"a","opcoes":["crops/a.png","crops/b.png","crops/c.png","crops/d.png","crops/e.png"]}"#)
+                .validar()
+                .is_err(),
+            "mais de 4 opções"
+        );
+        assert!(
+            prints_com(r#"{"n":1,"texto":"a","opcoes":["crops/../estado.json"]}"#)
+                .validar()
+                .is_err(),
+            "opção com .."
+        );
+        assert!(
+            prints_com(r#"{"n":1,"texto":"a","opcoes":["material/a.png"]}"#)
+                .validar()
+                .is_err(),
+            "fora de crops/shots"
+        );
+        assert!(
+            prints_com(r#"{"n":1,"texto":"a","opcoes":["crops\\a.png"]}"#)
+                .validar()
+                .is_err(),
+            "barra invertida"
+        );
+        assert!(
+            prints_com(r#"{"n":1,"texto":"a","opcoes":["crops/a.png"]},{"n":1,"texto":"b","opcoes":["crops/b.png"]}"#)
+                .validar()
+                .is_err(),
+            "passo repetido"
+        );
+        let muitos = (1..=41)
+            .map(|n| format!(r#"{{"n":{n},"texto":"a","opcoes":["crops/a.png"]}}"#))
+            .collect::<Vec<_>>()
+            .join(",");
+        assert!(prints_com(&muitos).validar().is_err(), "mais de 40 passos");
+        assert!(
+            p(r#"{"perguntas":[{"id":"q1","tipo":"outro","pergunta":"?","opcoes":["a","b"]}]}"#)
+                .validar()
+                .is_err(),
+            "tipo desconhecido"
+        );
+        // sem tipo, a regra das opções continua
+        assert!(
+            p(r#"{"perguntas":[{"id":"q1","pergunta":"?","opcoes":[]}]}"#)
+                .validar()
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn resposta_de_prints_valida_escolhas() {
+        let ps = p(PRINTS);
+        let r = |json: &str| -> Respostas { serde_json::from_str(json).unwrap() };
+        let ok = r(
+            r#"{"respostas":[{"id":"prints","prints":[{"n":3,"imagem":"shots/00031200.png"},{"n":5,"imagem":null}]}]}"#,
+        );
+        assert_eq!(ok.validar(&ps), Ok(()));
+        assert!(
+            r(r#"{"respostas":[{"id":"prints","prints":[{"n":3,"imagem":"crops/c004.png"}]}]}"#)
+                .validar(&ps)
+                .is_err(),
+            "passo 5 sem resposta"
+        );
+        assert!(
+            r(r#"{"respostas":[{"id":"prints","prints":[{"n":3,"imagem":"crops/c007.png"},{"n":5,"imagem":null}]}]}"#)
+                .validar(&ps)
+                .is_err(),
+            "imagem de outro passo"
+        );
+        assert!(
+            r(r#"{"respostas":[{"id":"prints","prints":[{"n":3,"imagem":null},{"n":5,"imagem":null},{"n":9,"imagem":null}]}]}"#)
+                .validar(&ps)
+                .is_err(),
+            "passo que não existe"
+        );
+        assert!(
+            r(r#"{"respostas":[{"id":"prints","prints":[{"n":3,"imagem":null},{"n":3,"imagem":"crops/c004.png"},{"n":5,"imagem":null}]}]}"#)
+                .validar(&ps)
+                .is_err(),
+            "passo respondido duas vezes"
+        );
+        // print escolhido não vale para pergunta comum
+        let comum = p(UMA);
+        assert!(r(
+            r#"{"respostas":[{"id":"q1","escolhas":["ERP"],"prints":[{"n":1,"imagem":null}]}]}"#
+        )
+        .validar(&comum)
+        .is_err());
+        assert_eq!(r(r#"{"pular":true}"#).validar(&ps), Ok(()));
     }
 }

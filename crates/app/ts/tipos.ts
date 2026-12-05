@@ -46,7 +46,10 @@ export type Passo = { id: PassoId } & (
 export interface Atalhos { pausar: string; marcar: string; }
 export interface Config { modelo_claude: string; python: string | null; captura?: { atalhos?: Atalhos; [k: string]: unknown }; [k: string]: unknown; }
 export interface ApiError { kind: string; mensagem: string; }
-export interface Pergunta { id: string; pergunta: string; opcoes: string[]; multipla: boolean; }
+/** Passo do POP com os prints da gravação que podem ilustrá-lo (`crops/…` ou `shots/…`). */
+export interface PassoPrint { n: number; texto: string; opcoes: string[]; }
+/** Sem `tipo`: pergunta de opções. `tipo: "prints"`: um print por passo, em `passos`. */
+export interface Pergunta { id: string; pergunta: string; opcoes: string[]; multipla: boolean; tipo?: "prints"; passos?: PassoPrint[]; }
 export interface Perguntas { perguntas: Pergunta[]; }
 export type AgentOutcome = ({ tipo: "pronto" } & PopResult) | ({ tipo: "perguntas" } & Perguntas);
 export type Evento =
