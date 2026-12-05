@@ -1,8 +1,8 @@
 // Centro da tela: placa, título com código, selo de estado, ações e o texto do POP (ou o andamento da IA).
-import type { Detalhe, Inicio, PopFase, Resumo, Status } from "./tipos.js";
+import type { Detalhe, Inicio, MudancaPrint, PopFase, Resumo, Status } from "./tipos.js";
 import { icone } from "./icones.js";
 import { esc } from "./texto.js";
-import { markdownPop, camposPop } from "./markdown.js";
+import { markdownPop, camposPop, figuraPadrao, type Figura } from "./markdown.js";
 import { AO_VIVO } from "./lista.js";
 
 export interface ContextoPainel {
@@ -15,6 +15,8 @@ export interface ContextoPainel {
   /** Há o que rodar no "Tentar de novo". */
   podeRepetir: boolean;
   menuAberto: boolean;
+  /** Prints mudados no rascunho e ainda não aplicados. */
+  mudancas: MudancaPrint[];
 }
 
 const SELO: Record<Status, string> = {
@@ -42,9 +44,12 @@ const FASE_STATUS: Partial<Record<PopFase, Status>> = {
 const btn = (acao: string, rotulo: string, classe: "pri" | "sec", extra = "") =>
   `<button type="button" class="btn ${classe}" data-acao="${acao}"${extra}>${rotulo}</button>`;
 
+/** Status cujas ações valem: com erro, o da última fase boa do POP. */
+const statusBase = (d: Detalhe) => d.status === "error" ? (d.pop ? FASE_STATUS[d.pop.fase] : undefined) : d.status;
+
 function htmlAcoes(c: ContextoPainel, travado: boolean): string {
   const d = c.det;
-  const base = d.status === "error" ? (d.pop ? FASE_STATUS[d.pop.fase] : undefined) : d.status;
+  const base = statusBase(d);
   const ia = travado ? " disabled" : "";
   const wiki = d.url ? btn("link", `Abrir na wiki ${icone("external-link")}`, "sec", ` data-url="${esc(d.url)}"`) : "";
   const acoes: string[] = [];
@@ -112,6 +117,38 @@ function htmlSemTexto(c: ContextoPainel): string {
   }
 }
 
+const botaoPrint = (acao: string, rotulo: string) => `<button type="button" class="btn sec" data-acao="print-${acao}">${rotulo}</button>`;
+
+/**
+ * Figura do rascunho com a barra Trocar, Recortar, Tarjar e Remover; com uma mudança pendente,
+ * mostra o print novo (ou que ele sai) e Desfazer.
+ */
+function figuraEditavel(mudancas: MudancaPrint[]): Figura {
+  return (rel, passo, legenda) => {
+    if (passo === undefined) return figuraPadrao(rel, passo, legenda);
+    const m = mudancas.find((x) => x.passo === passo);
+    const desfazer = m ? botaoPrint("desfazer", "Desfazer") : "";
+    const grupo = (botoes: string) => `<div class="print-barra" role="group" aria-label="Print do passo ${passo}">${botoes}</div>`;
+    if (m?.tipo === "remover") {
+      return `<figure class="print-pop removido" data-passo="${passo}" data-original="${esc(rel)}">
+        <p class="print-msg">O print deste passo vai sair do POP.</p>${grupo(desfazer)}</figure>`;
+    }
+    const marca = m ? `<span class="print-mudou">Mudado</span>` : "";
+    const botoes = botaoPrint("trocar", "Trocar") + botaoPrint("recortar", "Recortar") + botaoPrint("tarjar", "Tarjar") + botaoPrint("remover", "Remover");
+    return `<figure class="print-pop${m ? " mudou" : ""}" data-print="${esc(m?.imagem ?? rel)}" data-passo="${passo}" data-original="${esc(rel)}">`
+      + `<span class="print-carregando">${legenda}</span>${grupo(marca + botoes + desfazer)}</figure>`;
+  };
+}
+
+/** Aviso fixo no topo do POP enquanto há prints mudados. */
+function htmlMudancas(n: number, travado: boolean): string {
+  const ia = travado ? " disabled" : "";
+  return `<div class="mudancas">
+    <p>Você mudou ${n} ${n === 1 ? "print" : "prints"}.</p>
+    ${btn("aplicar-prints", "Aplicar nos prints", "pri", ia)}${btn("descartar-prints", "Descartar", "sec")}
+  </div>`;
+}
+
 export function htmlPainel(c: ContextoPainel): string {
   const d = c.det;
   const campos = c.texto ? camposPop(c.texto) : {};
@@ -126,7 +163,12 @@ export function htmlPainel(c: ContextoPainel): string {
       ${c.podeRepetir ? btn("repetir", "Tentar de novo", "pri") : ""}
     </div>` : "";
   const andamento = d.status === "processing" || d.status === "generating" ? htmlAndamento(c) : "";
-  const corpo = c.texto ? `<article class="pop">${markdownPop(c.texto)}</article>` : htmlSemTexto(c);
+  // prints só mudam no rascunho e na edição pronta
+  const editavel = c.texto !== null && (statusBase(d) === "draft" || statusBase(d) === "edit_ready");
+  const mudancas = editavel && c.mudancas.length ? htmlMudancas(c.mudancas.length, !!motivo) : "";
+  const corpo = c.texto
+    ? `${mudancas}<article class="pop">${markdownPop(c.texto, editavel ? figuraEditavel(c.mudancas) : figuraPadrao)}</article>`
+    : htmlSemTexto(c);
 
   return `${placa.length ? `<p class="placa">${placa.map((p) => `<span>${esc(p)}</span>`).join("")}</p>` : ""}
     <h1>${titulo}</h1>

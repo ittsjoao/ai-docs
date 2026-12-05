@@ -185,7 +185,24 @@ h1 .ponto { color: var(--tinta-2); margin: 0 10px; font-weight: 400; }
 .pop a { cursor: pointer; color: var(--trilho); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
 .pop a:hover { text-decoration-thickness: 2px; }
 .pop code { font: 12.5px var(--dado); background: var(--faixa); padding: 0 4px; border-radius: 3px; }
-.img-ref { display: inline-block; font: 12px var(--dado); color: var(--tinta-2); background: var(--faixa); padding: 1px 6px; border-radius: 3px; }
+.img-ref, .print-carregando { display: inline-block; font: 12px var(--dado); color: var(--tinta-2); background: var(--faixa); padding: 1px 6px; border-radius: 3px; }
+
+/* prints do rascunho: a imagem com a barra de edição embaixo; mudanças pendentes num aviso preso no topo */
+.pop .print-pop { margin: 8px 0 12px; }
+.print-pop img { display: block; max-width: 100%; max-height: 420px; border: 1px solid var(--fio); border-radius: 4px; }
+.print-pop.mudou img { border-color: var(--trilho); }
+.print-pop .print-msg { padding: 4px 0; font-size: 13px; }
+.print-pop.removido { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 10px; border: 1px dashed var(--borda); border-radius: 4px; }
+.print-barra { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.print-pop.removido .print-barra { margin-top: 0; }
+.print-barra .btn { font-size: 12px; padding: 4px 10px; }
+.print-mudou { font: 600 12px var(--ui); color: var(--trilho); background: var(--faixa); padding: 3px 8px; border-radius: 4px; margin-right: 2px; }
+.mudancas {
+  position: sticky; top: 0; z-index: 2; max-width: 75ch; margin-bottom: 18px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 8px 10px 8px 14px;
+  background: var(--faixa); border-radius: 4px;
+}
+.mudancas p { flex: 1 1 200px; font-weight: 600; }
 
 /* ---------- configurações ---------- */
 .config { max-width: 680px; margin-top: 18px; display: flex; flex-direction: column; }
@@ -301,6 +318,26 @@ legend { padding: 0; }
 .sem-print { margin: 0; padding: 4px 6px; font-size: 13px; }
 #pular-dica { margin-right: auto; }
 #pergunta p { font-size: 15px; max-width: 46ch; }
+
+/* trocar o print: todos os prints da gravação em grade, o atual marcado */
+#galeria { width: min(720px, calc(100vw - 32px)); }
+#galeria form { max-height: calc(100vh - 92px); gap: 12px; }
+.galeria {
+  flex: 1 1 auto; min-height: 0; overflow-y: auto; margin: 0 -22px; padding: 4px 22px 14px;
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); gap: 12px 14px; border-bottom: 1px solid var(--fio);
+}
+.op-galeria { display: flex; flex-direction: column; gap: 4px; cursor: pointer; }
+.op-galeria .miniatura { width: 100%; cursor: pointer; }
+.op-galeria:hover .miniatura { border-color: var(--trilho); }
+.op-galeria .opcao { margin: 0; padding: 4px 6px; font-size: 13px; }
+.op-galeria:has(input:checked) .miniatura { border-color: var(--trilho); box-shadow: inset 0 0 0 1px var(--trilho); }
+
+/* editor de recorte e tarja: a imagem cabe no diálogo; o arraste marca as áreas */
+dialog#editor { width: auto; min-width: min(520px, calc(100vw - 32px)); max-width: min(1100px, calc(100vw - 32px)); }
+dialog#editor[open] { display: flex; flex-direction: column; gap: 10px; }
+.editor-palco { display: grid; place-items: center; min-height: 160px; background: var(--faixa); border-radius: 4px; overflow: hidden; }
+#editor-tela { display: block; cursor: crosshair; touch-action: none; }
+#editor menu [data-editor="desfazer"] { margin-right: auto; }
 
 dialog#print { padding: 0; width: auto; max-width: calc(100vw - 32px); }
 .print-cab {

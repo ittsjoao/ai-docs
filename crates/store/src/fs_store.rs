@@ -8,7 +8,7 @@ use screenmanual_core::domain::{
     caminho_de_print_valido, Candidate, EdicaoPrint, Event, Perguntas, PopResult, Respostas,
     SessionFacts, SessionMeta,
 };
-use screenmanual_core::ports::SessionStore;
+use screenmanual_core::ports::{PrintIlegivel, SessionStore};
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
@@ -252,7 +252,7 @@ impl SessionStore for FsStore {
         }
         let dir = self.dir(id);
         let img = image::open(inside(&dir, origem)?)
-            .with_context(|| format!("falha ao abrir {origem}"))?
+            .context(PrintIlegivel)?
             .to_rgba8();
         let nova = editar(&img, edicao)?;
         let rel = format!(

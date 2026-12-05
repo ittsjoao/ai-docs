@@ -15,8 +15,8 @@ use screenmanual_core::domain::{
     PopFase, PopResult, Respostas, SessionStatus, SkillStatus,
 };
 use screenmanual_core::ports::{
-    AgentOutcome, AreaForaDoPrint, Cancelada, Imaging, PopAgent, Recorder, RecordingHandle,
-    SessionStore,
+    AgentOutcome, AreaForaDoPrint, Cancelada, Imaging, PopAgent, PrintIlegivel, Recorder,
+    RecordingHandle, SessionStore,
 };
 use screenmanual_core::queries::{get_session, list_sessions, SessionSummary};
 use screenmanual_settings::AppConfig;
@@ -477,9 +477,16 @@ impl<D: Deps> App<D> {
         self.deps
             .store()
             .salvar_print_editado(id, origem, edicao)
-            .map_err(|e| match e.downcast_ref::<AreaForaDoPrint>() {
-                Some(a) => ApiError::new("estado_invalido", a.to_string()),
-                None => e.into(),
+            // a tela recebe uma frase simples, sem caminho nem erro do sistema
+            .map_err(|e| {
+                if let Some(a) = e.downcast_ref::<AreaForaDoPrint>() {
+                    ApiError::new("estado_invalido", a.to_string())
+                } else if let Some(p) = e.downcast_ref::<PrintIlegivel>() {
+                    ApiError::new("outro", p.to_string())
+                } else {
+                    eprintln!("cópia do print {origem} falhou: {e:#}");
+                    ApiError::new("outro", "Não consegui salvar a cópia do print.")
+                }
             })
     }
 

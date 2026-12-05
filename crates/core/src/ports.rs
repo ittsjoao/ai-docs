@@ -76,6 +76,11 @@ pub struct Cancelada;
 #[error("A área marcada está fora do print.")]
 pub struct AreaForaDoPrint;
 
+/// O print de origem de uma edição não abriu (apagado da pasta ou arquivo estragado).
+#[derive(Debug, thiserror::Error)]
+#[error("Não consegui abrir esse print.")]
+pub struct PrintIlegivel;
+
 pub trait PopAgent {
     fn run(
         &self,

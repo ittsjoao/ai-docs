@@ -57,6 +57,24 @@ const cont = markdownPop("1. Um.\n2. Dois.\n\n![Tela](a.png)\n\n3. Três.");
 assert.match(cont, /<ol start="3"><li>Três\.<\/li><\/ol>/);
 assert.doesNotMatch(cont, /<img/, "imagem do pop.md vira referência em texto");
 
+// markdown_so_carrega_imagem_da_sessao: print da sessão sozinho na linha vira figura com o passo
+// numerado mais próximo acima; o app troca o span pela imagem
+const fig = markdownPop("## DESCRIÇÃO\n\n1. Abrir.\n2. Clicar em **Gravar**.\n    ![Tela de <gravação>](crops/c1.png)\n    - a. Conferir.\n        ![](shots/001.png)\n3. Fim.");
+assert.match(fig, /<li>Clicar em <strong>Gravar<\/strong>\.<figure class="print-pop" data-print="crops\/c1\.png" data-passo="2"><span class="print-carregando">Tela de &#60;gravação&#62;<\/span><\/figure><ul>/);
+assert.match(fig, /<figure class="print-pop" data-print="shots\/001\.png" data-passo="2"><span class="print-carregando">Print do passo 2<\/span><\/figure>/, "subnível com marcador continua no passo do número");
+assert.doesNotMatch(fig, /<br><figure/, "a figura é bloco: sem quebra de linha antes");
+const solta = markdownPop("Texto antes.\n\n![Tela](crops/c1.png)");
+assert.match(solta, /<p>Texto antes\.<\/p><figure class="print-pop" data-print="crops\/c1\.png"><span class="print-carregando">Tela<\/span><\/figure>/, "sem passo acima: figura sem data-passo");
+assert.doesNotMatch(markdownPop("1. Um.\n\n## LINK TUTORIAL\n\n![Tela](crops/c1.png)"), /data-passo/, "o título encerra a contagem dos passos");
+for (const mau of ["../x.png", "https://x/y.png", "C:\\x.png", "crops/../pop.md", "crops/", "crops/./c1.png", "/crops/c1.png", "shots/a\\b.png", "crops//c1.png"]) {
+  const h = markdownPop(`1. Passo.\n    ![Tela](${mau})`);
+  assert.doesNotMatch(h, /<figure/, `fora da sessão não vira figura: ${mau}`);
+  assert.match(h, /<span class="img-ref">Imagem: Tela<\/span>/, mau);
+}
+assert.doesNotMatch(markdownPop("Veja ![Tela](crops/c1.png) aqui."), /<figure/, "imagem no meio da frase continua texto");
+// quem desenha a figura pode trocar o HTML (o painel põe a barra de edição)
+assert.equal(markdownPop("3. Passo.\n    ![a](crops/c1.png)", (rel, passo, legenda) => `[${rel}|${passo}|${legenda}]`), `<ol start="3"><li>Passo.[crops/c1.png|3|a]</li></ol>`);
+
 // campos da tabela para a placa
 assert.deepEqual(camposPop(pop), { "Código": "FIS-33", "Cargo responsável": "Assistente", "Periodicidade": "Mensal" });
 assert.deepEqual(camposPop("sem tabela"), {});

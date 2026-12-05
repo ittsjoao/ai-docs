@@ -61,3 +61,9 @@ export type Evento =
   | { evento: "pedir_titulo" }
   | { evento: "aviso"; texto: string }
   | { evento: "confirmar_sair" };
+/** Área de um print em pixels da imagem original. */
+export interface RetPrint { x: number; y: number; w: number; h: number; }
+/** Pedido do `editar_print`: a cópia nova sai recortada ou com tarjas pretas. */
+export type EdicaoPrint = ({ tipo: "recortar" } & RetPrint) | { tipo: "tarjar"; retangulos: RetPrint[] };
+/** Mudança no print de um passo do rascunho, guardada até "Aplicar nos prints". */
+export type MudancaPrint = { passo: number; tipo: "trocar"; imagem: string } | { passo: number; tipo: "remover" };

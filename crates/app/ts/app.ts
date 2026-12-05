@@ -1,11 +1,13 @@
 // UI do Pops: TS puro, sem framework; o Tauri vem em window.__TAURI__.
-import type { Resumo, Detalhe, Inicio, Config, ApiError, Perguntas, Evento, Candidato, Passo, PassoId, Atalhos } from "./tipos.js";
+import type { Resumo, Detalhe, Inicio, Config, ApiError, Perguntas, Evento, Candidato, Passo, PassoId, Atalhos, MudancaPrint } from "./tipos.js";
 import { icone, type NomeIcone } from "./icones.js";
 import { esc } from "./texto.js";
 import { ligarEscolhas, sincronizarEscolhas } from "./escolha.js";
 import {
   abrirNova, lerNova, abrirPerguntas, lerRespostas, respostasCompletas, marcarRespondida, abrirAjuste, lerAjuste, perguntar, ligarDialogos,
+  escolherPrint,
 } from "./dialogos.js";
+import { abrirEditor, carregarFiguras, comMudanca, ligarEditor, semMudanca, textoAjustePrints, type ModoEditor } from "./editor-print.js";
 import {
   atalhoDoTeclado, atalhosAlterados, atalhosSalvos, htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk,
   DICA_CAPTURA, type ChaveAtalho, type Execucao,
@@ -40,6 +42,8 @@ const st = {
   /** "Tentar de novo": a última ação disparada para cada sessão. */
   ultima: {} as Record<string, () => void>,
   menu: false,
+  /** Prints mudados no rascunho de cada sessão, com o texto do POP em que foram feitos. */
+  prints: {} as Record<string, { texto: string; lista: MudancaPrint[] }>,
 };
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -80,6 +84,8 @@ async function carregar(): Promise<void> {
     if (n !== cargaAtual) return;
     if (sel !== st.sel) st.menu = false;
     Object.assign(st, { inicio, sessoes, sel, det, texto, registro, falha: "" });
+    // a IA reescreveu o POP: os números dos passos podem ter mudado
+    if (sel && texto !== null && st.prints[sel] && st.prints[sel].texto !== texto) delete st.prints[sel];
     if (st.tela === "sessao") {
       // uma conferência falhou: a configuração inicial toma a tela
       if (inicio.configurado === false) abrirAssistente(false);
@@ -255,8 +261,11 @@ const desenhado = new WeakMap<HTMLElement, string>();
 function trocar(el: HTMLElement, html: string): void {
   if (desenhado.get(el) === html) return;
   const foco = document.activeElement as HTMLElement | null;
+  // na barra de um print do POP, o mesmo botão da mesma figura
+  const figura = foco?.closest<HTMLElement>("figure[data-passo]");
   const chave = foco && el.contains(foco)
-    ? ["data-sessao", "data-passo", "data-acao", "data-print"].map((a) => foco.hasAttribute(a) ? `[${a}="${CSS.escape(foco.getAttribute(a)!)}"]` : "").find(Boolean)
+    ? (figura ? `figure[data-passo="${figura.dataset.passo}"] ` : "") +
+      (["data-sessao", "data-passo", "data-acao", "data-print"].map((a) => foco.hasAttribute(a) ? `[${a}="${CSS.escape(foco.getAttribute(a)!)}"]` : "").find(Boolean) ?? "")
     : undefined;
   el.innerHTML = html;
   desenhado.set(el, html);
@@ -319,8 +328,48 @@ function renderPainel(): void {
   if (!d) return trocar(p, st.sessoes.length ? "" : htmlPrimeiroUso());
   trocar(p, htmlPainel({
     det: d, texto: st.texto, progresso: st.progresso[d.id] ?? "", inicio: st.inicio, sessoes: st.sessoes,
-    podeRepetir: !!st.ultima[d.id] || !d.pop, menuAberto: st.menu,
+    podeRepetir: !!st.ultima[d.id] || !d.pop, menuAberto: st.menu, mudancas: st.prints[d.id]?.lista ?? [],
   }));
+  carregarFiguras(d.id, p);
+}
+
+// ---------- prints do rascunho ----------
+
+function guardarPrints(id: string, lista: MudancaPrint[]): void {
+  if (!lista.length) delete st.prints[id];
+  else st.prints[id] = { texto: st.prints[id]?.texto ?? st.texto ?? "", lista };
+}
+
+/** Botão da barra de um print do POP: troca, edita ou remove e guarda a mudança até "Aplicar nos prints". */
+async function mudarPrint(id: string, b: HTMLElement): Promise<void> {
+  const fig = b.closest<HTMLElement>("figure[data-passo]");
+  if (!fig) return;
+  const passo = Number(fig.dataset.passo);
+  const original = fig.dataset.original!;
+  const atual = fig.dataset.print ?? original;
+  const acao = b.dataset.acao!;
+  const lista = st.prints[id]?.lista ?? [];
+  let m: MudancaPrint | null = null;
+  switch (acao) {
+    case "print-desfazer": guardarPrints(id, semMudanca(lista, passo)); break;
+    case "print-remover": m = { passo, tipo: "remover" }; break;
+    case "print-trocar": {
+      const prints = await invoke<string[]>("prints", { id }).catch((e) => { st.aviso = mensagem(e); return null; });
+      const rel = prints && await escolherPrint(id, passo, atual, prints);
+      if (rel) m = { passo, tipo: "trocar", imagem: rel };
+      break;
+    }
+    default: {
+      const rel = await abrirEditor({ id, rel: atual, passo, modo: acao.slice("print-".length) as ModoEditor });
+      if (rel) m = { passo, tipo: "trocar", imagem: rel };
+    }
+  }
+  // a lista pode ter mudado enquanto o diálogo estava aberto
+  if (m) guardarPrints(id, comMudanca(st.prints[id]?.lista ?? [], m, original));
+  render();
+  // o foco volta para a barra do mesmo passo (Remover e Desfazer trocam os botões dela)
+  const barra = `#painel figure[data-passo="${passo}"]`;
+  ($<HTMLElement>(`${barra} [data-acao="${acao}"]`) ?? $<HTMLElement>(`${barra} button`))?.focus();
 }
 
 // ---------- eventos do DOM ----------
@@ -328,6 +377,7 @@ function renderPainel(): void {
 ligarEscolhas();
 ligarPrint();
 ligarDialogos();
+ligarEditor();
 
 function fecharMenu(): void {
   if (!st.menu) return;
@@ -440,7 +490,7 @@ document.addEventListener("click", async (ev) => {
   }
   const sessao = alvo.closest<HTMLElement>("[data-sessao]");
   if (sessao) return selecionar(sessao.dataset.sessao!);
-  const linha = alvo.closest<HTMLElement>("[data-print]");
+  const linha = alvo.closest<HTMLElement>("#registro [data-print]");
   if (linha && st.det) return abrirPrint(st.det.id, st.registro[Number(linha.dataset.print)]);
 
   const b = alvo.closest<HTMLElement>("[data-acao]");
@@ -468,11 +518,32 @@ document.addEventListener("click", async (ev) => {
     case "recarregar": return carregar();
     case "responder": return abrirDuvidas(id);
     case "ajuste": return abrirAjuste();
+    case "print-trocar":
+    case "print-recortar":
+    case "print-tarjar":
+    case "print-remover":
+    case "print-desfazer": return d && mudarPrint(id, b);
+    case "aplicar-prints": {
+      const p = st.prints[id];
+      if (!p) return;
+      delete st.prints[id];
+      disparar(id, "ajustar", { id, texto: textoAjustePrints(p.lista) });
+      return render();
+    }
+    case "descartar-prints":
+      if (!(await perguntar("Descartar as mudanças nos prints? O POP continua com os prints de antes.", "Descartar", true))) return;
+      delete st.prints[id];
+      return render();
     case "publicar": {
       const edicao = d?.status === "edit_ready" || d?.pop?.fase === "edicao-pronta";
+      const n = st.prints[id]?.lista.length ?? 0;
+      // sem aplicar, os prints mudados não entram na wiki
+      const pendente = !n ? "" : n === 1
+        ? " O print que você mudou ainda não foi aplicado e fica de fora."
+        : ` Os ${n} prints que você mudou ainda não foram aplicados e ficam de fora.`;
       const ok = edicao
-        ? await perguntar("Aplicar as alterações no POP publicado? A versão anterior fica no histórico da wiki.", "Aplicar na wiki")
-        : await perguntar("Publicar o POP na wiki? Todos do departamento vão poder ver.", "Publicar");
+        ? await perguntar(`Aplicar as alterações no POP publicado? A versão anterior fica no histórico da wiki.${pendente}`, "Aplicar na wiki")
+        : await perguntar(`Publicar o POP na wiki? Todos do departamento vão poder ver.${pendente}`, "Publicar");
       if (ok) disparar(id, "publicar");
       return;
     }

@@ -94,6 +94,32 @@
       </form>
     </dialog>
 
+    <dialog id="galeria" aria-labelledby="galeria-titulo">
+      <form data-form="galeria" novalidate>
+        <h2 id="galeria-titulo">Trocar o print</h2>
+        <div id="galeria-lista" class="galeria" role="radiogroup" aria-labelledby="galeria-titulo"></div>
+        <menu>
+          <button type="button" class="btn sec" data-acao="fechar-dialogo">Cancelar</button>
+          <button class="btn pri">Usar este print</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="editor" aria-labelledby="editor-titulo" aria-describedby="editor-dica">
+      <h2 id="editor-titulo"></h2>
+      <p class="dica" id="editor-dica"></p>
+      <div class="editor-palco">
+        <canvas id="editor-tela" role="img" hidden></canvas>
+        <p class="print-msg" id="editor-msg"></p>
+      </div>
+      <p class="erro-campo" id="editor-erro" role="alert"></p>
+      <menu>
+        <button type="button" class="btn sec" data-editor="desfazer">Desfazer</button>
+        <button type="button" class="btn sec" data-editor="cancelar">Cancelar</button>
+        <button type="button" class="btn pri" data-editor="concluir">Concluir</button>
+      </menu>
+    </dialog>
+
     <dialog id="pergunta" aria-labelledby="pergunta-texto">
       <p id="pergunta-texto"></p>
       <menu>

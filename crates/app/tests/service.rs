@@ -827,6 +827,26 @@ fn editar_print_recusa_caminho_fora_da_sessao() {
     );
 }
 
+#[test]
+fn editar_print_sem_origem_legivel_vira_frase_simples() {
+    let (app, _rx) = app("editar-print-ilegivel");
+    let id = rascunho(&app, "Manual");
+    let dir = app.deps().store.dir(&id);
+    std::fs::create_dir_all(dir.join("shots")).unwrap();
+    std::fs::write(dir.join("shots/002.png"), b"nao e png").unwrap();
+    let corte = EdicaoPrint::Recortar {
+        x: 0,
+        y: 0,
+        w: 5,
+        h: 5,
+    };
+    // print apagado da pasta ou arquivo estragado: sem caminho nem erro técnico na tela
+    for rel in ["shots/001.png", "shots/002.png"] {
+        let e = app.editar_print(&id, rel, &corte).unwrap_err();
+        assert_eq!(e.mensagem, "Não consegui abrir esse print.", "{rel}");
+    }
+}
+
 fn erp() -> Respostas {
     serde_json::from_str(r#"{"respostas":[{"id":"q1","escolhas":["ERP"]}]}"#).unwrap()
 }

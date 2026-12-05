@@ -8,6 +8,25 @@ const RE_TITULO = /^(#{1,6}) +(.*)$/;
 const RE_LINHA = /^ {0,3}([-*_])( *\1){2,} *$/;
 const RE_SEPARADOR = /^\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/;
 const RE_INLINE = /!\[([^\]]*)\]\(([^)\s]*)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|`([^`]+)`/g;
+/** Imagem sozinha na linha (o padrão do POP põe o print como subnível do passo). */
+const RE_IMAGEM = /^!\[([^\]]*)\]\(([^)\s]*)\)$/;
+
+/**
+ * Desenha o print da sessão no POP. `legenda` já vem escapada; `passo` é o número do passo da
+ * DESCRIÇÃO acima, quando há um.
+ */
+export type Figura = (rel: string, passo: number | undefined, legenda: string) => string;
+
+/** Marcação que o app troca pela imagem (comando `print`). */
+export const figuraPadrao: Figura = (rel, passo, legenda) =>
+  `<figure class="print-pop" data-print="${esc(rel)}"${passo === undefined ? "" : ` data-passo="${passo}"`}><span class="print-carregando">${legenda}</span></figure>`;
+
+/** `crops/…` ou `shots/…` dentro da pasta da sessão (a mesma regra do `caminho_de_print_valido`). */
+export function printDaSessao(rel: string): boolean {
+  if (/[\\:]/.test(rel)) return false;
+  const [pasta, ...resto] = rel.split("/");
+  return (pasta === "crops" || pasta === "shots") && resto.length > 0 && resto.every((c) => c !== "" && c !== "." && c !== "..");
+}
 
 /** Negrito, código, links e imagens; o resto do texto escapado. */
 function inline(s: string): string {
@@ -42,12 +61,24 @@ export function camposPop(md: string): Record<string, string> {
   return out;
 }
 
-/** HTML escapado do pop.md: citação, tabela, `---`, títulos, listas aninhadas (4 espaços), negrito e links. */
-export function markdownPop(md: string): string {
+/**
+ * HTML escapado do pop.md: citação, tabela, `---`, títulos, listas aninhadas (4 espaços), negrito,
+ * links e os prints da sessão (desenhados por `figura`).
+ */
+export function markdownPop(md: string, figura: Figura = figuraPadrao): string {
   const linhas = md.replace(/\r\n?/g, "\n").split("\n");
   const out: string[] = [];
   const pilha: Lista[] = [];
   let paragrafo: string[] = [];
+  /** Número do último passo da lista numerada de fora; o título encerra a contagem. */
+  let passo: number | undefined;
+
+  /** A linha é só um print da sessão: a figura dele; senão `null`. */
+  const comoFigura = (l: string): string | null => {
+    const m = RE_IMAGEM.exec(l.trim());
+    if (!m || !printDaSessao(m[2])) return null;
+    return figura(m[2], passo, esc(m[1] || (passo === undefined ? "Print" : `Print do passo ${passo}`)));
+  };
 
   const fecharParagrafo = () => {
     if (paragrafo.length) out.push(`<p>${paragrafo.map(inline).join("<br>")}</p>`);
@@ -87,20 +118,24 @@ export function markdownPop(md: string): string {
       const nivel = Math.round(it[1].length / 4);
       const numerada = /\d/.test(it[2]);
       const numero = numerada ? parseInt(it[2], 10) : 0;
+      if (numerada && nivel === 0) passo = numero;
       item(nivel, numerada ? "ol" : "ul", numero, it[3]);
       continue;
     }
     // linha recuada dentro de uma lista: continua o item aberto
     if (pilha.length && /^\s/.test(l)) {
-      out.push(`<br>${inline(l.trim())}`);
+      out.push(comoFigura(l) ?? `<br>${inline(l.trim())}`);
       continue;
     }
 
     fecharParagrafo();
     fecharListas();
+    const f = comoFigura(l);
+    if (f) { out.push(f); continue; }
 
     const t = RE_TITULO.exec(l);
     if (t) {
+      passo = undefined;
       const n = Math.min(Math.max(t[1].length, 2), 4); // o h1 é o título da página, fora do corpo
       out.push(`<h${n}>${inline(t[2])}</h${n}>`);
     } else if (RE_LINHA.test(l)) {

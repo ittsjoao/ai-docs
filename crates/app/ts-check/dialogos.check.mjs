@@ -1,4 +1,4 @@
-import { novaGravacao, faltandoNaNova, proximaRodada, marcarRespondida, respostasCompletas, htmlPerguntas } from "../ui/dialogos.js";
+import { novaGravacao, faltandoNaNova, proximaRodada, marcarRespondida, respostasCompletas, htmlPerguntas, htmlGaleria } from "../ui/dialogos.js";
 import assert from "node:assert/strict";
 
 // nova gravação nos três modos: o que não vale para o modo vai como null
@@ -64,5 +64,12 @@ assert.match(prints, /Clicar em <b>Gravar<\/b>/);
 assert.doesNotMatch(prints, /<já>/);
 assert.doesNotMatch(prints, /Outra resposta/);
 assert.ok(respostasCompletas([{ id: "prints", escolhas: [], outro: null, prints: [{ n: 3, imagem: null }] }]));
+
+// galeria do Trocar: um rádio por print, o atual marcado; o nome diz o tipo (cópia editada à parte)
+const galeria = htmlGaleria(["crops/c001.png", "crops/u001.png", "shots/001.png", "shots/002.png"], "shots/002.png");
+assert.equal((galeria.match(/type="radio"/g) ?? []).length, 4);
+assert.match(galeria, /value="shots\/002\.png" checked><span>Tela inteira 2 · atual<\/span>/);
+assert.match(galeria, /<span>Cópia editada<\/span>/);
+assert.equal((galeria.match(/ checked/g) ?? []).length, 1);
 
 console.log("diálogos ok");

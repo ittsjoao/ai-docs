@@ -104,9 +104,9 @@ export function proximaRodada(id: string): number {
 const comNegrito = (s: string) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>");
 const semMarcas = (s: string) => s.replace(/\*\*/g, "");
 
-/** Nome de cada print do passo; o mesmo tipo repetido ganha número. */
-function nomesDosPrints(opcoes: string[]): string[] {
-  const nome = (o: string) => o.startsWith("crops/") ? "Recorte do clique" : "Tela inteira";
+/** Nome de cada print; o mesmo tipo repetido ganha número. */
+export function nomesDosPrints(opcoes: string[]): string[] {
+  const nome = (o: string) => o.startsWith("crops/u") ? "Cópia editada" : o.startsWith("crops/") ? "Recorte do clique" : "Tela inteira";
   const total = new Map<string, number>();
   for (const o of opcoes) total.set(nome(o), (total.get(nome(o)) ?? 0) + 1);
   const visto = new Map<string, number>();
@@ -121,7 +121,7 @@ function nomesDosPrints(opcoes: string[]): string[] {
 
 /**
  * Pergunta de prints: cada passo com as miniaturas e um rádio por print, mais "Sem print".
- * A primeira opção vem marcada; as imagens chegam depois, por `carregarMiniaturas`.
+ * A primeira opção vem marcada; as imagens chegam depois, pela fila de miniaturas.
  */
 function htmlPrints(q: Pergunta): string {
   const passos = (q.passos ?? []).map((p) => {
@@ -175,52 +175,97 @@ export function lerRespostas(f: HTMLFormElement): Resposta[] {
 /** Toda pergunta tem uma opção marcada ou uma resposta escrita. */
 export const respostasCompletas = (r: Resposta[]) => r.every((x) => x.escolhas.length > 0 || !!x.outro || !!x.prints?.length);
 
-/** URLs das miniaturas abertas; liberadas quando as perguntas fecham ou mudam. */
-let miniaturas: string[] = [];
-let carga = 0;
-
-function liberarMiniaturas(): void {
-  carga++; // miniatura que ainda chegar é descartada
-  miniaturas.forEach((u) => URL.revokeObjectURL(u));
-  miniaturas = [];
-}
-
 /** Miniaturas pedidas ao mesmo tempo (até 40 passos × 4 prints numa pergunta). */
 const PEDIDOS_JUNTOS = 4;
 
-/** Pede ao app cada miniatura da pergunta de prints, em fila; a que não abrir vira um aviso curto. */
-function carregarMiniaturas(id: string, raiz: HTMLElement): void {
-  const minha = carga;
-  const fila = [...raiz.querySelectorAll<HTMLImageElement>("img[data-rel]")];
-  const seguir = async (): Promise<void> => {
-    for (let img = fila.shift(); img && minha === carga; img = fila.shift()) {
-      const rel = img.dataset.rel!;
-      try {
-        const bytes = await __TAURI__.core.invoke<ArrayBuffer>("print", { id, rel });
-        if (minha !== carga) return;
-        const url = urlDoPrint(bytes, rel);
-        miniaturas.push(url);
-        img.src = url;
-      } catch {
-        if (minha === carga) img.replaceWith(Object.assign(document.createElement("span"), { className: "miniatura-msg", textContent: "Print não encontrado" }));
-      }
-    }
+/**
+ * Miniaturas de um diálogo: pede cada `img[data-rel]` ao app, em fila, e libera as URLs quando o
+ * diálogo fecha ou muda. A que não abrir vira um aviso curto.
+ */
+function filaDeMiniaturas() {
+  let urls: string[] = [];
+  let carga = 0;
+  return {
+    liberar(): void {
+      carga++; // miniatura que ainda chegar é descartada
+      urls.forEach((u) => URL.revokeObjectURL(u));
+      urls = [];
+    },
+    carregar(id: string, raiz: HTMLElement): void {
+      const minha = carga;
+      const fila = [...raiz.querySelectorAll<HTMLImageElement>("img[data-rel]")];
+      const seguir = async (): Promise<void> => {
+        for (let img = fila.shift(); img && minha === carga; img = fila.shift()) {
+          const rel = img.dataset.rel!;
+          try {
+            const bytes = await __TAURI__.core.invoke<ArrayBuffer>("print", { id, rel });
+            if (minha !== carga) return;
+            const url = urlDoPrint(bytes, rel);
+            urls.push(url);
+            img.src = url;
+          } catch {
+            if (minha === carga) img.replaceWith(Object.assign(document.createElement("span"), { className: "miniatura-msg", textContent: "Print não encontrado" }));
+          }
+        }
+      };
+      for (let i = 0; i < PEDIDOS_JUNTOS; i++) void seguir();
+    },
   };
-  for (let i = 0; i < PEDIDOS_JUNTOS; i++) void seguir();
 }
+
+const miniDuvidas = filaDeMiniaturas();
+const miniGaleria = filaDeMiniaturas();
 
 export function abrirPerguntas(id: string, p: Perguntas): void {
   const dlg = $<HTMLDialogElement>("#duvidas");
   // a mesma rodada já está aberta: não apaga o que a pessoa marcou
   if (dlg.open && dlg.dataset.id === id) return;
-  liberarMiniaturas();
+  miniDuvidas.liberar();
   $("#lista-duvidas").innerHTML = htmlPerguntas(p);
-  carregarMiniaturas(id, $("#lista-duvidas"));
+  miniDuvidas.carregar(id, $("#lista-duvidas"));
   $("#duvidas-rodada").textContent = `Rodada ${proximaRodada(id)}`;
   $("#duvidas-aviso").textContent = "";
   $("#lista-duvidas").scrollTop = 0;
   dlg.dataset.id = id;
   if (!dlg.open) dlg.showModal();
+}
+
+// ---------- trocar o print de um passo ----------
+
+/** Galeria com todos os prints da gravação; o print atual do passo vem marcado. O nome no rádio diz qual é. */
+export function htmlGaleria(prints: string[], atual: string): string {
+  if (!prints.length) return `<p class="dica">Esta gravação não tem prints.</p>`;
+  const nomes = nomesDosPrints(prints);
+  return prints.map((rel, i) => {
+    const nome = rel === atual ? `${nomes[i]} · atual` : nomes[i];
+    return `<label class="op-galeria"><span class="miniatura"><img data-rel="${esc(rel)}" alt=""></span>
+      <span class="opcao"><input type="radio" name="print" value="${esc(rel)}"${rel === atual ? " checked" : ""}><span>${esc(nome)}</span></span></label>`;
+  }).join("");
+}
+
+/**
+ * Abre a galeria para trocar o print do passo. Devolve o print escolhido, ou `null` se a pessoa
+ * cancelou. `prints` vem do comando `prints`.
+ */
+export function escolherPrint(id: string, passo: number, atual: string, prints: string[]): Promise<string | null> {
+  const dlg = $<HTMLDialogElement>("#galeria");
+  const f = dlg.querySelector("form")!;
+  miniGaleria.liberar();
+  $("#galeria-titulo").textContent = `Trocar o print do passo ${passo}`;
+  $("#galeria-lista").innerHTML = htmlGaleria(prints, atual);
+  $("#galeria-lista").scrollTop = 0;
+  miniGaleria.carregar(id, $("#galeria-lista"));
+  dlg.showModal();
+  (f.querySelector<HTMLInputElement>('input[name="print"]:checked') ?? f.querySelector<HTMLElement>("input, button"))?.focus();
+  return new Promise((ok) => {
+    f.onsubmit = (e) => {
+      e.preventDefault();
+      const rel = String(new FormData(f).get("print") ?? "");
+      dlg.close();
+      ok(rel || null);
+    };
+    dlg.onclose = () => ok(null); // depois do submit não muda nada: a promessa já resolveu
+  });
 }
 
 // ---------- pedir ajuste ----------
@@ -265,7 +310,8 @@ export function perguntar(texto: string, acao: string, perigo = false): Promise<
 /** Liga os comportamentos dos diálogos por delegação; chamar uma vez. */
 export function ligarDialogos(): void {
   const duvidas = $<HTMLDialogElement>("#duvidas");
-  duvidas.addEventListener("close", liberarMiniaturas);
+  duvidas.addEventListener("close", miniDuvidas.liberar);
+  $<HTMLDialogElement>("#galeria").addEventListener("close", miniGaleria.liberar);
   // a miniatura amplia por cima das perguntas, no mesmo diálogo do registro
   duvidas.addEventListener("click", (ev) => {
     const b = (ev.target as HTMLElement).closest<HTMLElement>("[data-ampliar]");
