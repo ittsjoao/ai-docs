@@ -11,8 +11,8 @@ use screenmanual_core::commands::{
     publicar_pop, refazer_pop, start_recording, stop_recording, CommandError,
 };
 use screenmanual_core::domain::{
-    Activity, Candidate, Escopo, NovaGravacao, Perguntas, PopFase, PopResult, Respostas,
-    SessionStatus, SkillStatus,
+    caminho_de_print_valido, Activity, Candidate, Escopo, NovaGravacao, Perguntas, PopFase,
+    PopResult, Respostas, SessionStatus, SkillStatus,
 };
 use screenmanual_core::ports::{
     AgentOutcome, Cancelada, Imaging, PopAgent, Recorder, RecordingHandle, SessionStore,
@@ -275,13 +275,9 @@ fn estado_gravacao(pausado: Option<bool>) -> EstadoGravacao {
     }
 }
 
-/// Print ou recorte da sessão: `shots/...` ou `crops/...`, sem `..` nem caminho absoluto.
+/// Print ou recorte da sessão, pela mesma regra da pergunta de prints.
 fn validar_print(rel: &str) -> Result<(), ApiError> {
-    let mut comps = Path::new(rel).components();
-    let pasta_ok =
-        matches!(comps.next(), Some(Component::Normal(p)) if p == "shots" || p == "crops");
-    let resto: Vec<_> = comps.collect();
-    if pasta_ok && !resto.is_empty() && resto.iter().all(|c| matches!(c, Component::Normal(_))) {
+    if caminho_de_print_valido(rel) {
         Ok(())
     } else {
         Err(ApiError::new("estado_invalido", "imagem inválida"))

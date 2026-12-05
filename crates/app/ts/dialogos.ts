@@ -185,21 +185,28 @@ function liberarMiniaturas(): void {
   miniaturas = [];
 }
 
-/** Pede ao app cada miniatura da pergunta de prints; a que não abrir vira um aviso curto. */
+/** Miniaturas pedidas ao mesmo tempo (até 40 passos × 4 prints numa pergunta). */
+const PEDIDOS_JUNTOS = 4;
+
+/** Pede ao app cada miniatura da pergunta de prints, em fila; a que não abrir vira um aviso curto. */
 function carregarMiniaturas(id: string, raiz: HTMLElement): void {
   const minha = carga;
-  raiz.querySelectorAll<HTMLImageElement>("img[data-rel]").forEach(async (img) => {
-    const rel = img.dataset.rel!;
-    try {
-      const bytes = await __TAURI__.core.invoke<ArrayBuffer>("print", { id, rel });
-      if (minha !== carga) return;
-      const url = urlDoPrint(bytes, rel);
-      miniaturas.push(url);
-      img.src = url;
-    } catch {
-      if (minha === carga) img.replaceWith(Object.assign(document.createElement("span"), { className: "miniatura-msg", textContent: "Print não encontrado" }));
+  const fila = [...raiz.querySelectorAll<HTMLImageElement>("img[data-rel]")];
+  const seguir = async (): Promise<void> => {
+    for (let img = fila.shift(); img && minha === carga; img = fila.shift()) {
+      const rel = img.dataset.rel!;
+      try {
+        const bytes = await __TAURI__.core.invoke<ArrayBuffer>("print", { id, rel });
+        if (minha !== carga) return;
+        const url = urlDoPrint(bytes, rel);
+        miniaturas.push(url);
+        img.src = url;
+      } catch {
+        if (minha === carga) img.replaceWith(Object.assign(document.createElement("span"), { className: "miniatura-msg", textContent: "Print não encontrado" }));
+      }
     }
-  });
+  };
+  for (let i = 0; i < PEDIDOS_JUNTOS; i++) void seguir();
 }
 
 export function abrirPerguntas(id: string, p: Perguntas): void {

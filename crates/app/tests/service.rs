@@ -750,6 +750,8 @@ fn print_recusa_caminho_fora_das_pastas() {
             pasta.as_bytes()
         );
     }
+    // a mesma regra da pergunta de prints: `.` no meio não sai da pasta
+    assert_eq!(app.print(&id, "crops/./c001.png").unwrap(), b"crops");
     for rel in [
         "../session.json",
         "pop.md",
@@ -760,6 +762,8 @@ fn print_recusa_caminho_fora_das_pastas() {
         "/crops/c001.png",
         r"C:\crops\c001.png",
         r"crops\..\pop.md",
+        r"crops\c001.png",
+        "crops/c001.png:stream",
         "",
     ] {
         assert_eq!(

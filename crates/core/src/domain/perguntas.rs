@@ -1,5 +1,6 @@
 //! Dúvidas da IA antes de escrever o manual (spec 2026-10-08 §4).
 use std::collections::HashSet;
+use std::path::{Component, Path};
 
 use serde::{Deserialize, Serialize};
 
@@ -29,12 +30,18 @@ pub struct PassoPrint {
     pub opcoes: Vec<String>,
 }
 
-/// Print de `crops/` ou `shots/`, sem sair da pasta da sessão.
-fn print_da_sessao(rel: &str) -> bool {
-    (rel.starts_with("crops/") || rel.starts_with("shots/"))
-        && !rel.contains("..")
-        && !rel.contains('\\')
-        && rel.len() > "crops/".len()
+/// Print ou recorte da sessão: `crops/...` ou `shots/...`, só com `/` e sem sair da pasta
+/// (sem `..`, `\`, `:` nem caminho absoluto). Vale para a pergunta de prints e para o comando
+/// `print` do app.
+pub fn caminho_de_print_valido(rel: &str) -> bool {
+    if rel.contains('\\') || rel.contains(':') {
+        return false;
+    }
+    let mut comps = Path::new(rel).components();
+    let pasta_ok =
+        matches!(comps.next(), Some(Component::Normal(p)) if p == "crops" || p == "shots");
+    let resto: Vec<_> = comps.collect();
+    pasta_ok && !resto.is_empty() && resto.iter().all(|c| matches!(c, Component::Normal(_)))
 }
 
 impl Pergunta {
@@ -61,7 +68,7 @@ impl Pergunta {
                     if !(1..=4).contains(&passo.opcoes.len()) {
                         return Err(format!("{}: passo {} com 1 a 4 prints", self.id, passo.n));
                     }
-                    if let Some(o) = passo.opcoes.iter().find(|o| !print_da_sessao(o)) {
+                    if let Some(o) = passo.opcoes.iter().find(|o| !caminho_de_print_valido(o)) {
                         return Err(format!(
                             "{}: print fora de crops/ ou shots/: {o:?}",
                             self.id
@@ -299,6 +306,35 @@ mod tests {
                 .validar()
                 .is_err()
         );
+    }
+
+    #[test]
+    fn caminho_de_print_fica_em_crops_ou_shots() {
+        for ok in [
+            "crops/c004.png",
+            "shots/00031200.png",
+            "crops/./a.png",
+            "crops/sub/a.png",
+        ] {
+            assert!(caminho_de_print_valido(ok), "{ok}");
+        }
+        for ruim in [
+            "",
+            "crops",
+            "crops/",
+            "pop.md",
+            "material/a.png",
+            "crops/../estado.json",
+            "crops/a/../../pop.md",
+            "/crops/a.png",
+            "./crops/a.png",
+            r"crops\a.png",
+            r"C:\crops\a.png",
+            "C:/crops/a.png",
+            "crops/c:a.png",
+        ] {
+            assert!(!caminho_de_print_valido(ruim), "{ruim}");
+        }
     }
 
     #[test]

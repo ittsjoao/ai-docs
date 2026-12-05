@@ -88,7 +88,9 @@ export async function abrirImagem(id: string, rel: string, legendaHtml: string, 
     fecharUrl();
     urlAberta = urlDoPrint(bytes, rel);
     const img = document.createElement("img");
-    img.alt = `Print do passo: ${legenda.textContent}`;
+    // a legenda da pergunta de prints já começa com "Passo N"
+    const texto = legenda.textContent ?? "";
+    img.alt = texto.startsWith("Passo ") ? texto : `Print do passo: ${texto}`;
     img.src = urlAberta;
     corpo.replaceChildren(img);
   } catch {
