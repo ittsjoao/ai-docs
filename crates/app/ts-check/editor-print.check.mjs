@@ -1,4 +1,4 @@
-import { textoAjustePrints, comMudanca, semMudanca, retNaImagem } from "../ui/editor-print.js";
+import { textoAjustePrints, textoAjusteComPrints, comMudanca, semMudanca, retNaImagem } from "../ui/editor-print.js";
 import assert from "node:assert/strict";
 
 // texto do ajuste: uma linha por passo, em ordem, no formato que a skill entende
@@ -7,6 +7,10 @@ assert.equal(textoAjustePrints([
   { passo: 3, tipo: "trocar", imagem: "crops/u001.png" },
 ]), "Troque a imagem do passo 3 para crops/u001.png.\nRemova a imagem do passo 5.");
 assert.equal(textoAjustePrints([]), "");
+
+// "Pedir ajuste" com prints pendentes: o pedido da pessoa e, depois, as linhas dos prints
+assert.equal(textoAjusteComPrints("Trocar o título.", [{ passo: 2, tipo: "remover" }]), "Trocar o título.\nRemova a imagem do passo 2.");
+assert.equal(textoAjusteComPrints("Trocar o título.", []), "Trocar o título.");
 
 // a mudança mais nova do passo vale; voltar ao print original tira o passo da lista
 let l = comMudanca([], { passo: 3, tipo: "trocar", imagem: "crops/u001.png" }, "crops/c004.png");

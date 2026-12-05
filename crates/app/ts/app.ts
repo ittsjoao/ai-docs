@@ -7,7 +7,7 @@ import {
   abrirNova, lerNova, abrirPerguntas, lerRespostas, respostasCompletas, marcarRespondida, abrirAjuste, lerAjuste, perguntar, ligarDialogos,
   escolherPrint,
 } from "./dialogos.js";
-import { abrirEditor, carregarFiguras, comMudanca, ligarEditor, semMudanca, textoAjustePrints, type ModoEditor } from "./editor-print.js";
+import { abrirEditor, carregarFiguras, comMudanca, ligarEditor, semMudanca, textoAjusteComPrints, textoAjustePrints, type ModoEditor } from "./editor-print.js";
 import {
   atalhoDoTeclado, atalhosAlterados, atalhosSalvos, htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk,
   DICA_CAPTURA, type ChaveAtalho, type Execucao,
@@ -517,7 +517,7 @@ document.addEventListener("click", async (ev) => {
     case "repetir": return d && repetir(d);
     case "recarregar": return carregar();
     case "responder": return abrirDuvidas(id);
-    case "ajuste": return abrirAjuste();
+    case "ajuste": return abrirAjuste(st.prints[id]?.lista.length ?? 0);
     case "print-trocar":
     case "print-recortar":
     case "print-tarjar":
@@ -658,7 +658,11 @@ document.addEventListener("submit", async (ev) => {
       const texto = lerAjuste(f);
       if (texto === null) return;
       $<HTMLDialogElement>("#ajuste").close();
-      return disparar(id, "ajustar", { id, texto });
+      // os prints mudados vão junto: o ajuste reescreve o POP e eles se perderiam
+      const prints = st.prints[id]?.lista ?? [];
+      delete st.prints[id];
+      disparar(id, "ajustar", { id, texto: textoAjusteComPrints(texto, prints) });
+      return render();
     }
     case "duvidas": {
       const dlg = $<HTMLDialogElement>("#duvidas");

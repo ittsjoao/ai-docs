@@ -482,6 +482,7 @@ impl<D: Deps> App<D> {
                 if let Some(a) = e.downcast_ref::<AreaForaDoPrint>() {
                     ApiError::new("estado_invalido", a.to_string())
                 } else if let Some(p) = e.downcast_ref::<PrintIlegivel>() {
+                    eprintln!("print {origem} não abriu: {e:#}");
                     ApiError::new("outro", p.to_string())
                 } else {
                     eprintln!("cópia do print {origem} falhou: {e:#}");

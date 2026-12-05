@@ -59,9 +59,9 @@ assert.doesNotMatch(cont, /<img/, "imagem do pop.md vira referência em texto");
 
 // markdown_so_carrega_imagem_da_sessao: print da sessão sozinho na linha vira figura com o passo
 // numerado mais próximo acima; o app troca o span pela imagem
-const fig = markdownPop("## DESCRIÇÃO\n\n1. Abrir.\n2. Clicar em **Gravar**.\n    ![Tela de <gravação>](crops/c1.png)\n    - a. Conferir.\n        ![](shots/001.png)\n3. Fim.");
-assert.match(fig, /<li>Clicar em <strong>Gravar<\/strong>\.<figure class="print-pop" data-print="crops\/c1\.png" data-passo="2"><span class="print-carregando">Tela de &#60;gravação&#62;<\/span><\/figure><ul>/);
-assert.match(fig, /<figure class="print-pop" data-print="shots\/001\.png" data-passo="2"><span class="print-carregando">Print do passo 2<\/span><\/figure>/, "subnível com marcador continua no passo do número");
+const fig = markdownPop("## DESCRIÇÃO\n\n1. Abrir.\n2. Clicar em **Gravar**.\n    ![Tela de <gravação>](crops/c1.png)\n3. Conferir.\n    - a. Se houver: x.\n        ![](shots/001.png)\n4. Fim.");
+assert.match(fig, /<li>Clicar em <strong>Gravar<\/strong>\.<figure class="print-pop" data-print="crops\/c1\.png" data-passo="2"><span class="print-carregando">Tela de &#60;gravação&#62;<\/span><\/figure><\/li><li>Conferir\./);
+assert.match(fig, /<figure class="print-pop" data-print="shots\/001\.png" data-passo="3"><span class="print-carregando">Print do passo 3<\/span><\/figure>/, "subnível com marcador continua no passo do número");
 assert.doesNotMatch(fig, /<br><figure/, "a figura é bloco: sem quebra de linha antes");
 const solta = markdownPop("Texto antes.\n\n![Tela](crops/c1.png)");
 assert.match(solta, /<p>Texto antes\.<\/p><figure class="print-pop" data-print="crops\/c1\.png"><span class="print-carregando">Tela<\/span><\/figure>/, "sem passo acima: figura sem data-passo");

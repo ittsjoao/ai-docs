@@ -270,9 +270,19 @@ export function escolherPrint(id: string, passo: number, atual: string, prints: 
 
 // ---------- pedir ajuste ----------
 
-export function abrirAjuste(): void {
+/** Frase do diálogo de ajuste quando há prints mudados e não aplicados (sem os caminhos). */
+export function avisoPrintsNoAjuste(n: number): string {
+  if (!n) return "";
+  return n === 1 ? "O print que você mudou vai junto com este pedido." : `Os ${n} prints que você mudou vão junto com este pedido.`;
+}
+
+/** `prints`: quantos prints mudados vão junto com o pedido. */
+export function abrirAjuste(prints: number): void {
   const dlg = $<HTMLDialogElement>("#ajuste");
   limparFaltas(dlg.querySelector("form")!);
+  const aviso = $("#ajuste-prints");
+  aviso.textContent = avisoPrintsNoAjuste(prints);
+  aviso.hidden = !prints;
   dlg.showModal();
 }
 

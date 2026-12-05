@@ -1,4 +1,4 @@
-import { novaGravacao, faltandoNaNova, proximaRodada, marcarRespondida, respostasCompletas, htmlPerguntas, htmlGaleria } from "../ui/dialogos.js";
+import { novaGravacao, faltandoNaNova, proximaRodada, marcarRespondida, respostasCompletas, htmlPerguntas, htmlGaleria, avisoPrintsNoAjuste } from "../ui/dialogos.js";
 import assert from "node:assert/strict";
 
 // nova gravação nos três modos: o que não vale para o modo vai como null
@@ -71,5 +71,10 @@ assert.equal((galeria.match(/type="radio"/g) ?? []).length, 4);
 assert.match(galeria, /value="shots\/002\.png" checked><span>Tela inteira 2 · atual<\/span>/);
 assert.match(galeria, /<span>Cópia editada<\/span>/);
 assert.equal((galeria.match(/ checked/g) ?? []).length, 1);
+
+// pedir ajuste com prints pendentes: frase simples, sem caminhos
+assert.equal(avisoPrintsNoAjuste(0), "");
+assert.equal(avisoPrintsNoAjuste(1), "O print que você mudou vai junto com este pedido.");
+assert.equal(avisoPrintsNoAjuste(3), "Os 3 prints que você mudou vão junto com este pedido.");
 
 console.log("diálogos ok");

@@ -119,13 +119,19 @@ function htmlSemTexto(c: ContextoPainel): string {
 
 const botaoPrint = (acao: string, rotulo: string) => `<button type="button" class="btn sec" data-acao="print-${acao}">${rotulo}</button>`;
 
+/** Prints só mudam no rascunho e na edição pronta (com erro, vale a última fase boa). */
+export const printsEditaveis = (d: Detalhe) => statusBase(d) === "draft" || statusBase(d) === "edit_ready";
+
 /**
  * Figura do rascunho com a barra Trocar, Recortar, Tarjar e Remover; com uma mudança pendente,
- * mostra o print novo (ou que ele sai) e Desfazer.
+ * mostra o print novo (ou que ele sai) e Desfazer. Só a primeira figura de cada passo ganha a barra
+ * (o ajuste fala em "a imagem do passo N"). Um gancho novo por desenho do POP.
  */
-function figuraEditavel(mudancas: MudancaPrint[]): Figura {
+export function figuraEditavel(mudancas: MudancaPrint[]): Figura {
+  const comBarra = new Set<number>();
   return (rel, passo, legenda) => {
-    if (passo === undefined) return figuraPadrao(rel, passo, legenda);
+    if (passo === undefined || comBarra.has(passo)) return figuraPadrao(rel, undefined, legenda);
+    comBarra.add(passo);
     const m = mudancas.find((x) => x.passo === passo);
     const desfazer = m ? botaoPrint("desfazer", "Desfazer") : "";
     const grupo = (botoes: string) => `<div class="print-barra" role="group" aria-label="Print do passo ${passo}">${botoes}</div>`;
@@ -141,7 +147,7 @@ function figuraEditavel(mudancas: MudancaPrint[]): Figura {
 }
 
 /** Aviso fixo no topo do POP enquanto há prints mudados. */
-function htmlMudancas(n: number, travado: boolean): string {
+export function htmlMudancas(n: number, travado: boolean): string {
   const ia = travado ? " disabled" : "";
   return `<div class="mudancas">
     <p>Você mudou ${n} ${n === 1 ? "print" : "prints"}.</p>
@@ -163,8 +169,7 @@ export function htmlPainel(c: ContextoPainel): string {
       ${c.podeRepetir ? btn("repetir", "Tentar de novo", "pri") : ""}
     </div>` : "";
   const andamento = d.status === "processing" || d.status === "generating" ? htmlAndamento(c) : "";
-  // prints só mudam no rascunho e na edição pronta
-  const editavel = c.texto !== null && (statusBase(d) === "draft" || statusBase(d) === "edit_ready");
+  const editavel = c.texto !== null && printsEditaveis(d);
   const mudancas = editavel && c.mudancas.length ? htmlMudancas(c.mudancas.length, !!motivo) : "";
   const corpo = c.texto
     ? `${mudancas}<article class="pop">${markdownPop(c.texto, editavel ? figuraEditavel(c.mudancas) : figuraPadrao)}</article>`
