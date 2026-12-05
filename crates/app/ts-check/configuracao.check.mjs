@@ -1,4 +1,4 @@
-import { htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk } from "../ui/configuracao.js";
+import { atalhoDoTeclado, atalhosAlterados, atalhosSalvos, htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk } from "../ui/configuracao.js";
 import assert from "node:assert/strict";
 
 const ok = (id) => ({ id, estado: "ok", detalhe: "Pronto" });
@@ -94,5 +94,42 @@ const comConfigurado = (configurado) => htmlConfiguracoes({ config: { modelo_cla
 assert.match(comConfigurado(true), /Tudo pronto neste computador\./);
 assert.match(comConfigurado(false), /Falta terminar a configuração\./);
 assert.match(comConfigurado(null), /Ainda não conferida\./);
+
+// atalhos: cada um com "Trocar"; sem mudança não há "Salvar atalhos"
+assert.match(cfg, /data-acao="trocar-atalho" data-atalho="pausar"[^>]*>Trocar</);
+assert.match(cfg, /data-acao="trocar-atalho" data-atalho="marcar"[^>]*>Trocar</);
+assert.doesNotMatch(cfg, /salvar-atalhos/);
+const config = { modelo_claude: "sonnet", python: null, captura: { atalhos: { pausar: "Ctrl+K", marcar: "Alt+7" } } };
+assert.deepEqual(atalhosSalvos(config), { pausar: "Ctrl+K", marcar: "Alt+7" });
+assert.deepEqual(atalhosSalvos({ modelo_claude: "x", python: null }), { pausar: "Ctrl+Alt+P", marcar: "Ctrl+Alt+M" }, "config antiga");
+assert.match(htmlConfiguracoes({ config, inicio, salvo: "", instalando: false }), /<kbd>Ctrl\+K<\/kbd>[\s\S]*<kbd>Alt\+7<\/kbd>/);
+// alterado: mostra Salvar e Descartar; é o que a confirmação de sair consulta
+const salvos = atalhosSalvos(config);
+assert.equal(atalhosAlterados(salvos, { ...salvos }), false);
+const mudado = { ...salvos, marcar: "Ctrl+Alt+J" };
+assert.equal(atalhosAlterados(salvos, mudado), true);
+const sujo = htmlConfiguracoes({ config, inicio, salvo: "", instalando: false, atalhos: mudado });
+assert.match(sujo, /<kbd>Ctrl\+Alt\+J<\/kbd>/);
+assert.match(sujo, /data-acao="salvar-atalhos">Salvar atalhos/);
+assert.match(sujo, /data-acao="descartar-atalhos"/);
+// capturando: o botão vira Cancelar e a dica explica a regra
+const cap = htmlConfiguracoes({ config, inicio, salvo: "", instalando: false, atalhos: salvos, capturando: "pausar" });
+assert.match(cap, /Aperte…/);
+assert.match(cap, /data-atalho="pausar"[^>]*>Cancelar</);
+assert.match(cap, /Ctrl e\/ou Alt junto com uma letra ou número/);
+// os dois iguais: frase de erro e Salvar travado
+const iguais = htmlConfiguracoes({ config, inicio, salvo: "", instalando: false, atalhos: { pausar: "Alt+K", marcar: "Alt+K" } });
+assert.match(iguais, /Os dois atalhos precisam ser diferentes\./);
+assert.match(iguais, /data-acao="salvar-atalhos" disabled/);
+
+// combinação do teclado: Ctrl e/ou Alt + letra ou dígito, pelo código físico da tecla
+const tecla = (code, ctrlKey, altKey) => atalhoDoTeclado({ code, ctrlKey, altKey });
+assert.equal(tecla("KeyK", true, true), "Ctrl+Alt+K");
+assert.equal(tecla("KeyK", false, true), "Alt+K");
+assert.equal(tecla("Digit7", true, false), "Ctrl+7");
+assert.equal(tecla("KeyK", false, false), null, "sem Ctrl nem Alt");
+assert.equal(tecla("F5", true, false), null, "nem letra nem número");
+assert.equal(tecla("ControlLeft", true, false), null, "só modificador");
+assert.equal(tecla("Semicolon", true, true), null);
 
 console.log("configuração ok");

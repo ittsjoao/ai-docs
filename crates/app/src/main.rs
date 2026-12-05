@@ -4,9 +4,10 @@ mod commands;
 mod real;
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use screenmanual_app::{texto_notificacao, texto_perguntas, App, EstadoGravacao, Evento};
+use screenmanual_core::domain::{Atalho, Atalhos};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -19,12 +20,49 @@ static ATALHOS: AtomicBool = AtomicBool::new(false);
 
 pub type AppState = Arc<App<real::RealDeps>>;
 
-fn atalho_pausar() -> Shortcut {
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyP)
+/// Atalhos da config em uso; o handler global compara com estes.
+static ATUAIS: Mutex<Option<Atalhos>> = Mutex::new(None);
+
+fn atuais() -> Atalhos {
+    ATUAIS.lock().unwrap().unwrap_or_default()
 }
 
-fn atalho_marcar() -> Shortcut {
-    Shortcut::new(Some(Modifiers::CONTROL | Modifiers::ALT), Code::KeyM)
+fn atalho(a: &Atalho) -> Shortcut {
+    let mut mods = Modifiers::empty();
+    if a.ctrl {
+        mods |= Modifiers::CONTROL;
+    }
+    if a.alt {
+        mods |= Modifiers::ALT;
+    }
+    let nome = if a.tecla.is_ascii_digit() {
+        format!("Digit{}", a.tecla)
+    } else {
+        format!("Key{}", a.tecla)
+    };
+    // `Atalho` só guarda A-Z e 0-9, que sempre têm `Code`
+    Shortcut::new(
+        Some(mods),
+        nome.parse::<Code>().expect("tecla de atalho válida"),
+    )
+}
+
+fn registrados(a: &Atalhos) -> [Shortcut; 2] {
+    [atalho(&a.pausar), atalho(&a.marcar)]
+}
+
+/// Depois de salvar a config: passa a valer o novo par; se já estão registrados (gravando),
+/// troca no sistema. Chamado pelo comando `salvar_config`.
+pub fn trocar_atalhos(app: &AppHandle, novos: Atalhos) {
+    let antigos = ATUAIS.lock().unwrap().replace(novos).unwrap_or_default();
+    if antigos == novos || !ATALHOS.load(Ordering::SeqCst) {
+        return;
+    }
+    let atalhos = app.global_shortcut();
+    let _ = atalhos.unregister_multiple(registrados(&antigos));
+    for s in registrados(&novos) {
+        let _ = atalhos.register(s);
+    }
 }
 
 fn estado(app: &AppHandle) -> AppState {
@@ -83,12 +121,13 @@ fn ao_evento(app: &AppHandle, ev: Evento) {
             // preso, e `unregister_all` segura esse lock esperando a thread principal.
             if *estado == EstadoGravacao::Parado {
                 if ATALHOS.swap(false, Ordering::SeqCst) {
-                    let _ = atalhos.unregister_multiple([atalho_pausar(), atalho_marcar()]);
+                    let _ = atalhos.unregister_multiple(registrados(&atuais()));
                 }
                 mostrar(app);
             } else if !ATALHOS.swap(true, Ordering::SeqCst) {
-                let _ = atalhos.register(atalho_pausar());
-                let _ = atalhos.register(atalho_marcar());
+                for s in registrados(&atuais()) {
+                    let _ = atalhos.register(s);
+                }
             }
         }
         // a pessoa mesma clicou em Cancelar: não é falha para notificar
@@ -192,11 +231,12 @@ fn main() {
                     }
                     // Em outra thread: o plugin chama este handler com o lock dos atalhos preso.
                     let st = estado(app);
-                    if atalho == &atalho_pausar() {
+                    let a = atuais();
+                    if atalho == &self::atalho(&a.pausar) {
                         std::thread::spawn(move || {
                             let _ = st.pausar();
                         });
-                    } else if atalho == &atalho_marcar() {
+                    } else if atalho == &self::atalho(&a.marcar) {
                         std::thread::spawn(move || {
                             let _ = st.marcar();
                         });
@@ -207,6 +247,10 @@ fn main() {
         .setup(|app| {
             let deps = real::RealDeps::new()?;
             let config_file = deps.paths.config_file();
+            // config ilegível: segue com o padrão; o erro aparece quando a UI pedir a config
+            if let Ok(cfg) = screenmanual_settings::AppConfig::load(&config_file) {
+                *ATUAIS.lock().unwrap() = Some(cfg.captura.atalhos);
+            }
             let handle = app.handle().clone();
             let state: AppState = Arc::new(App::new(
                 deps,

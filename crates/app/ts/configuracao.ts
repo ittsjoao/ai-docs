@@ -1,5 +1,5 @@
 // Configuração inicial (assistente em tela inteira) e a tela de Configurações.
-import type { AcaoPasso, Config, Inicio, Passo, PassoId } from "./tipos.js";
+import type { AcaoPasso, Atalhos, Config, Inicio, Passo, PassoId } from "./tipos.js";
 import { icone } from "./icones.js";
 import { esc } from "./texto.js";
 import { htmlEscolha, type OpcaoEscolha } from "./escolha.js";
@@ -140,13 +140,64 @@ function opcoesModelo(atual: string): OpcaoEscolha[] {
   return [...MODELOS, { valor: atual, rotulo: atual || "Padrão da sua conta" }];
 }
 
+export const ATALHOS_PADRAO: Atalhos = { pausar: "Ctrl+Alt+P", marcar: "Ctrl+Alt+M" };
+
+export type ChaveAtalho = keyof Atalhos;
+
+const ROTULO_ATALHO: Record<ChaveAtalho, { nome: string; dica: string }> = {
+  pausar: { nome: "Pausar", dica: "Pausa ou retoma a gravação" },
+  marcar: { nome: "Marcar", dica: "Marca um passo importante" },
+};
+
+export const atalhosSalvos = (c: Config): Atalhos => ({ ...ATALHOS_PADRAO, ...c.captura?.atalhos });
+
+/** O formulário das Configurações difere do que está salvo? (a confirmação ao sair usa isto) */
+export const atalhosAlterados = (salvos: Atalhos, rascunho: Atalhos): boolean =>
+  salvos.pausar !== rascunho.pausar || salvos.marcar !== rascunho.marcar;
+
+export const ERRO_ATALHOS_IGUAIS = "Os dois atalhos precisam ser diferentes.";
+export const DICA_CAPTURA = "Aperte Ctrl e/ou Alt junto com uma letra ou número. Esc cancela.";
+
+/**
+ * Combinação do teclado como texto de atalho; `null` enquanto não vale (só modificador, sem Ctrl
+ * nem Alt, ou tecla que não é letra nem número). Usa `code` e não `key`: com Ctrl+Alt (AltGr no
+ * ABNT2) o `key` vem trocado.
+ */
+export function atalhoDoTeclado(e: { code: string; ctrlKey: boolean; altKey: boolean }): string | null {
+  if (!e.ctrlKey && !e.altKey) return null;
+  const m = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(e.code);
+  if (!m) return null;
+  return `${e.ctrlKey ? "Ctrl+" : ""}${e.altKey ? "Alt+" : ""}${m[1] ?? m[2]}`;
+}
+
 export interface ContextoConfig {
   config: Config; inicio: Inicio; salvo: string;
   /** Um passo da configuração inicial ainda está instalando. */
   instalando: boolean;
+  /** Atalhos escolhidos na tela, salvos ou não; sem isto vale o que está na config. */
+  atalhos?: Atalhos;
+  /** Atalho esperando a próxima combinação. */
+  capturando?: ChaveAtalho | null;
+  /** Frase sobre os atalhos (captura recusada ou falha ao salvar). */
+  avisoAtalho?: string;
 }
 
-export function htmlConfiguracoes({ config: c, inicio: i, salvo, instalando }: ContextoConfig): string {
+function htmlAtalhos(salvos: Atalhos, a: Atalhos, capturando: ChaveAtalho | null, aviso: string): string {
+  const alterado = atalhosAlterados(salvos, a);
+  const iguais = a.pausar === a.marcar;
+  const frase = capturando ? DICA_CAPTURA : iguais ? ERRO_ATALHOS_IGUAIS : aviso;
+  const linhas = (Object.keys(ROTULO_ATALHO) as ChaveAtalho[]).map((k) => {
+    const em = capturando === k;
+    return `<div><dt>${em ? `<kbd class="captura">Aperte…</kbd>` : `<kbd>${esc(a[k])}</kbd>`}</dt>
+      <dd>${ROTULO_ATALHO[k].dica}</dd>
+      <button type="button" class="btn sec" data-acao="trocar-atalho" data-atalho="${k}" aria-label="Trocar o atalho de ${ROTULO_ATALHO[k].nome.toLowerCase()}"${em ? ` aria-pressed="true"` : ""}>${em ? "Cancelar" : "Trocar"}</button></div>`;
+  }).join("");
+  return `<dl class="atalhos">${linhas}</dl>
+    <p class="dica atalho-aviso${iguais && !capturando ? " falhou" : ""}" role="status">${esc(frase)}</p>
+    ${alterado ? `<div class="botoes"><button type="button" class="btn pri" data-acao="salvar-atalhos"${iguais || capturando ? " disabled" : ""}>Salvar atalhos</button><button type="button" class="btn sec" data-acao="descartar-atalhos">Descartar</button></div>` : ""}`;
+}
+
+export function htmlConfiguracoes({ config: c, inicio: i, salvo, instalando, atalhos, capturando = null, avisoAtalho = "" }: ContextoConfig): string {
   const sk = i.skill;
   const quando = sk.editada_em
     ? new Date(sk.editada_em).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" }).replace(",", "")
@@ -173,10 +224,7 @@ export function htmlConfiguracoes({ config: c, inicio: i, salvo, instalando }: C
     </section>
     <section class="ajuste">
       <p>Atalhos<span class="dica">Valem em qualquer programa enquanto você grava.</span></p>
-      <dl class="atalhos">
-        <div><dt><kbd>Ctrl+Alt+P</kbd></dt><dd>Pausa ou retoma a gravação</dd></div>
-        <div><dt><kbd>Ctrl+Alt+M</kbd></dt><dd>Marca um passo importante</dd></div>
-      </dl>
+      <div>${htmlAtalhos(atalhosSalvos(c), atalhos ?? atalhosSalvos(c), capturando, avisoAtalho)}</div>
     </section>
     <div class="botoes"><button type="button" class="btn sec" data-acao="voltar">Voltar</button></div>
   </div>`;

@@ -42,7 +42,9 @@ export type Passo = { id: PassoId } & (
   | { estado: "falta"; detalhe: string; acao: AcaoPasso }
   | { estado: "bloqueado" }
   | { estado: "erro"; mensagem: string });
-export interface Config { modelo_claude: string; python: string | null; [k: string]: unknown; }
+/** Texto como `Ctrl+Alt+P`: Ctrl e/ou Alt mais uma letra ou número. */
+export interface Atalhos { pausar: string; marcar: string; }
+export interface Config { modelo_claude: string; python: string | null; captura?: { atalhos?: Atalhos; [k: string]: unknown }; [k: string]: unknown; }
 export interface ApiError { kind: string; mensagem: string; }
 export interface Pergunta { id: string; pergunta: string; opcoes: string[]; multipla: boolean; }
 export interface Perguntas { perguntas: Pergunta[]; }

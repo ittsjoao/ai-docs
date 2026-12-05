@@ -110,8 +110,6 @@ const MASCARA: &str = "•••";
 
 const BROWSERS: &[&str] = &["chrome.exe", "msedge.exe", "brave.exe", "firefox.exe"];
 
-/// VKs de P e M: Ctrl+Alt+P/M são os atalhos do próprio app (pausar / marcar passo).
-const OWN_HOTKEY_VKS: &[u32] = &[0x50, 0x4D];
 const SHELL_CLASSES: &[&str] = &[
     "Shell_TrayWnd",
     "Shell_SecondaryTrayWnd",
@@ -349,7 +347,8 @@ impl<P: Probe> Aggregator<P> {
     }
 
     fn key(&mut self, t: u64, k: KeyIn, ctrl: bool, alt: bool, out: &mut Vec<Event>) {
-        if ctrl && alt && OWN_HOTKEY_VKS.contains(&k.vk) {
+        // atalhos do próprio app (pausar / marcar), casando também Ctrl/Alt
+        if self.cfg.atalhos.casa(k.vk, ctrl, alt) {
             return;
         }
         match classify_key(k.vk, ctrl, alt, k.shift) {
@@ -452,7 +451,7 @@ impl<P: Probe> Aggregator<P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use screenmanual_core::domain::Quality;
+    use screenmanual_core::domain::{Atalho, Quality};
     use std::collections::HashMap;
 
     const MON: Rect = Rect {
@@ -540,13 +539,17 @@ mod tests {
     }
 
     fn agg() -> Aggregator<FakeProbe> {
+        agg_com(CaptureConfig::default())
+    }
+
+    fn agg_com(cfg: CaptureConfig) -> Aggregator<FakeProbe> {
         let probe = FakeProbe {
             fg: fg("erp.exe", "ERP", 10),
             at: probed("CNPJ", 10, "ErpMain", false),
             focused: probed("CNPJ", 10, "", false),
             ..Default::default()
         };
-        Aggregator::new(probe, CaptureConfig::default(), OWN)
+        Aggregator::new(probe, cfg, OWN)
     }
 
     fn click(a: &mut Aggregator<FakeProbe>, t: u64) -> Vec<Event> {
@@ -800,6 +803,30 @@ mod tests {
         );
         assert!(key(&mut a, 200, 0x50, true, true).is_empty()); // Ctrl+Alt+P
         assert!(key(&mut a, 300, 0x4D, true, true).is_empty()); // Ctrl+Alt+M
+    }
+
+    #[test]
+    fn atalho_proprio_configurado_nao_entra_no_log() {
+        let mut cfg = CaptureConfig::default();
+        cfg.atalhos.pausar = Atalho::parse("Ctrl+Alt+K").unwrap();
+        cfg.atalhos.marcar = Atalho::parse("Alt+J").unwrap();
+        let mut a = agg_com(cfg);
+        a.start();
+        mapear(&mut a, &[(0x50, "p"), (0x4D, "m")]);
+        assert!(key(&mut a, 100, 0x4B, true, true).is_empty()); // Ctrl+Alt+K
+        assert!(key(&mut a, 200, 0x4A, false, true).is_empty()); // Alt+J, só Alt
+                                                                 // Alt+K e Ctrl+K não são o atalho: seguem como atalhos comuns
+        assert_eq!(
+            key(&mut a, 300, 0x4B, false, true),
+            vec![Event::Key {
+                t: 300,
+                combo: "Alt+K".into()
+            }]
+        );
+        // os antigos voltam ao normal: Ctrl+Alt+P/M são AltGr, ou seja, digitação
+        assert!(key(&mut a, 400, 0x50, true, true).is_empty());
+        assert!(key(&mut a, 410, 0x4D, true, true).is_empty());
+        assert_eq!(texto_gravado(&mut a, 500), "pm");
     }
 
     #[test]

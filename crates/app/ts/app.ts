@@ -1,12 +1,15 @@
 // UI do Pops: TS puro, sem framework; o Tauri vem em window.__TAURI__.
-import type { Resumo, Detalhe, Inicio, Config, ApiError, Perguntas, Evento, Candidato, Passo, PassoId } from "./tipos.js";
+import type { Resumo, Detalhe, Inicio, Config, ApiError, Perguntas, Evento, Candidato, Passo, PassoId, Atalhos } from "./tipos.js";
 import { icone, type NomeIcone } from "./icones.js";
 import { esc } from "./texto.js";
 import { ligarEscolhas, sincronizarEscolhas } from "./escolha.js";
 import {
   abrirNova, lerNova, abrirPerguntas, lerRespostas, respostasCompletas, marcarRespondida, abrirAjuste, lerAjuste, perguntar, ligarDialogos,
 } from "./dialogos.js";
-import { htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk, type Execucao } from "./configuracao.js";
+import {
+  atalhoDoTeclado, atalhosAlterados, atalhosSalvos, htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk,
+  DICA_CAPTURA, type ChaveAtalho, type Execucao,
+} from "./configuracao.js";
 import { htmlLista } from "./lista.js";
 import { htmlPainel, htmlPrimeiroUso, htmlFalhaCarga } from "./painel.js";
 import { htmlRegistro, abrirPrint, ligarPrint } from "./registro.js";
@@ -25,6 +28,10 @@ const st = {
   config: null as Config | null,
   /** Frase depois de salvar o modelo nas Configurações. */
   salvo: "",
+  /** Atalhos escolhidos nas Configurações, salvos ou não. */
+  atalhos: null as Atalhos | null,
+  capturando: null as ChaveAtalho | null,
+  avisoAtalho: "",
   ass: novoAssistente(false),
   aviso: "",
   login: false,
@@ -300,7 +307,10 @@ function renderPainel(): void {
   const p = $("#painel");
   if (st.tela === "config") {
     if (!st.config || !st.inicio) return;
-    trocar(p, htmlConfiguracoes({ config: st.config, inicio: st.inicio, salvo: st.salvo, instalando: !!instalando }));
+    trocar(p, htmlConfiguracoes({
+      config: st.config, inicio: st.inicio, salvo: st.salvo, instalando: !!instalando,
+      atalhos: st.atalhos ?? undefined, capturando: st.capturando, avisoAtalho: st.avisoAtalho,
+    }));
     return sincronizarEscolhas(p);
   }
   if (st.falha) return trocar(p, htmlFalhaCarga(st.falha));
@@ -339,6 +349,41 @@ document.addEventListener("keydown", (e) => {
   }
   if (st.menu && !document.querySelector("dialog[open]")) teclaMenu(e);
 });
+
+/**
+ * A tela de Configurações difere do que está salvo? O modelo salva ao escolher; hoje só os
+ * atalhos ficam pendentes até "Salvar atalhos".
+ */
+export function configuracoesAlteradas(): boolean {
+  return !!st.config && !!st.atalhos && atalhosAlterados(atalhosSalvos(st.config), st.atalhos);
+}
+
+function iniciarRascunho(): void {
+  st.atalhos = st.config ? atalhosSalvos(st.config) : null;
+  st.capturando = null;
+  st.avisoAtalho = "";
+}
+
+/** Esperando a combinação do atalho: pega a tecla antes de qualquer outro tratador da tela. */
+document.addEventListener("keydown", (e) => {
+  const k = st.capturando;
+  if (!k || !st.atalhos) return;
+  if (["Control", "Alt", "Shift", "Meta", "AltGraph"].includes(e.key)) return;
+  e.preventDefault();
+  e.stopPropagation();
+  if (e.key === "Escape") {
+    st.capturando = null;
+    st.avisoAtalho = "";
+  } else {
+    const a = atalhoDoTeclado(e);
+    if (!a) { st.avisoAtalho = DICA_CAPTURA; return render(); }
+    st.atalhos = { ...st.atalhos, [k]: a };
+    st.capturando = null;
+    st.avisoAtalho = "";
+  }
+  render();
+  $(`[data-acao="trocar-atalho"][data-atalho="${k}"]`)?.focus();
+}, true);
 
 /** Menu ⋯: setas e Home/End andam pelos itens; Esc e Tab fecham e devolvem o foco ao botão. */
 function teclaMenu(e: KeyboardEvent): void {
@@ -450,9 +495,29 @@ document.addEventListener("click", async (ev) => {
     case "config":
       st.config = await invoke<Config>("config").catch((e) => { st.aviso = mensagem(e); return null; });
       st.salvo = "";
+      iniciarRascunho();
       // sem a config, o assistente aberto pelas Configurações volta para a lista
       st.tela = st.config ? "config" : "sessao";
       return carregar();
+    case "trocar-atalho": {
+      const k = b.dataset.atalho as ChaveAtalho;
+      st.capturando = st.capturando === k ? null : k;
+      st.avisoAtalho = "";
+      return render();
+    }
+    case "descartar-atalhos": iniciarRascunho(); return render();
+    case "salvar-atalhos": {
+      if (!st.config || !st.atalhos) return;
+      const cfg: Config = { ...st.config, captura: { ...st.config.captura, atalhos: st.atalhos } };
+      try {
+        await invoke("salvar_config", { cfg });
+        st.config = cfg;
+        st.avisoAtalho = "Atalhos salvos.";
+      } catch (e) {
+        st.avisoAtalho = mensagem(e);
+      }
+      return render();
+    }
     case "voltar": st.tela = "sessao"; return carregar();
     case "assistente": return abrirAssistente(true);
     case "conferir": return void conferir();

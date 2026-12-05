@@ -331,6 +331,10 @@ impl<D: Deps> App<D> {
     }
 
     pub fn salvar_config(&self, cfg: &AppConfig) -> Result<(), ApiError> {
+        cfg.captura
+            .atalhos
+            .validar()
+            .map_err(|m| ApiError::new("outro", m))?;
         Ok(cfg.save(&self.config_file)?)
     }
 

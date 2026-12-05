@@ -10,7 +10,7 @@ use fakes::*;
 use screenmanual_app::*;
 use screenmanual_core::commands::CommandError;
 use screenmanual_core::domain::{
-    Escopo, NovaGravacao, PopAcao, PopFase, PopResult, PopTipo, Respostas, SessionStatus,
+    Atalho, Escopo, NovaGravacao, PopAcao, PopFase, PopResult, PopTipo, Respostas, SessionStatus,
     SkillStatus,
 };
 use screenmanual_core::ports::{AgentOutcome, SessionStore};
@@ -981,4 +981,23 @@ fn executar_passo_entrar_abre_o_login() {
     assert!(passos
         .iter()
         .all(|p| matches!(p.estado, EstadoPasso::Ok { .. })));
+}
+
+#[test]
+fn salvar_config_com_atalho_invalido_e_recusado() {
+    let (app, _rx) = app("atalho-invalido");
+    let mut cfg = app.config().unwrap();
+    cfg.captura.atalhos.marcar = cfg.captura.atalhos.pausar;
+    let e = app.salvar_config(&cfg).unwrap_err();
+    assert_eq!(e.kind, "outro");
+    assert_eq!(e.mensagem, "Os dois atalhos precisam ser diferentes.");
+    // nada foi gravado
+    assert_eq!(app.config().unwrap(), AppConfig::default());
+
+    cfg.captura.atalhos.marcar = Atalho::parse("Alt+K").unwrap();
+    app.salvar_config(&cfg).unwrap();
+    assert_eq!(
+        app.config().unwrap().captura.atalhos.marcar.to_string(),
+        "Alt+K"
+    );
 }
