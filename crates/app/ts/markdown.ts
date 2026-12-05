@@ -21,7 +21,7 @@ export type Figura = (rel: string, passo: number | undefined, legenda: string) =
 export const figuraPadrao: Figura = (rel, passo, legenda) =>
   `<figure class="print-pop" data-print="${esc(rel)}"${passo === undefined ? "" : ` data-passo="${passo}"`}><span class="print-carregando">${legenda}</span></figure>`;
 
-/** `crops/…` ou `shots/…` dentro da pasta da sessão (a mesma regra do `caminho_de_print_valido`). */
+/** `crops/…` ou `shots/…` dentro da pasta da sessão (mais estrita que o `caminho_de_print_valido` do Rust: recusa também `.` e segmento vazio). */
 export function printDaSessao(rel: string): boolean {
   if (/[\\:]/.test(rel)) return false;
   const [pasta, ...resto] = rel.split("/");

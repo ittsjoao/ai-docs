@@ -100,10 +100,10 @@ assert.match(comConfigurado(null), /Ainda não conferida\./);
 assert.match(cfg, /data-acao="trocar-atalho" data-atalho="pausar"[^>]*>Trocar</);
 assert.match(cfg, /data-acao="trocar-atalho" data-atalho="marcar"[^>]*>Trocar</);
 assert.doesNotMatch(cfg, /salvar-atalhos/);
-const config = { modelo_claude: "sonnet", python: null, captura: { atalhos: { pausar: "Ctrl+K", marcar: "Alt+7" } } };
-assert.deepEqual(atalhosSalvos(config), { pausar: "Ctrl+K", marcar: "Alt+7" });
+const config = { modelo_claude: "sonnet", python: null, captura: { atalhos: { pausar: "Ctrl+Alt+K", marcar: "Ctrl+Alt+7" } } };
+assert.deepEqual(atalhosSalvos(config), { pausar: "Ctrl+Alt+K", marcar: "Ctrl+Alt+7" });
 assert.deepEqual(atalhosSalvos({ modelo_claude: "x", python: null }), { pausar: "Ctrl+Alt+P", marcar: "Ctrl+Alt+M" }, "config antiga");
-assert.match(htmlConfiguracoes({ config, inicio, salvo: "", instalando: false }), /<kbd>Ctrl\+K<\/kbd>[\s\S]*<kbd>Alt\+7<\/kbd>/);
+assert.match(htmlConfiguracoes({ config, inicio, salvo: "", instalando: false }), /<kbd>Ctrl\+Alt\+K<\/kbd>[\s\S]*<kbd>Ctrl\+Alt\+7<\/kbd>/);
 // alterado: mostra Salvar e Descartar; é o que a confirmação de sair consulta
 const salvos = atalhosSalvos(config);
 assert.equal(atalhosAlterados(salvos, { ...salvos }), false);
@@ -117,9 +117,9 @@ assert.match(sujo, /data-acao="descartar-atalhos"/);
 const cap = htmlConfiguracoes({ config, inicio, salvo: "", instalando: false, atalhos: salvos, capturando: "pausar" });
 assert.match(cap, /Aperte…/);
 assert.match(cap, /data-atalho="pausar"[^>]*>Cancelar</);
-assert.match(cap, /Ctrl e\/ou Alt junto com uma letra ou número/);
+assert.match(cap, /Ctrl e Alt juntos com uma letra ou número/);
 // os dois iguais: frase de erro e Salvar travado
-const iguais = htmlConfiguracoes({ config, inicio, salvo: "", instalando: false, atalhos: { pausar: "Alt+K", marcar: "Alt+K" } });
+const iguais = htmlConfiguracoes({ config, inicio, salvo: "", instalando: false, atalhos: { pausar: "Ctrl+Alt+K", marcar: "Ctrl+Alt+K" } });
 assert.match(iguais, /Os dois atalhos precisam ser diferentes\./);
 assert.match(iguais, /data-acao="salvar-atalhos" disabled/);
 
@@ -129,15 +129,22 @@ assert.match(grav, /data-atalho="pausar"[^>]* disabled>Trocar/);
 assert.match(grav, /data-acao="salvar-atalhos" disabled/);
 assert.match(grav, /Pare a gravação antes de trocar os atalhos\./);
 
-// combinação do teclado: Ctrl e/ou Alt + letra ou dígito, pelo código físico da tecla
+// combinação do teclado: Ctrl e Alt juntos + letra ou dígito (pelo código físico), fora o AltGr
 const tecla = (code, ctrlKey, altKey) => atalhoDoTeclado({ code, ctrlKey, altKey });
-assert.equal(tecla("KeyK", true, true), "Ctrl+Alt+K");
-assert.equal(tecla("KeyK", false, true), "Alt+K");
-assert.equal(tecla("Digit7", true, false), "Ctrl+7");
-assert.equal(tecla("KeyK", false, false), null, "sem Ctrl nem Alt");
-assert.equal(tecla("F5", true, false), null, "nem letra nem número");
-assert.equal(tecla("ControlLeft", true, false), null, "só modificador");
-assert.equal(tecla("Semicolon", true, true), null);
+const SEM = { aviso: "Use Ctrl+Alt e uma letra ou número." };
+const ALTGR = { aviso: "Esse atalho já digita um caractere no teclado brasileiro. Escolha outra letra." };
+assert.deepEqual(tecla("KeyK", true, true), { atalho: "Ctrl+Alt+K" });
+assert.deepEqual(tecla("Digit7", true, true), { atalho: "Ctrl+Alt+7" });
+assert.deepEqual(tecla("KeyP", true, true), { atalho: "Ctrl+Alt+P" });
+assert.deepEqual(tecla("KeyK", false, true), SEM, "só Alt");
+assert.deepEqual(tecla("KeyC", true, false), SEM, "Ctrl+C não vale");
+assert.deepEqual(tecla("KeyK", false, false), SEM, "sem Ctrl nem Alt");
+assert.deepEqual(tecla("F5", true, true), SEM, "nem letra nem número");
+assert.deepEqual(tecla("ControlLeft", true, true), SEM, "só modificador");
+assert.deepEqual(tecla("Semicolon", true, true), SEM);
+for (const c of ["KeyQ", "KeyW", "KeyE", "KeyC", "Digit1", "Digit2", "Digit3", "Digit4", "Digit5", "Digit6"]) {
+  assert.deepEqual(tecla(c, true, true), ALTGR, c);
+}
 
 console.log("configuração ok");
 

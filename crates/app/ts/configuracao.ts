@@ -174,18 +174,24 @@ export function decidirSaida(sujo: boolean, resposta: RespostaSaida | null): Sai
 
 export const ERRO_ATALHOS_IGUAIS = "Os dois atalhos precisam ser diferentes.";
 export const ATALHOS_GRAVANDO = "Pare a gravação antes de trocar os atalhos.";
-export const DICA_CAPTURA = "Aperte Ctrl e/ou Alt junto com uma letra ou número. Esc cancela.";
+export const DICA_CAPTURA = "Aperte Ctrl e Alt juntos com uma letra ou número. Esc cancela.";
+export const AVISO_SEM_CTRL_ALT = "Use Ctrl+Alt e uma letra ou número.";
+export const AVISO_ALTGR = "Esse atalho já digita um caractere no teclado brasileiro. Escolha outra letra.";
+
+/** Teclas que com AltGr (Ctrl+Alt no ABNT2) digitam um caractere; espelha `TECLAS_DE_ALTGR` do core. */
+const TECLAS_DE_ALTGR = "QWEC123456";
 
 /**
- * Combinação do teclado como texto de atalho; `null` enquanto não vale (só modificador, sem Ctrl
- * nem Alt, ou tecla que não é letra nem número). Usa `code` e não `key`: com Ctrl+Alt (AltGr no
- * ABNT2) o `key` vem trocado.
+ * Combinação do teclado como texto de atalho, ou a frase do motivo da recusa: só vale Ctrl e Alt
+ * juntos mais letra ou número, fora as teclas de AltGr. Usa `code` e não `key`: com Ctrl+Alt o
+ * `key` vem trocado. Espelha `Atalho::parse` do core.
  */
-export function atalhoDoTeclado(e: { code: string; ctrlKey: boolean; altKey: boolean }): string | null {
-  if (!e.ctrlKey && !e.altKey) return null;
+export function atalhoDoTeclado(e: { code: string; ctrlKey: boolean; altKey: boolean }): { atalho: string } | { aviso: string } {
   const m = /^(?:Key([A-Z])|Digit([0-9]))$/.exec(e.code);
-  if (!m) return null;
-  return `${e.ctrlKey ? "Ctrl+" : ""}${e.altKey ? "Alt+" : ""}${m[1] ?? m[2]}`;
+  if (!m || !e.ctrlKey || !e.altKey) return { aviso: AVISO_SEM_CTRL_ALT };
+  const tecla = m[1] ?? m[2];
+  if (TECLAS_DE_ALTGR.includes(tecla)) return { aviso: AVISO_ALTGR };
+  return { atalho: `Ctrl+Alt+${tecla}` };
 }
 
 export interface ContextoConfig {

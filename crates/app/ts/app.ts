@@ -515,8 +515,8 @@ document.addEventListener("keydown", (e) => {
     st.avisoAtalho = "";
   } else {
     const a = atalhoDoTeclado(e);
-    if (!a) { st.avisoAtalho = DICA_CAPTURA; return render(); }
-    st.atalhos = { ...st.atalhos, [k]: a };
+    if ("aviso" in a) { st.avisoAtalho = a.aviso; return render(); }
+    st.atalhos = { ...st.atalhos, [k]: a.atalho };
     st.capturando = null;
     st.avisoAtalho = "";
   }
@@ -544,8 +544,12 @@ function teclaMenu(e: KeyboardEvent): void {
   itens[proximo[e.key]].focus();
 }
 
-function abrirNovaGravacao(tipo: "criar" | "editar", alvo?: string): void {
-  if (st.inicio?.gravacao !== "parado") return;
+async function abrirNovaGravacao(tipo: "criar" | "editar", alvo?: string): Promise<void> {
+  if (st.inicio?.gravacao !== "parado") {
+    if (tipo === "editar") { st.aviso = "Pare a gravação antes de atualizar um POP."; render(); }
+    return;
+  }
+  if (!(await podeSairDaConfig())) return;
   abrirNova(tipo, alvo);
 }
 
