@@ -240,6 +240,22 @@ function reagirAoErro(kind: string | null | undefined): boolean {
   return false;
 }
 
+/**
+ * "Fazer login" do aviso: bloqueia até a pessoa terminar no navegador. Usa a mesma trava das
+ * instalações, então o botão e os passos da configuração ficam parados enquanto isso.
+ */
+async function entrarNoClaude(): Promise<void> {
+  if (instalando) return;
+  instalando = { id: "claude", acao: "entrar" };
+  render();
+  try {
+    await tentar(() => invoke("fazer_login"));
+  } finally {
+    instalando = null;
+    render();
+  }
+}
+
 /** Ação curta: espera o resultado e recarrega. */
 async function tentar(f: () => Promise<unknown>): Promise<void> {
   try {
@@ -332,7 +348,7 @@ function renderTrilho(): void {
 function renderFaixa(): void {
   const avisos: string[] = [];
   if (st.inicio?.claude_erro) avisos.push(`<span>O Claude Code não está instalado neste computador. Sem ele a IA não escreve o POP.</span>`);
-  if (st.login) avisos.push(`<span>Sua sessão do Claude expirou.</span><button type="button" class="btn sec" data-acao="login">Fazer login</button>`);
+  if (st.login) avisos.push(`<span>Sua sessão do Claude expirou.</span><button type="button" class="btn sec" data-acao="login"${instalando ? ` aria-disabled="true"` : ""}>${instalando?.acao === "entrar" ? "Abrindo o navegador…" : "Fazer login"}</button>`);
   if (st.aviso) avisos.push(`<span>${esc(st.aviso)}</span><button type="button" class="btn sec icone" data-acao="fechar-aviso" aria-label="Fechar aviso">${icone("x")}</button>`);
   trocar($("#faixa"), avisos.map((a) => `<p class="aviso">${icone("circle-alert")}${a}</p>`).join(""));
 }
@@ -660,7 +676,7 @@ document.addEventListener("click", async (ev) => {
       return tentar(() => invoke("cancelar_perguntas", { id: sid }));
     }
     case "link": return tentar(() => invoke("abrir_link", { url: b.dataset.url }));
-    case "login": return tentar(() => invoke("fazer_login"));
+    case "login": return entrarNoClaude();
     case "editar-skill": return tentar(() => invoke("editar_skill"));
     case "restaurar-skill":
       if (!(await perguntar("Descartar a skill personalizada e voltar à padrão?", "Restaurar padrão", true))) return;

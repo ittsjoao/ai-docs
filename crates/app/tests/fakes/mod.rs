@@ -41,7 +41,7 @@ pub struct FakeDeps {
     pub passos: Mutex<std::collections::HashMap<PassoId, EstadoPasso>>,
     /// Passos que `instalar` recebeu, em ordem.
     pub instalados: Mutex<Vec<PassoId>>,
-    /// Quantas vezes o console de login foi aberto.
+    /// Os passos em que se chamou `entrar`, na ordem.
     pub logins: Mutex<Vec<PassoId>>,
     /// Quantos passos foram conferidos.
     pub conferidos: Mutex<usize>,

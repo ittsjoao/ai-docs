@@ -2,7 +2,7 @@
 use std::os::windows::process::CommandExt;
 use std::path::PathBuf;
 use std::process::Command;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -24,6 +24,17 @@ const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
 const CONFERIR: Duration = Duration::from_secs(20);
 /// Tempo para a pessoa entrar no navegador (`claude mcp login`, `claude auth login`).
 const ENTRAR: Duration = Duration::from_secs(5 * 60);
+/// Há um login esperando a pessoa no navegador.
+static LOGIN_ABERTO: AtomicBool = AtomicBool::new(false);
+
+/// Libera `LOGIN_ABERTO` ao sair de `entrar`, por qualquer caminho.
+struct LoginAberto;
+impl Drop for LoginAberto {
+    fn drop(&mut self) {
+        LOGIN_ABERTO.store(false, Ordering::SeqCst);
+    }
+}
+
 /// Limite de uma instalação (winget, instalador do Claude).
 const INSTALAR: Duration = Duration::from_secs(15 * 60);
 /// A IA não abre sem o Claude: a UI reabre a configuração inicial.
@@ -414,6 +425,11 @@ impl Deps for RealDeps {
             PassoId::Claude => &["auth", "login"],
             outro => bail!("{outro:?} não tem login"),
         };
+        // um login por vez: o segundo clique não abre outro console nem outro listener
+        if LOGIN_ABERTO.swap(true, Ordering::SeqCst) {
+            return Ok(());
+        }
+        let _livre = LoginAberto;
         // console visível: o login precisa de um terminal de verdade; a CLI abre o navegador sozinha
         // e espera o retorno em localhost
         let mut filho = Command::new(&exe)
@@ -428,6 +444,7 @@ impl Deps for RealDeps {
         loop {
             match filho.try_wait() {
                 Ok(Some(s)) => {
+                    // saída diferente de 0 não é erro aqui: a reconferência decide o passo
                     if !s.success() {
                         eprintln!("claude {} saiu com {s}", args.join(" "));
                     }
