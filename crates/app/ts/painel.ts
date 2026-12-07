@@ -156,7 +156,7 @@ export function figuraEditavel(mudancas: MudancaPrint[]): Figura {
 
 /**
  * Passo da DESCRIÇÃO sem imagem: o botão "Adicionar print" ou, com um print já escolhido, a figura
- * pendente (sem `data-original`: Remover e Desfazer voltam o passo a ficar sem print).
+ * pendente (sem `data-original`: Remover volta o passo a ficar sem print, por isso não há Desfazer).
  */
 export function semPrintEditavel(mudancas: MudancaPrint[]): (passo: number) => string {
   return (passo) => {
@@ -164,7 +164,7 @@ export function semPrintEditavel(mudancas: MudancaPrint[]): (passo: number) => s
     if (m?.tipo !== "adicionar") {
       return `<button type="button" class="btn sec print-add" data-acao="print-adicionar" data-passo="${passo}" aria-label="Adicionar print ao passo ${passo}">Adicionar print</button>`;
     }
-    const botoes = botaoPrint("recortar", "Recortar") + botaoPrint("tarjar", "Tarjar") + botaoPrint("remover", "Remover") + botaoPrint("desfazer", "Desfazer");
+    const botoes = botaoPrint("recortar", "Recortar") + botaoPrint("tarjar", "Tarjar") + botaoPrint("remover", "Remover");
     return `<figure class="print-pop mudou" data-print="${esc(m.imagem)}" data-passo="${passo}" data-original="">`
       + `<span class="print-carregando">Print do passo ${passo}</span>`
       + `<div class="print-barra" role="group" aria-label="Print do passo ${passo}"><span class="print-mudou">Novo</span>${botoes}</div></figure>`;

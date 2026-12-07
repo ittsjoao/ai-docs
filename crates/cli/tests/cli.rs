@@ -217,7 +217,7 @@ fn tarjar_grava_copia_e_preserva_original() {
     assert_eq!(pixel(&e, "crops/u001.png", 33, 13), preto);
     assert_eq!(pixel(&e, "shots/001.png", 2, 3), branco, "original intacto");
     // a cópia tarjada também serve de origem; o número é o próximo livre
-    let (code, out) = run(&args(&["tarjar", "crops/u001.png", "0,0,1,1"]), &e);
+    let (code, out) = run(&args(&["tarjar", "crops/u001.png", "0,0,2,2"]), &e);
     assert_eq!(code, 0);
     assert_eq!(out.lines().next(), Some("crops/u002.png"));
 }
@@ -241,7 +241,7 @@ fn tarjar_aceita_area_em_fracao_da_imagem() {
     assert_eq!(pixel(&e, "crops/u001.png", 19, 15), branco);
     // 12,5..17,5 px vira 12..18; misturada com uma área em pixels
     let (code, _) = run(
-        &args(&["tarjar", "shots/001.png", "0.3125,0.0,0.125,1.0", "0,0,1,1"]),
+        &args(&["tarjar", "shots/001.png", "0.3125,0.0,0.125,1.0", "0,0,2,2"]),
         &e,
     );
     assert_eq!(code, 0);
@@ -263,6 +263,25 @@ fn tarjar_aceita_area_em_fracao_da_imagem() {
     );
 }
 
+/// O PowerShell 5.1 lê `0.0,0.0,1.0,1.0` sem aspas como lista de números e entrega `0,0,1,1`:
+/// área inteira só com 0 e 1 é recusada (seria uma tarja de 1 pixel no lugar da imagem toda).
+#[test]
+fn tarjar_recusa_area_ambigua_de_zeros_e_uns() {
+    let e = sessao_com_print("tarjar-ambigua");
+    for a in ["0,0,1,1", "1,0,1,1", "0,0,0,0", "1,1,1,1"] {
+        let (code, out) = run(&args(&["tarjar", "shots/001.png", a]), &e);
+        assert_eq!(code, 2, "{a}");
+        assert!(out.contains(r#""0.0,0.0,1.0,1.0""#), "{a}: {out}");
+        assert!(out.contains("entre aspas"), "{out}");
+    }
+    // a ambígua recusa o comando inteiro, mesmo ao lado de uma área boa
+    let junto = args(&["tarjar", "shots/001.png", "2,2,4,4", "0,0,1,1"]);
+    assert_eq!(run(&junto, &e).0, 2);
+    assert!(!e.cwd.join("crops").exists(), "nada gravado");
+    // 0 e 1 junto com outro inteiro continuam pixels
+    assert_eq!(run(&args(&["tarjar", "shots/001.png", "0,0,1,2"]), &e).0, 0);
+}
+
 #[test]
 fn tarjar_area_fora_do_print_e_erro() {
     let e = sessao_com_print("tarjar-fora");
@@ -280,11 +299,11 @@ fn tarjar_recusa_caminho_e_area_malformados() {
     let e = sessao_com_print("tarjar-uso");
     for a in [
         &["tarjar", "shots/001.png"][..],
-        &["tarjar", "../shots/001.png", "0,0,1,1"],
-        &["tarjar", "C:/x.png", "0,0,1,1"],
-        &["tarjar", r"shots\001.png", "0,0,1,1"],
-        &["tarjar", "material/x.png", "0,0,1,1"],
-        &["tarjar", "shots/../../x.png", "0,0,1,1"],
+        &["tarjar", "../shots/001.png", "0,0,2,2"],
+        &["tarjar", "C:/x.png", "0,0,2,2"],
+        &["tarjar", r"shots\001.png", "0,0,2,2"],
+        &["tarjar", "material/x.png", "0,0,2,2"],
+        &["tarjar", "shots/../../x.png", "0,0,2,2"],
         &["tarjar", "shots/001.png", "0,0,1"],
         &["tarjar", "shots/001.png", "0,0,1,1,1"],
         &["tarjar", "shots/001.png", "a,0,1,1"],

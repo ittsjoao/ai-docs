@@ -67,13 +67,13 @@ assert.deepEqual([...rascunho.matchAll(/data-acao="print-adicionar" data-passo="
 assert.match(rascunho, /<button type="button" class="btn sec print-add" data-acao="print-adicionar" data-passo="1" aria-label="Adicionar print ao passo 1">Adicionar print<\/button>/);
 for (const s of ["published", "generating", "awaiting"]) assert.doesNotMatch(htmlPainel(ctxDesc(s)), /print-adicionar/, s);
 assert.match(htmlPainel(ctxDesc("edit_ready")), /print-adicionar/);
-// escolhido o print: figura pendente com Recortar, Tarjar, Remover e Desfazer, sem caminho em texto
+// escolhido o print: figura pendente com Recortar, Tarjar e Remover (que já desfaz), sem caminho em texto
 const acrescentado = htmlPainel(ctxDesc("draft", [{ passo: 1, tipo: "adicionar", imagem: "crops/u004.png" }]));
 assert.doesNotMatch(acrescentado, /print-adicionar/);
 const figAdd = acrescentado.match(/<figure class="print-pop mudou" data-print="crops\/u004\.png" data-passo="1" data-original="">.*?<\/figure>/s);
 assert.ok(figAdd, acrescentado);
-for (const acao of ["recortar", "tarjar", "remover", "desfazer"]) assert.match(figAdd[0], new RegExp(`data-acao="print-${acao}"`), acao);
-assert.doesNotMatch(figAdd[0], /print-trocar/);
+for (const acao of ["recortar", "tarjar", "remover"]) assert.match(figAdd[0], new RegExp(`data-acao="print-${acao}"`), acao);
+assert.doesNotMatch(figAdd[0], /print-trocar|print-desfazer/);
 assert.match(figAdd[0], /<span class="print-mudou">Novo<\/span>/);
 assert.doesNotMatch(acrescentado.replace(/data-print="[^"]*"/g, ""), /crops\/u004/, "o caminho nunca aparece na tela");
 

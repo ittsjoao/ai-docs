@@ -177,6 +177,16 @@ fn area(arg: &str) -> Option<Area> {
     }))
 }
 
+const AREA_AMBIGUA: &str = "uso: área só com 0 e 1 é ambígua (o PowerShell tira o ponto de uma \
+                            fração sem aspas); para fração use números com ponto, sempre entre \
+                            aspas, ex.: \"0.0,0.0,1.0,1.0\"";
+
+/// Área em pixels só com 0 e 1 (`0,0,1,1`): é o que o PowerShell 5.1 entrega quando recebe
+/// `0.0,0.0,1.0,1.0` sem aspas, e daria uma tarja de 1 pixel em vez da imagem toda.
+fn ambigua(a: &Area) -> bool {
+    matches!(a, Area::Pixels(r) if [r.x, r.y, r.w, r.h].iter().all(|&v| v <= 1))
+}
+
 /// Pixels de uma imagem `iw`x`ih`; a fração é arredondada para fora (a tarja nunca encolhe).
 /// O que passar da borda é cortado depois, como na área em pixels.
 fn em_pixels(a: Area, iw: u32, ih: u32) -> RetPrint {
@@ -205,6 +215,9 @@ fn tarjar(env: &CliEnv, origem: &str, args: &[String]) -> (i32, String) {
     let Some(areas) = args.iter().map(|a| area(a)).collect::<Option<Vec<_>>>() else {
         return uso();
     };
+    if areas.iter().any(ambigua) {
+        return (2, AREA_AMBIGUA.to_string());
+    }
     let Ok((iw, ih)) = image::image_dimensions(env.cwd.join(origem)) else {
         return erro(format!("{origem}: {PrintIlegivel}"));
     };

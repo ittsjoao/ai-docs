@@ -85,7 +85,7 @@ function passosComImagem(linhas: string[]): Set<number> {
 /**
  * HTML escapado do pop.md: citação, tabela, `---`, títulos, listas aninhadas (4 espaços), negrito,
  * links e os prints da sessão (desenhados por `figura`). `semPrint`, quando vem, desenha o que vai
- * logo depois do texto de cada passo da DESCRIÇÃO que ainda não tem imagem (menos o "Fim do processo.").
+ * no fim de cada passo da DESCRIÇÃO que ainda não tem imagem (menos o "Fim do processo.").
  */
 export function markdownPop(md: string, figura: Figura = figuraPadrao, semPrint?: (passo: number) => string): string {
   const linhas = md.replace(/\r\n?/g, "\n").split("\n");
@@ -110,6 +110,15 @@ export function markdownPop(md: string, figura: Figura = figuraPadrao, semPrint?
   };
   const fecharListas = (ate = 0) => {
     while (pilha.length > ate) out.push(`</li></${pilha.pop()}>`);
+  };
+  /** Passo da DESCRIÇÃO sem imagem cujo item ainda está aberto: o gancho entra quando ele fecha. */
+  let semImagem: number | undefined;
+  /** O passo de fora vai fechar: o gancho entra depois dos subitens e das linhas recuadas, ainda dentro dele. */
+  const fecharPasso = () => {
+    if (semImagem === undefined) return;
+    fecharListas(1);
+    out.push(semPrint!(semImagem));
+    semImagem = undefined;
   };
 
   const item = (nivel: number, tipo: Lista, numero: number, texto: string) => {
@@ -142,9 +151,10 @@ export function markdownPop(md: string, figura: Figura = figuraPadrao, semPrint?
       const nivel = Math.round(it[1].length / 4);
       const numerada = /\d/.test(it[2]);
       const numero = numerada ? parseInt(it[2], 10) : 0;
+      if (nivel === 0) fecharPasso();
       if (numerada && nivel === 0) passo = numero;
       item(nivel, numerada ? "ol" : "ul", numero, it[3]);
-      if (semPrint && descricao && numerada && nivel === 0 && !comImagem.has(numero) && !RE_FIM.test(it[3].trim())) out.push(semPrint(numero));
+      if (semPrint && descricao && numerada && nivel === 0 && !comImagem.has(numero) && !RE_FIM.test(it[3].trim())) semImagem = numero;
       continue;
     }
     // linha recuada dentro de uma lista: continua o item aberto
@@ -154,6 +164,7 @@ export function markdownPop(md: string, figura: Figura = figuraPadrao, semPrint?
     }
 
     fecharParagrafo();
+    fecharPasso();
     fecharListas();
     const f = comoFigura(l);
     if (f) { out.push(f); continue; }
@@ -184,6 +195,7 @@ export function markdownPop(md: string, figura: Figura = figuraPadrao, semPrint?
     }
   }
   fecharParagrafo();
+  fecharPasso();
   fecharListas();
   return out.join("");
 }

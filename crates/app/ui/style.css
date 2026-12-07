@@ -207,11 +207,11 @@ h1 .ponto { color: var(--tinta-2); margin: 0 10px; font-weight: 400; }
 .btn.print-add { display: flex; width: fit-content; margin: 4px 0 2px; font-size: 12px; padding: 3px 10px; border-style: dashed; color: var(--tinta-2); }
 .btn.print-add:hover { color: var(--tinta); }
 
-/* recado da IA no fim da última ação: faixa de papel com o rótulo na tinta do trilho */
+/* recado da IA no fim da última ação: papel com fio fino (a faixa verde é só do registro e das listas) */
 .recado {
   max-width: 75ch; margin-bottom: 18px;
   display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 10px 10px 14px;
-  background: var(--faixa); border-radius: 4px;
+  background: var(--papel); border: 1px solid var(--borda); border-radius: 4px;
 }
 .recado p { flex: 1 1 280px; line-height: 1.45; }
 .recado strong { color: var(--trilho); }
