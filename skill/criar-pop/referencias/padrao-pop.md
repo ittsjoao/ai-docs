@@ -96,7 +96,7 @@ Use exemplos genéricos no lugar dos valores reais ("informar o CNPJ do cliente"
 
 Por padrão os prints servem **só para você entender** o processo e não entram no POP. Se a pessoa pedir prints no POP:
 
-1. **Antes de incluir, olhe o print procurando dado sensível** (CPF, CNPJ, nome de cliente, valores, logins, e-mails). Se houver, avise e peça outro print sem esses dados. Não tarje nem recorte automaticamente.
+1. **Antes de incluir, olhe o print procurando dado sensível** (CPF, CNPJ, nome de cliente, valores, logins, e-mails). Se houver, avise e peça outro print sem esses dados. Não tarje nem recorte automaticamente. (Exceção: no modo app, quando a pessoa pede para cobrir o dado, a tarja segue o item 14 do Modo app do `SKILL.md`.)
 2. Formatos: PNG ou JPG. Copie o arquivo para `<PASTA>` (ou subpasta) e escreva no `pop.md`, **sozinho na linha**, logo abaixo do passo e recuado como subnível:
    ```markdown
    3. Clicar em **Processar período**.

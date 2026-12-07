@@ -25,7 +25,7 @@ use serde_json::Value;
 
 /// Ferramentas liberadas (spec §7.2). `Write(...)` não libera escrita: a regra de arquivo é
 /// `Edit` (validação de 2026-10-04). Na wiki só leitura, criar e atualizar: nada é apagado.
-const ALLOWED_TOOLS: [&str; 27] = [
+const ALLOWED_TOOLS: [&str; 29] = [
     "Read(./**)",
     "Read(~/.claude/skills/criar-pop/**)",
     "Glob",
@@ -50,9 +50,11 @@ const ALLOWED_TOOLS: [&str; 27] = [
     "PowerShell(pops-cli py:*)",
     "PowerShell(pops-cli baixar:*)",
     "PowerShell(pops-cli tamanho:*)",
+    "PowerShell(pops-cli tarjar:*)",
     "Bash(pops-cli py:*)",
     "Bash(pops-cli baixar:*)",
     "Bash(pops-cli tamanho:*)",
+    "Bash(pops-cli tarjar:*)",
 ];
 
 /// Só o MCP da wiki (validação de 2026-12-04); gravado em `logs/mcp.json` a cada execução.
@@ -953,6 +955,13 @@ mod tests {
     #[test]
     fn tamanho_de_anexo_esta_liberado() {
         for t in ["PowerShell(pops-cli tamanho:*)", "Bash(pops-cli tamanho:*)"] {
+            assert!(ALLOWED_TOOLS.contains(&t), "{t}");
+        }
+    }
+
+    #[test]
+    fn tarja_de_print_esta_liberada() {
+        for t in ["PowerShell(pops-cli tarjar:*)", "Bash(pops-cli tarjar:*)"] {
             assert!(ALLOWED_TOOLS.contains(&t), "{t}");
         }
     }
