@@ -12,7 +12,7 @@ use screenmanual_core::commands::{
 };
 use screenmanual_core::domain::{
     caminho_de_print_valido, Activity, Candidate, EdicaoPrint, Escopo, NovaGravacao, Perguntas,
-    PopFase, PopResult, Respostas, SessionStatus, SkillStatus,
+    PopFase, PopResult, PopWiki, Respostas, SessionStatus, SkillStatus,
 };
 use screenmanual_core::ports::{
     AgentOutcome, AreaForaDoPrint, Cancelada, Imaging, PopAgent, PrintIlegivel, Recorder,
@@ -22,6 +22,7 @@ use screenmanual_core::queries::{get_session, list_sessions, SessionSummary};
 use screenmanual_settings::AppConfig;
 use serde::Serialize;
 
+use crate::pops_wiki::{agora_utc, gravar_cache, ler_cache, ListaPops};
 use crate::setup::{conferir_todos, tudo_ok, AcaoPasso, EstadoPasso, Passo, PassoId};
 
 /// Os adapters do app; `RealDeps` no bin, fakes nos testes.
@@ -38,6 +39,8 @@ pub trait Deps: Send + Sync + 'static {
     fn claude(&self) -> Result<String, String>;
     /// Novo a cada execução da skill, com a config atual.
     fn agent(&self, cfg: &AppConfig, cancel: Arc<AtomicBool>) -> anyhow::Result<Self::Agent>;
+    /// Busca na wiki os POPs que a pessoa vê (demora: roda o Claude); `cancel` interrompe.
+    fn listar_pops(&self, cancel: Arc<AtomicBool>) -> anyhow::Result<Vec<PopWiki>>;
     /// Skill personalizada pelo operador (spec 2026-10-14 §3).
     fn skill_status(&self) -> SkillStatus;
     /// Cria a cópia personalizada se faltar e abre no editor.
@@ -278,6 +281,8 @@ struct Estado<H> {
     /// `tudo_ok` da última conferência da configuração; `None` = ainda não conferiu, ou um
     /// erro de ambiente pediu conferir de novo.
     configurado: Option<bool>,
+    /// Cancelar da busca da lista de POPs em andamento (o `encerrar` interrompe).
+    busca_pops: Option<Arc<AtomicBool>>,
 }
 
 pub struct App<D: Deps> {
@@ -287,7 +292,12 @@ pub struct App<D: Deps> {
     st: Mutex<Estado<Handle<D>>>,
     /// Um login por vez: o navegador e o retorno em localhost são de um só.
     login: Mutex<()>,
+    /// Uma busca da lista de POPs por vez.
+    busca_pops: Mutex<()>,
 }
+
+/// O que a UI recebe quando a lista de POPs não veio (o detalhe vai para o log).
+const SEM_LISTA: &str = "Não consegui buscar os POPs da wiki agora.";
 
 fn nome(a: Activity) -> &'static str {
     match a {
@@ -325,8 +335,10 @@ impl<D: Deps> App<D> {
                 gravacao: None,
                 geracao: None,
                 configurado: None,
+                busca_pops: None,
             }),
             login: Mutex::new(()),
+            busca_pops: Mutex::new(()),
         }
     }
 
@@ -451,6 +463,41 @@ impl<D: Deps> App<D> {
             gerando: st.geracao.as_ref().map(|g| g.0.clone()),
             skill: self.deps.skill_status(),
         })
+    }
+
+    /// Os POPs da wiki para escolher qual atualizar. Sem `forcar`, devolve o cache na hora (se
+    /// houver); com `forcar` ou sem cache, busca na wiki e grava o cache. Uma busca por vez:
+    /// quem chega durante uma busca espera e fica com o resultado dela.
+    pub fn pops_wiki(&self, forcar: bool) -> Result<ListaPops, ApiError> {
+        let arquivo = self.config_file.with_file_name("pops-wiki.json");
+        let antes = ler_cache(&arquivo);
+        if let (false, Some(lista)) = (forcar, &antes) {
+            return Ok(lista.clone());
+        }
+        let _vez = self.busca_pops.lock().unwrap_or_else(|e| e.into_inner());
+        let agora = ler_cache(&arquivo);
+        if let Some(lista) = agora.filter(|l| antes.as_ref() != Some(l)) {
+            return Ok(lista);
+        }
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.st().busca_pops = Some(cancel.clone());
+        let r = self.deps.listar_pops(cancel);
+        self.st().busca_pops = None;
+        let pops = r.map_err(|e| {
+            if tem::<Cancelada>(&e) {
+                return ApiError::new("cancelada", Cancelada.to_string());
+            }
+            eprintln!("lista de POPs da wiki falhou: {e:#}");
+            ApiError::new("outro", SEM_LISTA)
+        })?;
+        let lista = ListaPops {
+            pops,
+            atualizado_em: Some(agora_utc()),
+        };
+        if let Err(e) = gravar_cache(&arquivo, &lista) {
+            eprintln!("cache da lista de POPs não gravado: {e:#}");
+        }
+        Ok(lista)
     }
 
     pub fn editar_skill(&self) -> Result<(), ApiError> {
@@ -902,6 +949,9 @@ impl<D: Deps> App<D> {
     /// e encerra a gravação sem processar.
     pub fn encerrar(&self) -> Result<(), ApiError> {
         self.cancelar();
+        if let Some(cancel) = &self.st().busca_pops {
+            cancel.store(true, Ordering::Relaxed);
+        }
         for _ in 0..50 {
             if self.st().geracao.is_none() {
                 break;

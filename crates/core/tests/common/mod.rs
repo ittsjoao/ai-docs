@@ -313,6 +313,7 @@ pub fn meta(id: &str, title: &str, started_at: &str) -> SessionMeta {
         duration_ms: None,
         tipo: PopTipo::default(),
         alvo: None,
+        alvo_id: None,
         escopo: None,
         o_que_mudou: None,
     }

@@ -3,11 +3,14 @@ import assert from "node:assert/strict";
 
 // nova gravação nos três modos: o que não vale para o modo vai como null
 const criar = novaGravacao("criar", { titulo: "  Apuração do ICMS ", alvo: "FIS-33", escopo: "parte", o_que_mudou: "x" });
-assert.deepEqual(criar, { titulo: "Apuração do ICMS", tipo: "criar", alvo: null, escopo: "inteiro", o_que_mudou: null });
+assert.deepEqual(criar, { titulo: "Apuração do ICMS", tipo: "criar", alvo: null, alvo_id: null, escopo: "inteiro", o_que_mudou: null });
 assert.deepEqual(faltandoNaNova(criar), []);
 
 const inteiro = novaGravacao("editar", { titulo: "Apuração", alvo: " FIS-33 ", escopo: "inteiro", o_que_mudou: "ignorado" });
-assert.deepEqual(inteiro, { titulo: "Apuração", tipo: "editar", alvo: "FIS-33", escopo: "inteiro", o_que_mudou: null });
+assert.deepEqual(inteiro, { titulo: "Apuração", tipo: "editar", alvo: "FIS-33", alvo_id: null, escopo: "inteiro", o_que_mudou: null });
+// o POP escolhido na lista leva o id do documento; criar nunca leva
+assert.equal(novaGravacao("editar", { titulo: "a", alvo: "FIS-25 · DASN-Mei", alvo_id: "doc-25" }).alvo_id, "doc-25");
+assert.equal(novaGravacao("criar", { titulo: "a", alvo_id: "doc-25" }).alvo_id, null);
 
 const parte = novaGravacao("editar", { titulo: "Apuração", alvo: "FIS-33", escopo: "parte", o_que_mudou: " Novo campo " });
 assert.equal(parte.escopo, "parte");
@@ -17,6 +20,12 @@ assert.equal(parte.o_que_mudou, "Novo campo");
 assert.deepEqual(faltandoNaNova(novaGravacao("criar", { titulo: "  " })), ["titulo"]);
 assert.deepEqual(faltandoNaNova(novaGravacao("editar", { titulo: "", alvo: "", escopo: "inteiro" })), ["titulo", "alvo"]);
 assert.deepEqual(faltandoNaNova(novaGravacao("editar", { titulo: "a", alvo: "b", escopo: "parte", o_que_mudou: " " })), ["o_que_mudou"]);
+// com a lista dos POPs, texto digitado sem escolher não basta; sem lista (falhou), o texto livre vale
+const digitado = novaGravacao("editar", { titulo: "a", alvo: "dasn" });
+assert.deepEqual(faltandoNaNova(digitado, true), ["alvo"]);
+assert.deepEqual(faltandoNaNova(digitado, false), []);
+assert.deepEqual(faltandoNaNova(novaGravacao("editar", { titulo: "a", alvo: "FIS-25 · DASN-Mei", alvo_id: "doc-25" }), true), []);
+assert.deepEqual(faltandoNaNova(novaGravacao("criar", { titulo: "a" }), true), [], "criar não tem lista");
 
 // rodadas por sessão: começa em 1, reabrir sem responder não conta, responder ou pular conta
 assert.equal(proximaRodada("s1"), 1);

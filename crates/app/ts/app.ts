@@ -562,13 +562,13 @@ function teclaMenu(e: KeyboardEvent): void {
   itens[proximo[e.key]].focus();
 }
 
-async function abrirNovaGravacao(tipo: "criar" | "editar", alvo?: string): Promise<void> {
+async function abrirNovaGravacao(tipo: "criar" | "editar", alvo?: string, alvoId?: string | null): Promise<void> {
   if (st.inicio?.gravacao !== "parado") {
     if (tipo === "editar") { st.aviso = "Pare a gravação antes de atualizar um POP."; render(); }
     return;
   }
   if (!(await podeSairDaConfig())) return;
-  abrirNova(tipo, alvo);
+  abrirNova(tipo, alvo, alvoId);
 }
 
 const ocupadoNoAssistente = (b: HTMLElement) => b.closest("#assistente") && b.getAttribute("aria-disabled") === "true";
@@ -598,7 +598,7 @@ document.addEventListener("click", async (ev) => {
   switch (b.dataset.acao) {
     case "nova": return abrirNovaGravacao("criar");
     case "atualizar": return abrirNovaGravacao("editar");
-    case "atualizar-este": return d && abrirNovaGravacao("editar", rotuloPop(d));
+    case "atualizar-este": return d && abrirNovaGravacao("editar", rotuloPop(d), d.pop?.doc_id);
     case "registro":
       st.registroRecolhido = !st.registroRecolhido;
       guardarRegistroRecolhido(st.registroRecolhido);

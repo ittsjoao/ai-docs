@@ -58,6 +58,7 @@ fn nova(titulo: &str) -> NovaGravacao {
         titulo: titulo.into(),
         tipo: PopTipo::Criar,
         alvo: None,
+        alvo_id: None,
         escopo: Escopo::Inteiro,
         o_que_mudou: None,
     }
@@ -1196,4 +1197,89 @@ fn salvar_atalhos_durante_a_gravacao_e_recusado() {
     app.parar().unwrap();
     cfg.captura.atalhos.marcar = Atalho::parse("Ctrl+Alt+K").unwrap();
     app.salvar_config(&cfg).unwrap();
+}
+
+fn esperar(ate: impl Fn() -> bool) {
+    for _ in 0..400 {
+        if ate() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    panic!("não aconteceu a tempo");
+}
+
+#[test]
+fn lista_de_pops_usa_o_cache_e_atualiza_quando_pedido() {
+    let (app, _rx) = app("pops-cache");
+    // sem cache: busca na wiki mesmo sem forçar e grava o cache
+    let l = app.pops_wiki(false).unwrap();
+    assert_eq!(l.pops, vec![pop_wiki("FIS-25", "DASN-Mei")]);
+    assert!(l.atualizado_em.as_deref().is_some_and(|t| t.ends_with('Z')));
+    assert_eq!(*app.deps().buscas.lock().unwrap(), 1);
+
+    // com cache: devolve na hora, sem buscar
+    *app.deps().pops.lock().unwrap() = Ok(vec![pop_wiki("FIS-03", "ISS")]);
+    assert_eq!(app.pops_wiki(false).unwrap(), l);
+    assert_eq!(*app.deps().buscas.lock().unwrap(), 1);
+
+    // forçar busca de novo e troca o cache
+    let nova_lista = app.pops_wiki(true).unwrap();
+    assert_eq!(nova_lista.pops, vec![pop_wiki("FIS-03", "ISS")]);
+    assert_eq!(app.pops_wiki(false).unwrap(), nova_lista);
+    assert_eq!(*app.deps().buscas.lock().unwrap(), 2);
+}
+
+#[test]
+fn lista_de_pops_que_falha_mantem_o_cache_e_avisa_em_frase_simples() {
+    let (app, _rx) = app("pops-falha");
+    *app.deps().pops.lock().unwrap() = Err("claude saiu com 1: timeout no MCP".into());
+    let e = app.pops_wiki(false).unwrap_err();
+    assert_eq!(
+        (e.kind, e.mensagem.as_str()),
+        ("outro", "Não consegui buscar os POPs da wiki agora.")
+    );
+
+    *app.deps().pops.lock().unwrap() = Ok(vec![pop_wiki("FIS-25", "DASN-Mei")]);
+    let boa = app.pops_wiki(true).unwrap();
+    *app.deps().pops.lock().unwrap() = Err("wiki fora".into());
+    assert!(app.pops_wiki(true).is_err());
+    assert_eq!(app.pops_wiki(false).unwrap(), boa, "o cache bom continua");
+}
+
+#[test]
+fn lista_de_pops_uma_busca_por_vez() {
+    let (app, _rx) = app("pops-vez");
+    app.deps().segurar_busca.store(true, Ordering::SeqCst);
+    let a = {
+        let app = app.clone();
+        std::thread::spawn(move || app.pops_wiki(true))
+    };
+    esperar(|| *app.deps().buscas.lock().unwrap() == 1);
+    let b = {
+        let app = app.clone();
+        std::thread::spawn(move || app.pops_wiki(true))
+    };
+    // a segunda chamada já leu o cache (vazio) e espera a vez
+    std::thread::sleep(Duration::from_millis(150));
+    app.deps().pops_portao.store(true, Ordering::SeqCst);
+    let (a, b) = (a.join().unwrap().unwrap(), b.join().unwrap().unwrap());
+    assert_eq!(
+        a, b,
+        "quem esperou fica com o resultado da busca em andamento"
+    );
+    assert_eq!(*app.deps().buscas.lock().unwrap(), 1);
+}
+
+#[test]
+fn encerrar_cancela_a_busca_da_lista() {
+    let (app, _rx) = app("pops-encerrar");
+    app.deps().segurar_busca.store(true, Ordering::SeqCst);
+    let t = {
+        let app = app.clone();
+        std::thread::spawn(move || app.pops_wiki(true))
+    };
+    esperar(|| *app.deps().buscas.lock().unwrap() == 1);
+    app.encerrar().unwrap();
+    assert_eq!(t.join().unwrap().unwrap_err().kind, "cancelada");
 }

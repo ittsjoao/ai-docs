@@ -41,9 +41,18 @@
         </div>
         <div data-so="editar" hidden>
           <div class="campo-bloco">
-            <label for="nova-alvo" class="pergunta">Qual POP? (nome ou código)</label>
-            <input id="nova-alvo" name="alvo" autocomplete="off" data-falta="Escreva o nome ou o código do POP." aria-describedby="nova-alvo-erro" />
+            <div class="rot-linha">
+              <label for="nova-alvo" id="nova-alvo-rot" class="pergunta">Qual POP?</label>
+              <button type="button" class="btn sec mini" id="nova-lista-atualizar"><span data-icone="refresh-cw"></span>Atualizar lista</button>
+            </div>
+            <div class="combo">
+              <span data-icone="search"></span>
+              <input id="nova-alvo" name="alvo" autocomplete="off" spellcheck="false" data-falta="Escolha o POP na lista." aria-describedby="nova-alvo-erro nova-lista-estado" />
+              <ul id="nova-pops" class="combo-lista" role="listbox" aria-label="POPs da wiki" hidden></ul>
+            </div>
+            <input type="hidden" id="nova-alvo-id" name="alvo_id" />
             <p class="erro-campo" id="nova-alvo-erro"></p>
+            <p class="dica" id="nova-lista-estado" aria-live="polite"></p>
           </div>
           <fieldset class="escopo">
             <legend class="pergunta">O que você vai gravar?</legend>

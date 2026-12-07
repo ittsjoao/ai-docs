@@ -1,6 +1,9 @@
 /** Escapa texto para interpolar em HTML. */
 export const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
 
+/** Para comparar buscas: sem acento e em minúsculas ("Admissão" → "admissao"). */
+export const normalizar = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+
 const dois = (n: number) => String(Math.trunc(n)).padStart(2, "0");
 
 /** Tempo desde o início da gravação: `mm:ss`, ou `h:mm:ss` a partir de uma hora. */

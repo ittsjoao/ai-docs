@@ -18,7 +18,7 @@ use screenmanual_app::{
     PassoId,
 };
 use screenmanual_capture::WinRecorder;
-use screenmanual_core::domain::SkillStatus;
+use screenmanual_core::domain::{PopWiki, SkillStatus};
 use screenmanual_settings::{AppConfig, Paths};
 use screenmanual_store::{FsStore, ImageCrops};
 
@@ -468,6 +468,19 @@ impl Deps for RealDeps {
         );
         agent.cancel = cancel;
         Ok(agent)
+    }
+    fn listar_pops(&self, cancel: Arc<AtomicBool>) -> Result<Vec<PopWiki>> {
+        let exe = self.claude_exe().ok_or_else(|| anyhow!(SEM_CLAUDE))?;
+        // a lista só usa o MCP da wiki: sem Python, sem skill e sem o pops-cli
+        let mut agent = ClaudeAgent::new(
+            exe,
+            self.cli_dir.clone(),
+            PathBuf::new(),
+            PathBuf::new(),
+            "",
+        );
+        agent.cancel = cancel;
+        agent.listar_pops(&self.paths.data.join("cache"))
     }
     fn skill_status(&self) -> SkillStatus {
         self.skill.status()

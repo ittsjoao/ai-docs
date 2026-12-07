@@ -3,6 +3,7 @@ import type { Escopo, NovaGravacao, Pergunta, Perguntas, PopTipo } from "./tipos
 import { esc } from "./texto.js";
 import type { RespostaSaida } from "./configuracao.js";
 import { abrirImagem, urlDoPrint } from "./registro.js";
+import { ligarCampoPop, listaExigida, prepararCampoPop } from "./lista-pops.js";
 
 /** `imagem: null` = o passo fica sem print. */
 export interface EscolhaPrint { n: number; imagem: string | null; }
@@ -14,23 +15,27 @@ const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySe
 // ---------- nova gravação ----------
 
 /** Monta o pedido de gravação; o que não vale para o modo escolhido vai como null. */
-export function novaGravacao(tipo: PopTipo, campos: { titulo: string; alvo?: string; escopo?: string; o_que_mudou?: string }): NovaGravacao {
+export function novaGravacao(tipo: PopTipo, campos: { titulo: string; alvo?: string; alvo_id?: string; escopo?: string; o_que_mudou?: string }): NovaGravacao {
   const editar = tipo === "editar";
   const escopo: Escopo = editar && campos.escopo === "parte" ? "parte" : "inteiro";
   return {
     titulo: campos.titulo.trim(),
     tipo,
     alvo: editar ? (campos.alvo ?? "").trim() : null,
+    alvo_id: editar ? campos.alvo_id || null : null,
     escopo,
     o_que_mudou: escopo === "parte" ? (campos.o_que_mudou ?? "").trim() : null,
   };
 }
 
-/** Campos obrigatórios em branco, na ordem do diálogo (o serviço recusa os mesmos casos). */
-export function faltandoNaNova(n: NovaGravacao): CampoNova[] {
+/**
+ * Campos obrigatórios em branco, na ordem do diálogo (o serviço recusa os mesmos casos).
+ * `escolherNaLista`: com a lista dos POPs da wiki, o POP precisa ser escolhido nela.
+ */
+export function faltandoNaNova(n: NovaGravacao, escolherNaLista = false): CampoNova[] {
   const falta: CampoNova[] = [];
   if (!n.titulo) falta.push("titulo");
-  if (n.tipo === "editar" && !n.alvo) falta.push("alvo");
+  if (n.tipo === "editar" && (!n.alvo || (escolherNaLista && !n.alvo_id))) falta.push("alvo");
   if (n.escopo === "parte" && !n.o_que_mudou) falta.push("o_que_mudou");
   return falta;
 }
@@ -61,13 +66,16 @@ function mostrarEscopo(dlg: HTMLElement): void {
   dlg.querySelector<HTMLElement>('[data-so="parte"]')!.hidden = !parte;
 }
 
-/** `alvo`: o POP já escolhido (atualizar a partir do publicado); o escopo começa em "O processo inteiro". */
-export function abrirNova(tipo: PopTipo, alvo?: string): void {
+/**
+ * `alvo`/`alvoId`: o POP já escolhido (atualizar a partir do publicado); o escopo começa em
+ * "O processo inteiro".
+ */
+export function abrirNova(tipo: PopTipo, alvo?: string, alvoId?: string | null): void {
   const dlg = $<HTMLDialogElement>("#nova");
   if (dlg.open) return;
   dlg.dataset.tipo = tipo;
   limparFaltas(dlg.querySelector("form")!);
-  if (alvo) $<HTMLInputElement>("#nova-alvo").value = alvo;
+  if (tipo === "editar") prepararCampoPop(alvo, alvoId);
   $("#nova-cab").textContent = tipo === "editar" ? "Atualizar um POP publicado" : "Gravar novo POP";
   dlg.querySelector<HTMLElement>('[data-so="editar"]')!.hidden = tipo !== "editar";
   mostrarEscopo(dlg);
@@ -80,8 +88,8 @@ export function lerNova(f: HTMLFormElement): NovaGravacao | null {
   const v = new FormData(f);
   const s = (k: string) => String(v.get(k) ?? "");
   const tipo = ($("#nova").dataset.tipo ?? "criar") as PopTipo;
-  const nova = novaGravacao(tipo, { titulo: s("titulo"), alvo: s("alvo"), escopo: s("escopo"), o_que_mudou: s("o_que_mudou") });
-  return marcarFaltando(f, faltandoNaNova(nova)) ? nova : null;
+  const nova = novaGravacao(tipo, { titulo: s("titulo"), alvo: s("alvo"), alvo_id: s("alvo_id"), escopo: s("escopo"), o_que_mudou: s("o_que_mudou") });
+  return marcarFaltando(f, faltandoNaNova(nova, listaExigida())) ? nova : null;
 }
 
 // ---------- perguntas da IA ----------
@@ -349,6 +357,7 @@ export function perguntarSaida(): Promise<RespostaSaida> {
 
 /** Liga os comportamentos dos diálogos por delegação; chamar uma vez. */
 export function ligarDialogos(): void {
+  ligarCampoPop();
   const duvidas = $<HTMLDialogElement>("#duvidas");
   duvidas.addEventListener("close", miniDuvidas.liberar);
   $<HTMLDialogElement>("#galeria").addEventListener("close", miniGaleria.liberar);

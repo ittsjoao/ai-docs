@@ -1,6 +1,6 @@
 //! `#[tauri::command]` finos: cada um chama o `App` numa thread de bloqueio (spec 2026-10-05 §3).
 use screenmanual_app::{
-    validar_id, ApiError, App, Deps, Detalhe, EstadoGravacao, Inicio, Passo, PassoId,
+    validar_id, ApiError, App, Deps, Detalhe, EstadoGravacao, Inicio, ListaPops, Passo, PassoId,
 };
 use screenmanual_core::domain::{Candidate, EdicaoPrint, NovaGravacao, Perguntas, Respostas};
 use screenmanual_core::ports::{AgentOutcome, SessionStore};
@@ -104,6 +104,12 @@ pub async fn restaurar_skill(st: St<'_>) -> Result<(), ApiError> {
 #[tauri::command]
 pub async fn gravar(st: St<'_>, nova: NovaGravacao, quando: String) -> Result<String, ApiError> {
     bloq(&st, move |a| a.gravar(&nova, &quando)).await
+}
+
+/// Lista dos POPs da wiki; sem `forcar` vem do cache, se houver.
+#[tauri::command]
+pub async fn pops_wiki(st: St<'_>, forcar: bool) -> Result<ListaPops, ApiError> {
+    bloq(&st, move |a| a.pops_wiki(forcar)).await
 }
 
 #[tauri::command]

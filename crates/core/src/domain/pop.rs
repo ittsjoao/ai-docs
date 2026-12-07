@@ -23,6 +23,9 @@ pub struct NovaGravacao {
     #[serde(default)]
     pub tipo: PopTipo,
     pub alvo: Option<String>,
+    /// `id` do documento escolhido na lista dos POPs da wiki; sem ele, a skill procura pela `alvo`.
+    #[serde(default)]
+    pub alvo_id: Option<String>,
     pub escopo: Escopo,
     pub o_que_mudou: Option<String>,
 }
@@ -137,6 +140,7 @@ mod tests {
             titulo: "Emitir NFS-e".into(),
             tipo,
             alvo: Some("doc-1".into()),
+            alvo_id: None,
             escopo,
             o_que_mudou: Some("O botão mudou de lugar".into()),
         }
@@ -163,6 +167,20 @@ mod tests {
         assert!(p.validar().is_err());
         p.alvo = None;
         assert!(p.validar().is_err());
+        // o id da lista não substitui o nome: a skill confere o título com a `alvo`
+        p.alvo_id = Some("doc-1".into());
+        assert!(p.validar().is_err());
+        p.alvo = Some("FIS-25 · DASN-Mei".into());
+        assert!(p.validar().is_ok());
+    }
+
+    #[test]
+    fn pedido_antigo_le_sem_alvo_id() {
+        let p: NovaGravacao = serde_json::from_str(
+            r#"{"titulo":"T","tipo":"editar","alvo":"FIS-33","escopo":"inteiro","o_que_mudou":null}"#,
+        )
+        .unwrap();
+        assert_eq!(p.alvo_id, None);
     }
 
     #[test]

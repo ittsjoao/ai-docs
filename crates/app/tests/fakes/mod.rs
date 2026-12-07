@@ -7,7 +7,9 @@ use std::time::Duration;
 use anyhow::Result;
 use screenmanual_agent::{AmbienteFaltando, LoginRequired};
 use screenmanual_app::{AcaoPasso, Deps, EstadoPasso, PassoId};
-use screenmanual_core::domain::{CaptureConfig, CropSpec, Perguntas, PopAcao, SkillStatus};
+use screenmanual_core::domain::{
+    CaptureConfig, CropSpec, Perguntas, PopAcao, PopWiki, SkillStatus,
+};
 use screenmanual_core::ports::*;
 use screenmanual_settings::AppConfig;
 use screenmanual_store::FsStore;
@@ -48,6 +50,24 @@ pub struct FakeDeps {
     /// Com endereço, `entrar` o avisa e espera `login_portao` abrir (a pessoa no navegador).
     pub login_url: Mutex<Option<String>>,
     pub login_portao: Arc<AtomicBool>,
+    /// O que a próxima busca da lista de POPs devolve (`Err`: a busca falha com essa mensagem).
+    pub pops: Mutex<std::result::Result<Vec<PopWiki>, String>>,
+    /// Quantas buscas da lista de POPs rodaram.
+    pub buscas: Mutex<usize>,
+    /// Com `true`, a busca espera `pops_portao` abrir (ou o cancelar).
+    pub segurar_busca: AtomicBool,
+    pub pops_portao: AtomicBool,
+}
+
+/// Um POP da wiki para os testes.
+pub fn pop_wiki(codigo: &str, nome: &str) -> PopWiki {
+    PopWiki {
+        id: format!("doc-{codigo}"),
+        codigo: codigo.into(),
+        nome: nome.into(),
+        departamento: "Fiscal".into(),
+        url: None,
+    }
 }
 
 impl FakeDeps {
@@ -68,6 +88,10 @@ impl FakeDeps {
             conferidos: Mutex::default(),
             login_url: Mutex::default(),
             login_portao: Arc::default(),
+            pops: Mutex::new(Ok(vec![pop_wiki("FIS-25", "DASN-Mei")])),
+            buscas: Mutex::default(),
+            segurar_busca: AtomicBool::default(),
+            pops_portao: AtomicBool::default(),
         }
     }
 
@@ -101,6 +125,20 @@ impl Deps for FakeDeps {
             acoes: self.acoes.clone(),
             portao: self.portao.clone(),
         })
+    }
+    fn listar_pops(&self, cancel: Arc<AtomicBool>) -> Result<Vec<PopWiki>> {
+        *self.buscas.lock().unwrap() += 1;
+        while self.segurar_busca.load(SeqCst) && !self.pops_portao.load(SeqCst) {
+            if cancel.load(SeqCst) {
+                return Err(Cancelada.into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        self.pops
+            .lock()
+            .unwrap()
+            .clone()
+            .map_err(anyhow::Error::msg)
     }
     fn skill_status(&self) -> SkillStatus {
         *self.skill.lock().unwrap()

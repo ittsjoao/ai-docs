@@ -17,6 +17,9 @@ pub struct SessionMeta {
     /// Documento da wiki que a edição altera.
     #[serde(default)]
     pub alvo: Option<String>,
+    /// `id` do documento escolhido na lista dos POPs da wiki.
+    #[serde(default)]
+    pub alvo_id: Option<String>,
     #[serde(default)]
     pub escopo: Option<Escopo>,
     #[serde(default)]
@@ -68,6 +71,7 @@ mod tests {
         .unwrap();
         assert_eq!(m.tipo, PopTipo::Criar);
         assert_eq!(m.alvo, None);
+        assert_eq!(m.alvo_id, None);
         assert_eq!(m.escopo, None);
     }
 

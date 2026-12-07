@@ -297,6 +297,27 @@ legend { padding: 0; }
 .opcao:hover { background: var(--faixa); }
 .opcao:has(input:checked) span { font-weight: 600; }
 
+/* "Qual POP?": busca com a lista dos POPs da wiki logo abaixo, no fluxo do diálogo (não é cortada pela rolagem dele) */
+.rot-linha { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; }
+.btn.mini { font-size: 12px; padding: 4px 10px; gap: 6px; }
+.btn.mini svg.ic { width: 14px; height: 14px; }
+.combo { position: relative; }
+.combo > svg.ic { position: absolute; left: 10px; top: 11.5px; color: var(--tinta-2); pointer-events: none; }
+.combo input { width: 100%; padding-left: 33px; }
+.combo input::placeholder { color: var(--tinta-2); opacity: 1; }
+.combo-lista {
+  list-style: none; padding: 4px 0; margin-top: 4px; max-height: 240px; overflow-y: auto;
+  background: var(--papel); border: 1px solid var(--borda); border-radius: 6px;
+}
+.combo-lista li { display: flex; align-items: baseline; justify-content: space-between; gap: 4px 14px; padding: 7px 12px; cursor: pointer; }
+.combo-lista li:hover, .combo-lista li.ativo { background: var(--faixa); }
+.combo-lista li.ativo { box-shadow: inset 0 0 0 1px var(--trilho); }
+.combo-lista li[aria-selected="true"] .pop-op-nome { font-weight: 600; }
+.pop-op-nome { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.pop-op-dep { flex: none; font-size: 12px; color: var(--tinta-2); }
+.combo-lista li.pop-vazio { cursor: default; color: var(--tinta-2); }
+.combo-lista li.pop-vazio:hover { background: transparent; }
+
 /* perguntas da IA: a lista rola entre o cabeçalho e os botões */
 #duvidas { width: min(600px, calc(100vw - 32px)); }
 #duvidas form { max-height: calc(100vh - 92px); gap: 12px; }

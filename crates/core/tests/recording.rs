@@ -10,6 +10,7 @@ fn nova(titulo: &str) -> NovaGravacao {
         titulo: titulo.into(),
         tipo: PopTipo::Criar,
         alvo: None,
+        alvo_id: None,
         escopo: Escopo::Inteiro,
         o_que_mudou: None,
     }
@@ -33,6 +34,28 @@ fn start_creates_session_and_starts_recorder_in_its_dir() {
         rec.started.lock().unwrap()[0],
         std::path::PathBuf::from(&id)
     );
+}
+
+#[test]
+fn pop_escolhido_na_lista_vai_para_a_sessao() {
+    let store = FakeStore::default();
+    let pedido = NovaGravacao {
+        tipo: PopTipo::Editar,
+        alvo: Some("FIS-25 · DASN-Mei".into()),
+        alvo_id: Some("doc-25".into()),
+        ..nova("DASN")
+    };
+    let (id, _h) = start_recording(
+        &store,
+        &FakeRecorder::default(),
+        &pedido,
+        "2026-09-29T14:30:02-03:00",
+        &CaptureConfig::default(),
+    )
+    .unwrap();
+    let meta = store.get(&id).meta.unwrap();
+    assert_eq!(meta.alvo.as_deref(), Some("FIS-25 · DASN-Mei"));
+    assert_eq!(meta.alvo_id.as_deref(), Some("doc-25"));
 }
 
 #[test]

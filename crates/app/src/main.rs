@@ -293,6 +293,7 @@ fn main() {
             commands::editar_skill,
             commands::restaurar_skill,
             commands::gravar,
+            commands::pops_wiki,
             commands::pausar,
             commands::marcar,
             commands::parar,

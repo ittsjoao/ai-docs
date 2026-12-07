@@ -22,6 +22,7 @@ fn processes_a_recorded_session_folder() {
             duration_ms: Some(9000),
             tipo: PopTipo::default(),
             alvo: None,
+            alvo_id: None,
             escopo: None,
             o_que_mudou: None,
         })

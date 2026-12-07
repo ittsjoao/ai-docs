@@ -27,6 +27,7 @@ pub fn start_recording<S: SessionStore, R: Recorder>(
         duration_ms: None,
         tipo: nova.tipo,
         alvo: nova.alvo.clone(),
+        alvo_id: nova.alvo_id.clone(),
         escopo: Some(nova.escopo),
         o_que_mudou: nova.o_que_mudou.clone(),
     })?;

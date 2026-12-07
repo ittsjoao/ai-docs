@@ -144,6 +144,7 @@ mod tests {
             duration_ms: Some(62_000),
             tipo: PopTipo::default(),
             alvo: None,
+            alvo_id: None,
             escopo: None,
             o_que_mudou: None,
         }
