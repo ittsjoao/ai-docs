@@ -1,7 +1,9 @@
 //! Adapter `PopAgent`: roda o Claude Code headless (`claude -p`) na pasta da sessão (spec §7.2).
+mod pops_wiki;
 mod skill;
 mod skill_files;
 
+pub use pops_wiki::{args_lista_pops, codigo_e_nome, LeituraPops};
 pub use skill::CustomSkill;
 pub use skill_files::{install_skill_dir, SKILL_FILES, SKILL_MD};
 
@@ -16,7 +18,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{anyhow, bail, Context, Result};
 use screenmanual_core::domain::Perguntas;
-use screenmanual_core::domain::{PopAcao, PopFase, PopResult};
+use screenmanual_core::domain::{PopAcao, PopFase, PopResult, PopWiki};
 pub use screenmanual_core::ports::Cancelada;
 use screenmanual_core::ports::{AgentOutcome, PopAgent, PortResult};
 use serde_json::Value;
@@ -63,6 +65,10 @@ const NAO_TERMINOU: &str = "A IA não terminou o POP. Tente de novo.";
 const NAO_ABRIU: &str = "Não consegui abrir o Claude. Refaça a configuração inicial.";
 const DEMOROU: &str = "A IA demorou demais. Tente de novo.";
 const PERGUNTAS_DEMAIS: &str = "A IA fez perguntas demais. Tente refazer o POP.";
+pub const NAO_LISTOU: &str = "Não consegui buscar os POPs da wiki agora.";
+
+/// Limite da busca da lista de POPs (validação de 2026-12-07: ~20 s com 9 collections).
+const LIMITE_LISTA: Duration = Duration::from_secs(3 * 60);
 
 /// Rodadas de perguntas numa mesma execução; passou disso, a IA está andando em círculos.
 const MAX_RODADAS: u32 = 10;
@@ -449,7 +455,7 @@ struct Exec {
 }
 
 impl ClaudeAgent {
-    /// Spawn + leitura do stream + timeout/cancelar. `logs/` já deve existir.
+    /// Uma execução da skill, com log próprio em `logs/`. `logs/` já deve existir.
     fn exec(
         &self,
         dir: &Path,
@@ -457,12 +463,22 @@ impl ClaudeAgent {
         resume: Option<&str>,
         progress: &mut dyn FnMut(&str),
     ) -> Result<Exec> {
-        let mcp = dir.join("logs").join("mcp.json");
-        std::fs::write(&mcp, MCP_CONFIG).context("falha ao gravar logs/mcp.json")?;
-        let args = claude_args(prompt, resume, &self.model, &mcp);
-        let mut log =
-            std::fs::File::create(dir.join("logs").join(format!("claude-{}.jsonl", stamp())))
-                .context("falha ao criar o log do Claude")?;
+        let args = claude_args(prompt, resume, &self.model, &gravar_mcp(dir)?);
+        let log = dir.join("logs").join(format!("claude-{}.jsonl", stamp()));
+        self.exec_com(dir, &args, &log, self.timeout, progress, &mut |_| {})
+    }
+
+    /// Spawn + leitura do stream + limite/cancelar; `linha` recebe cada linha crua do stream.
+    fn exec_com(
+        &self,
+        dir: &Path,
+        args: &[String],
+        log: &Path,
+        limite: Duration,
+        progress: &mut dyn FnMut(&str),
+        linha: &mut dyn FnMut(&str),
+    ) -> Result<Exec> {
+        let mut log = std::fs::File::create(log).context("falha ao criar o log do Claude")?;
 
         let inherited = std::env::var_os("PATH").unwrap_or_default();
         let path = std::env::join_paths(
@@ -471,7 +487,7 @@ impl ClaudeAgent {
         .context("PATH inválido")?;
         let mut child = no_window(
             Command::new(&self.claude)
-                .args(&args)
+                .args(args)
                 .current_dir(dir)
                 .env("PATH", path)
                 .env("POPS_PYTHON", &self.python)
@@ -514,7 +530,7 @@ impl ClaudeAgent {
             let _ = err_tx.send(s);
         });
 
-        let deadline = Instant::now() + self.timeout;
+        let deadline = Instant::now() + limite;
         let (mut done, mut last) = (None, String::new());
         let mut finished_at: Option<Instant> = None;
         let mut session = None;
@@ -522,6 +538,7 @@ impl ClaudeAgent {
             match rx.recv_timeout(Duration::from_millis(200)) {
                 Ok(line) => {
                     let _ = writeln!(log, "{}", log_line(&line)); // log é auxiliar: falha ao gravar não derruba a geração
+                    linha(&line);
                     for ev in parse_line(&line) {
                         match ev {
                             StreamEvent::Progress(p) if p != last => {
@@ -552,7 +569,7 @@ impl ClaudeAgent {
             }
             if Instant::now() >= deadline {
                 kill_tree(&mut child);
-                return Err(Falha::Demorou(self.timeout.as_secs()).into());
+                return Err(Falha::Demorou(limite.as_secs()).into());
             }
         }
         // sobrou processo (neto segurando o pipe, claude lento para sair): mata a árvore, que também espera
@@ -583,6 +600,53 @@ impl ClaudeAgent {
             status,
             session,
         })
+    }
+}
+
+/// Grava `logs/mcp.json` (só o MCP da wiki) e devolve o caminho.
+fn gravar_mcp(dir: &Path) -> Result<PathBuf> {
+    let mcp = dir.join("logs").join("mcp.json");
+    std::fs::write(&mcp, MCP_CONFIG).context("falha ao gravar logs/mcp.json")?;
+    Ok(mcp)
+}
+
+impl ClaudeAgent {
+    /// Os POPs que a pessoa vê na wiki (todas as collections não pessoais), pelo MCP. Roda em
+    /// `dir_trabalho` (criada se faltar), com o log em `logs/lista-pops.jsonl`. Falha sobe como
+    /// `NAO_LISTOU` (o detalhe vai para `logs/erros.log`); o Cancelar sobe como `Cancelada`.
+    pub fn listar_pops(&self, dir_trabalho: &Path) -> Result<Vec<PopWiki>> {
+        let r = std::fs::create_dir_all(dir_trabalho.join("logs"))
+            .context("falha ao criar logs/")
+            .and_then(|_| self.listar_em(&long_dir(dir_trabalho)));
+        r.map_err(|e| {
+            if e.downcast_ref::<Cancelada>().is_some() {
+                return Cancelada.into();
+            }
+            registrar(&long_dir(dir_trabalho), &e);
+            anyhow!(NAO_LISTOU)
+        })
+    }
+
+    fn listar_em(&self, dir: &Path) -> Result<Vec<PopWiki>> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(Cancelada.into());
+        }
+        let args = args_lista_pops(&gravar_mcp(dir)?);
+        let log = dir.join("logs").join("lista-pops.jsonl");
+        let mut leitura = LeituraPops::default();
+        let e = self.exec_com(dir, &args, &log, LIMITE_LISTA, &mut |_| {}, &mut |l| {
+            leitura.linha(l)
+        })?;
+        if e.is_error || e.text.is_none() {
+            bail!(
+                "o Claude Code parou sem listar ({} {}): {} {}",
+                e.status,
+                e.subtype,
+                e.text.unwrap_or_default(),
+                tail(&e.stderr)
+            );
+        }
+        leitura.pops()
     }
 }
 

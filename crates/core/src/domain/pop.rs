@@ -81,6 +81,19 @@ pub struct PopResult {
     pub mensagem: Option<String>,
 }
 
+/// Um POP publicado na wiki (título `CÓD · Nome`), para escolher qual atualizar.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PopWiki {
+    /// `id` do documento na wiki.
+    pub id: String,
+    pub codigo: String,
+    pub nome: String,
+    /// Nome da collection onde o POP está.
+    pub departamento: String,
+    #[serde(default)]
+    pub url: Option<String>,
+}
+
 /// O que se pede à skill em cada execução.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PopAcao {

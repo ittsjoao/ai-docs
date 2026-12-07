@@ -4,7 +4,8 @@
 //! publica), `resume_falha` (o `--resume` falha; do zero publica), `resume_stderr` (o
 //! `--resume` sai com 1 só com stderr; do zero publica), `pergunta_de_novo` (sempre
 //! grava `perguntas.json`), `sempre_falha` (toda rodada termina com erro de API), `erro_ambiente`
-//! e `erro_skill` (result.json com `fase` de erro e `mensagem`). Grava os argumentos e o ambiente em `fake-args.json`.
+//! e `erro_skill` (result.json com `fase` de erro e `mensagem`), `lista_pops` (o stream da lista de
+//! POPs da wiki, de `tests/fixtures/lista-pops.jsonl`). Grava os argumentos e o ambiente em `fake-args.json`.
 // ponytail: binário de teste no pacote; o instalador (plano 06) só leva o screenmanual-cli
 use std::time::Duration;
 
@@ -95,6 +96,7 @@ fn main() {
         }
         "erro_ambiente" => fase_de_erro("erro-ambiente", "A wiki não respondeu. Confira a VPN."),
         "erro_skill" => fase_de_erro("erro", "Não deu para montar o POP."),
+        "lista_pops" => print!("{}", include_str!("../../tests/fixtures/lista-pops.jsonl")),
         "sempre_falha" => println!(
             r#"{{"type":"result","subtype":"success","is_error":true,"result":"API Error"}}"#
         ),

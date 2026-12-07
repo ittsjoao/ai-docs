@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use screenmanual_agent::{
     check_claude, install_skill_dir, saida_com_limite, AmbienteFaltando, ClaudeAgent,
-    LoginRequired, MCP_CONFIG, SKILL_FILES, SKILL_MD,
+    LoginRequired, MCP_CONFIG, NAO_LISTOU, SKILL_FILES, SKILL_MD,
 };
 use screenmanual_core::domain::{PopAcao, PopFase, PopResult};
 use screenmanual_core::ports::{AgentOutcome, Cancelada, PopAgent};
@@ -720,4 +720,75 @@ fn skill_files_cobre_a_pasta_do_repo() {
         }
     }
     assert!(faltando.is_empty(), "fora do SKILL_FILES: {faltando:?}");
+}
+
+#[test]
+fn lista_de_pops_vem_das_ferramentas_e_roda_na_pasta_de_trabalho() {
+    let dir = session("lista", "lista_pops");
+    let pops = agent().listar_pops(&dir).unwrap();
+    assert_eq!(pops.len(), 7);
+    assert_eq!(
+        (
+            pops[0].codigo.as_str(),
+            pops[0].nome.as_str(),
+            pops[0].departamento.as_str()
+        ),
+        ("FIS-03", "ISS", "Fiscal")
+    );
+    let fake: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("fake-args.json")).unwrap())
+            .unwrap();
+    let args: Vec<&str> = fake["args"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|a| a.as_str().unwrap())
+        .collect();
+    let pos = |x: &str| args.iter().position(|a| *a == x).unwrap();
+    assert_eq!(
+        args[pos("--model") + 1],
+        "haiku",
+        "a lista não usa o modelo da geração"
+    );
+    assert!(!args
+        .iter()
+        .any(|a| a.starts_with("Edit(") || a.contains("create_document")));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("logs").join("mcp.json")).unwrap(),
+        MCP_CONFIG
+    );
+    assert!(dir.join("logs").join("lista-pops.jsonl").is_file());
+}
+
+#[test]
+fn lista_de_pops_que_falha_vira_frase_simples() {
+    let dir = session("lista-falha", "sempre_falha");
+    let err = agent().listar_pops(&dir).unwrap_err();
+    assert_eq!(err.to_string(), NAO_LISTOU);
+    assert!(
+        log_de_erros(&dir).contains("API Error"),
+        "o detalhe fica no log"
+    );
+
+    // a IA terminou sem chamar as ferramentas: sem lista, não uma lista vazia
+    let dir = session("lista-vazia", "noresult");
+    assert_eq!(
+        agent().listar_pops(&dir).unwrap_err().to_string(),
+        NAO_LISTOU
+    );
+}
+
+#[test]
+fn lista_de_pops_cancelada() {
+    let dir = session("lista-cancela", "sleep");
+    let a = agent();
+    let cancel = a.cancel.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(300));
+        cancel.store(true, Ordering::Relaxed);
+    });
+    let inicio = Instant::now();
+    let err = a.listar_pops(&dir).unwrap_err();
+    assert!(err.is::<Cancelada>(), "{err:#}");
+    assert!(inicio.elapsed() < Duration::from_secs(20));
 }
