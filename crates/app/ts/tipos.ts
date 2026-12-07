@@ -58,6 +58,7 @@ export type Evento =
   | { evento: "gravacao"; estado: Gravacao; id: string }
   | { evento: "fim"; id: string; titulo: string; acao: string; pop: PopResult | null; erro: string | null; kind: string | null }
   | { evento: "perguntas"; id: string; titulo: string }
+  | { evento: "login_url"; passo: PassoId; url: string }
   | { evento: "pedir_titulo" }
   | { evento: "aviso"; texto: string }
   | { evento: "confirmar_sair" };

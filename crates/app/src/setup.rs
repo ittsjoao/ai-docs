@@ -131,6 +131,88 @@ pub fn python_valido(saida: &str) -> Option<PathBuf> {
     Some(PathBuf::from(caminho))
 }
 
+/// Saída de um terminal como texto: cores e "apagar" somem, mover o cursor vira quebra de linha
+/// ou espaço, e o endereço de um hyperlink (OSC 8) entra no texto entre espaços.
+fn texto_do_terminal(saida: &str) -> String {
+    let mut out = String::with_capacity(saida.len());
+    let mut it = saida.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '\x1b' => match it.next() {
+                // CSI: parâmetros até o byte final
+                Some('[') => match it.by_ref().find(|d| ('\x40'..='\x7e').contains(d)) {
+                    Some('H' | 'f' | 'A' | 'B' | 'E' | 'F' | 'd') => out.push('\n'),
+                    Some('C' | 'G') => out.push(' '),
+                    _ => {}
+                },
+                // OSC: até BEL ou ESC \
+                Some(']') => {
+                    let mut corpo = String::new();
+                    while let Some(d) = it.next() {
+                        if d == '\x07' {
+                            break;
+                        }
+                        if d == '\x1b' {
+                            it.next_if_eq(&'\\');
+                            break;
+                        }
+                        corpo.push(d);
+                    }
+                    let uri = corpo.strip_prefix("8;").and_then(|r| r.split_once(';'));
+                    if let Some((_, uri)) = uri.filter(|(_, u)| !u.is_empty()) {
+                        out.push(' ');
+                        out.push_str(uri);
+                        out.push(' ');
+                    }
+                }
+                // troca de conjunto de caracteres: ESC ( B
+                Some('(' | ')' | '*' | '+') => {
+                    it.next();
+                }
+                _ => {}
+            },
+            '\r' => {
+                it.next_if_eq(&'\n');
+                out.push('\n');
+            }
+            '\t' => out.push(' '),
+            c if c.is_control() && c != '\n' => {}
+            c => out.push(c),
+        }
+    }
+    out
+}
+
+fn de_url(c: char) -> bool {
+    c.is_ascii_alphanumeric() || "-._~:/?#[]@!$&'()*+,;=%".contains(c)
+}
+
+/// A URL no começo de `s`. Uma linha que o terminal quebrou continua na seguinte: a seguinte
+/// conta como continuação se só tiver caracteres de URL, sem espaço.
+fn ler_url(s: &str) -> String {
+    let mut linhas = s.split('\n');
+    let primeira = linhas.next().unwrap_or_default();
+    let fim = primeira.find(|c| !de_url(c)).unwrap_or(primeira.len());
+    let mut url = primeira[..fim].to_string();
+    if fim == primeira.len() {
+        for l in linhas.take_while(|l| !l.is_empty() && l.chars().all(de_url)) {
+            url.push_str(l);
+        }
+    }
+    url.trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '\''])
+        .to_string()
+}
+
+/// Primeira URL da saída do `claude mcp login`/`claude auth login` que começa com `prefixo`,
+/// sem as sequências do terminal e com as linhas quebradas juntadas.
+pub fn url_de_autorizacao(saida: &str, prefixo: &str) -> Option<String> {
+    let texto = texto_do_terminal(saida);
+    texto
+        .match_indices("https://")
+        .map(|(i, _)| ler_url(&texto[i..]))
+        .find(|u| u.len() > "https://".len() && u.starts_with(prefixo))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -243,6 +325,65 @@ mod tests {
     fn atalho_da_loja_e_recusado() {
         let s = "3.12|C:/Users/a/AppData/Local/Microsoft/WindowsApps/python.exe";
         assert_eq!(python_valido(s), None);
+    }
+
+    const WIKI: &str = "https://wiki.auster.local/";
+
+    #[test]
+    fn url_dentro_de_hyperlink_osc8() {
+        let url = "https://wiki.auster.local/oauth/authorize?client_id=a&state=b";
+        // o texto visível do hyperlink não é a URL: vale o endereço do OSC 8 (com ST ou BEL)
+        for fim in ["\x1b\\", "\x07"] {
+            let saida = format!(
+                "If the browser didn't open, visit: \x1b]8;;{url}{fim}abrir login\x1b]8;;{fim}\r\n"
+            );
+            assert_eq!(
+                url_de_autorizacao(&saida, WIKI).as_deref(),
+                Some(url),
+                "{fim:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn url_entre_cores_ansi() {
+        let saida = "\x1b[?25l\x1b[2mvisit:\x1b[22m \x1b[1;36mhttps://claude.ai/oauth/authorize?code=true&client_id=9d1c\x1b[0m\r\nWaiting for authorization… Or paste the redirect URL here:";
+        assert_eq!(
+            url_de_autorizacao(saida, "https://").as_deref(),
+            Some("https://claude.ai/oauth/authorize?code=true&client_id=9d1c")
+        );
+    }
+
+    #[test]
+    fn url_quebrada_em_linhas_e_juntada() {
+        let saida = "If the browser didn't open, visit: https://wiki.auster.local/oauth/autho\r\nrize?client_id=abc&redirect_uri=http%3A%2F%2Flocalhost%3A5\r\n4321%2Fcallback&state=xyz\r\nWaiting for authorization…\r\n";
+        assert_eq!(
+            url_de_autorizacao(saida, WIKI).as_deref(),
+            Some("https://wiki.auster.local/oauth/authorize?client_id=abc&redirect_uri=http%3A%2F%2Flocalhost%3A54321%2Fcallback&state=xyz")
+        );
+    }
+
+    #[test]
+    fn cursor_movido_termina_a_url() {
+        // o ConPTY troca espaços por "avança o cursor" e linhas por "posiciona o cursor"
+        let saida = "visit:\x1b[1Chttps://claude.ai/oauth/authorize?x=1\x1b[3;1HWaiting\x1b[1Cfor";
+        assert_eq!(
+            url_de_autorizacao(saida, "https://").as_deref(),
+            Some("https://claude.ai/oauth/authorize?x=1")
+        );
+    }
+
+    #[test]
+    fn sem_url_do_prefixo_e_none() {
+        assert_eq!(
+            url_de_autorizacao("Waiting for authorization…", "https://"),
+            None
+        );
+        assert_eq!(url_de_autorizacao("", WIKI), None);
+        assert_eq!(url_de_autorizacao("https:// nada", "https://"), None);
+        // a wiki só aceita o próprio endereço
+        let outro = "visit: https://claude.ai/oauth/authorize?x=1\r\n";
+        assert_eq!(url_de_autorizacao(outro, WIKI), None);
     }
 
     #[test]

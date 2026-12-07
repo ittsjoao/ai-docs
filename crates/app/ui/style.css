@@ -182,8 +182,8 @@ h1 .ponto { color: var(--tinta-2); margin: 0 10px; font-weight: 400; }
 .pop li { margin-bottom: 5px; }
 .pop li > ol, .pop li > ul { margin: 5px 0 0; }
 .pop li::marker { color: var(--tinta-2); font-variant-numeric: tabular-nums; }
-.pop a { cursor: pointer; color: var(--trilho); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
-.pop a:hover { text-decoration-thickness: 2px; }
+.pop a, a.link { cursor: pointer; color: var(--trilho); text-decoration: underline; text-underline-offset: 2px; text-decoration-thickness: 1px; }
+.pop a:hover, a.link:hover { text-decoration-thickness: 2px; }
 .pop code { font: 12.5px var(--dado); background: var(--faixa); padding: 0 4px; border-radius: 3px; }
 .img-ref, .print-carregando { display: inline-block; font: 12px var(--dado); color: var(--tinta-2); background: var(--faixa); padding: 1px 6px; border-radius: 3px; }
 

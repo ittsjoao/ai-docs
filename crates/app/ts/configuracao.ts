@@ -16,8 +16,8 @@ export interface Assistente {
   deConfig: boolean;
 }
 
-/** O passo cujo botão a pessoa clicou, enquanto o `executar_passo` roda. */
-export interface Execucao { id: PassoId; acao: AcaoPasso; }
+/** O passo cujo botão a pessoa clicou, enquanto o `executar_passo` roda; `url`: o login aberto. */
+export interface Execucao { id: PassoId; acao: AcaoPasso; url?: string; }
 
 export const novoAssistente = (deConfig: boolean): Assistente =>
   ({ passos: null, conferindo: false, entrou: null, erro: null, deConfig });
@@ -43,7 +43,13 @@ const NAVEGADOR: Partial<Record<PassoId, string>> = {
 };
 
 /** O login terminou e o passo continua em falta. */
-const LOGIN_FALHOU = "Não deu para concluir o login. Clique em Entrar de novo; se o navegador não abrir, copie o endereço que aparece na janelinha.";
+const LOGIN_FALHOU = "Não deu para concluir o login. Clique em Entrar de novo.";
+
+const LINK_RESERVA = "Se o navegador não abriu, clique aqui.";
+
+/** Link para abrir de novo o endereço do login (o clique vai para o `abrir_link`). */
+export const htmlLinkReserva = (url: string): string =>
+  `<a class="link" data-link="${esc(url)}" role="link" tabindex="0">${LINK_RESERVA}</a>`;
 
 /** Python e LibreOffice instalam pelo winget, que pede o UAC. */
 const PEDE_ADMIN: PassoId[] = ["python", "libreoffice"];
@@ -67,14 +73,18 @@ function htmlPasso(a: Assistente, x: Execucao | null, id: PassoId, n: number): s
         break;
       case "falta":
         texto = p.detalhe;
-        if (rodando === "entrar" && NAVEGADOR[id]) extra.push(`<p class="passo-nota como">${NAVEGADOR[id]}</p>`);
+        if (rodando === "entrar") {
+          if (NAVEGADOR[id]) extra.push(`<p class="passo-nota como">${NAVEGADOR[id]}</p>`);
+          if (x?.url) extra.push(`<p class="passo-nota">${htmlLinkReserva(x.url)}</p>`);
+        }
         acao = rodando
           ? `<span class="selo vivo">${RODANDO[rodando]}</span>`
           : `<button type="button" class="btn ${p.acao === "entrar" ? "sec" : "pri"}" data-acao="passo" data-passo="${id}"${travado}>${BOTAO[p.acao]}</button>`;
         if (p.acao === "instalar" && PEDE_ADMIN.includes(id)) {
           extra.push(`<p class="passo-nota">${icone("circle-alert")}<span>O Windows vai pedir confirmação de administrador; é só aceitar.</span></p>`);
         }
-        if (p.acao === "entrar" && a.entrou === id) {
+        // enquanto o login roda o passo ainda está em falta: não é a falha
+        if (p.acao === "entrar" && a.entrou === id && !rodando) {
           extra.push(`<p class="passo-nota como">${LOGIN_FALHOU}</p>`);
         }
         break;

@@ -1080,6 +1080,67 @@ fn entrar_recebe_o_passo_clicado() {
     );
 }
 
+/// Segundo clique com o login aberto: espera o primeiro terminar, sem abrir outro login nem
+/// reconferir antes (a reconferência no meio dizia "Não deu para concluir").
+#[test]
+fn segundo_entrar_espera_o_primeiro() {
+    let (app, rx) = app("entrar-duas-vezes");
+    let url = "https://wiki.auster.local/oauth/authorize?x=1";
+    app.deps().passos.lock().unwrap().insert(
+        PassoId::Wiki,
+        EstadoPasso::Falta {
+            detalhe: "x".into(),
+            acao: AcaoPasso::Entrar,
+        },
+    );
+    *app.deps().login_url.lock().unwrap() = Some(url.into());
+    let clicar = || {
+        let app = app.clone();
+        std::thread::spawn(move || app.executar_passo(PassoId::Wiki))
+    };
+    let primeiro = clicar();
+    while app.deps().logins.lock().unwrap().is_empty() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let segundo = clicar();
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(
+        !segundo.is_finished(),
+        "o segundo voltou com o login aberto"
+    );
+    assert!(!primeiro.is_finished());
+    assert!(eventos(&rx).contains(&Evento::LoginUrl {
+        passo: PassoId::Wiki,
+        url: url.into(),
+    }));
+
+    app.deps().login_portao.store(true, Ordering::SeqCst);
+    for t in [primeiro, segundo] {
+        let passos = t.join().unwrap().unwrap();
+        assert!(passos
+            .iter()
+            .all(|p| matches!(p.estado, EstadoPasso::Ok { .. })));
+    }
+    assert_eq!(*app.deps().logins.lock().unwrap(), [PassoId::Wiki]);
+}
+
+#[test]
+fn fazer_login_avisa_o_endereco() {
+    let (app, rx) = app("fazer-login");
+    let url = "https://claude.ai/oauth/authorize?x=1";
+    *app.deps().login_url.lock().unwrap() = Some(url.into());
+    app.deps().login_portao.store(true, Ordering::SeqCst);
+    app.entrar(PassoId::Claude).unwrap();
+    assert_eq!(*app.deps().logins.lock().unwrap(), [PassoId::Claude]);
+    assert_eq!(
+        eventos(&rx),
+        [Evento::LoginUrl {
+            passo: PassoId::Claude,
+            url: url.into(),
+        }]
+    );
+}
+
 #[test]
 fn salvar_config_com_atalho_invalido_e_recusado() {
     let (app, _rx) = app("atalho-invalido");

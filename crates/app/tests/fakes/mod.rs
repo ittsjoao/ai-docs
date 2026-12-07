@@ -45,6 +45,9 @@ pub struct FakeDeps {
     pub logins: Mutex<Vec<PassoId>>,
     /// Quantos passos foram conferidos.
     pub conferidos: Mutex<usize>,
+    /// Com endereço, `entrar` o avisa e espera `login_portao` abrir (a pessoa no navegador).
+    pub login_url: Mutex<Option<String>>,
+    pub login_portao: Arc<AtomicBool>,
 }
 
 impl FakeDeps {
@@ -63,6 +66,8 @@ impl FakeDeps {
             instalados: Mutex::default(),
             logins: Mutex::default(),
             conferidos: Mutex::default(),
+            login_url: Mutex::default(),
+            login_portao: Arc::default(),
         }
     }
 
@@ -133,8 +138,15 @@ impl Deps for FakeDeps {
         self.passos.lock().unwrap().remove(&p);
         Ok(())
     }
-    fn entrar(&self, p: PassoId) -> Result<()> {
+    fn entrar(&self, p: PassoId, endereco: &dyn Fn(&str)) -> Result<()> {
         self.logins.lock().unwrap().push(p);
+        let url = self.login_url.lock().unwrap().clone();
+        if let Some(url) = url {
+            endereco(&url);
+            while !self.login_portao.load(SeqCst) {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+        }
         self.passos.lock().unwrap().retain(|_, e| {
             !matches!(
                 e,

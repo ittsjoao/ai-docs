@@ -9,7 +9,7 @@ import {
 } from "./dialogos.js";
 import { abrirEditor, carregarFiguras, comMudanca, ligarEditor, semMudanca, textoAjusteComPrints, textoAjustePrints, type ModoEditor } from "./editor-print.js";
 import {
-  atalhoDoTeclado, atalhosAlterados, atalhosSalvos, decidirSaida, htmlAssistente, htmlConfiguracoes, novoAssistente, tudoOk,
+  atalhoDoTeclado, atalhosAlterados, atalhosSalvos, decidirSaida, htmlAssistente, htmlConfiguracoes, htmlLinkReserva, novoAssistente, tudoOk,
   DICA_CAPTURA, ERRO_ATALHOS_IGUAIS, type RespostaSaida, type ChaveAtalho, type Execucao,
 } from "./configuracao.js";
 import { htmlLista } from "./lista.js";
@@ -194,7 +194,7 @@ async function executarPasso(id: PassoId): Promise<void> {
   if (p?.estado !== "falta" || instalando || st.ass.conferindo) return;
   instalando = { id, acao: p.acao };
   st.ass.erro = null;
-  if (p.acao === "entrar") st.ass.entrou = id;
+  st.ass.entrou = null;
   render();
   let passos: Passo[] | null = null;
   let erro = "";
@@ -209,6 +209,8 @@ async function executarPasso(id: PassoId): Promise<void> {
   if (passos) st.ass.passos = passos;
   else await conferir();
   if (erro) st.ass.erro = { id, mensagem: erro };
+  // o login voltou sem erro: se o passo seguir em falta, a frase de tentar de novo aparece
+  else if (p.acao === "entrar") st.ass.entrou = id;
   render();
   // o botão clicado sumiu (o passo ficou pronto): o foco vai para o próximo botão
   if (document.activeElement === document.body || !document.activeElement) {
@@ -348,7 +350,7 @@ function renderTrilho(): void {
 function renderFaixa(): void {
   const avisos: string[] = [];
   if (st.inicio?.claude_erro) avisos.push(`<span>O Claude Code não está instalado neste computador. Sem ele a IA não escreve o POP.</span>`);
-  if (st.login) avisos.push(`<span>Sua sessão do Claude expirou.</span><button type="button" class="btn sec" data-acao="login"${instalando ? ` aria-disabled="true"` : ""}>${instalando?.acao === "entrar" ? "Abrindo o navegador…" : "Fazer login"}</button>`);
+  if (st.login) avisos.push(`<span>Sua sessão do Claude expirou.${instalando?.url ? ` ${htmlLinkReserva(instalando.url)}` : ""}</span><button type="button" class="btn sec" data-acao="login"${instalando ? ` aria-disabled="true"` : ""}>${instalando?.acao === "entrar" ? "Abrindo o navegador…" : "Fazer login"}</button>`);
   if (st.aviso) avisos.push(`<span>${esc(st.aviso)}</span><button type="button" class="btn sec icone" data-acao="fechar-aviso" aria-label="Fechar aviso">${icone("x")}</button>`);
   trocar($("#faixa"), avisos.map((a) => `<p class="aviso">${icone("circle-alert")}${a}</p>`).join(""));
 }
@@ -800,6 +802,13 @@ __TAURI__.event.listen<Evento>("app", async ({ payload: ev }) => {
     case "perguntas":
       await carregar();
       return abrirDuvidas(ev.id);
+    case "login_url":
+      // o navegador já abriu; o link é a reserva se ele não aparecer
+      if (instalando?.id === ev.passo && instalando.acao === "entrar") {
+        instalando.url = ev.url;
+        render();
+      }
+      return;
     case "sessao":
     case "gravacao":
       return carregar();

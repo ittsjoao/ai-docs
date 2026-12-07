@@ -174,7 +174,7 @@ pub fn abrir_pasta(app: AppHandle, st: St<'_>, id: String) -> Result<(), ApiErro
 /// Abre o login do Claude no navegador (spec §7.2); bloqueia até a pessoa terminar.
 #[tauri::command]
 pub async fn fazer_login(st: St<'_>) -> Result<(), ApiError> {
-    bloq(&st, |a| a.deps().entrar(PassoId::Claude).map_err(falha)).await
+    bloq(&st, |a| a.entrar(PassoId::Claude).map_err(falha)).await
 }
 
 #[tauri::command]

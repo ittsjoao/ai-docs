@@ -15,6 +15,7 @@ screenManual: app Windows (Tauri v2 + Rust) que grava um procedimento e gera com
 - `pops-cli.exe` precisa estar ao lado do `screenManual.exe` (`real.rs` procura em `current_exe().parent()`); o bundle o leva como resource, entao o CLI tem que ser compilado em release antes do `cargo tauri build`
 - `cargo tauri build` extrai o NSIS em `%LOCALAPPDATA%\tauri`; no sandbox do Claude Code isso da "Acesso negado (os error 5)"
 - dados em `%LOCALAPPDATA%\com.b2list.pops` (config, sessoes, skill do operador); a caixinha da desinstalacao apaga essa pasta (precisa bater com `identifier`); o programa fica em `%LOCALAPPDATA%\Pops`
+- `claude mcp login`/`claude auth login` saem com 1 sem terminal: o Pops roda num ConPTY invisivel (`portable-pty`), responde ao `ESC[6n` que o ConPTY manda ao abrir (sem resposta ele trava) e abre a URL lida; prova manual: `cargo test -p screenmanual-app --bin Pops -- --ignored pty`
 
 <!-- hooks:start — gerenciado por ~/.claude/scripts; edite la, nao aqui -->
 ## Tarefa, branch e commit

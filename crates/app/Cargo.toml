@@ -27,6 +27,7 @@ tauri-plugin-notification = "2"
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+portable-pty = "0.9.0"
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }

@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 
 use screenmanual_agent::{AmbienteFaltando, LoginRequired};
@@ -48,8 +48,9 @@ pub trait Deps: Send + Sync + 'static {
     fn conferir(&self, p: PassoId) -> EstadoPasso;
     /// Instala ou conecta o que falta no passo (só a pedido da pessoa).
     fn instalar(&self, p: PassoId) -> anyhow::Result<()>;
-    /// Abre o navegador no login do passo (`Wiki` ou `Claude`) e espera a pessoa terminar.
-    fn entrar(&self, p: PassoId) -> anyhow::Result<()>;
+    /// Abre o navegador no login do passo (`Wiki` ou `Claude`) e espera a pessoa terminar;
+    /// `endereco` recebe a URL do login assim que ela aparece.
+    fn entrar(&self, p: PassoId, endereco: &dyn Fn(&str)) -> anyhow::Result<()>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -127,6 +128,11 @@ pub enum Evento {
     Gravacao {
         estado: EstadoGravacao,
         id: String,
+    },
+    /// Endereço do login aberto no navegador: a UI mostra o link de reserva.
+    LoginUrl {
+        passo: PassoId,
+        url: String,
     },
     /// A IA parou com perguntas; a UI abre o diálogo e o bin notifica.
     Perguntas {
@@ -279,6 +285,8 @@ pub struct App<D: Deps> {
     config_file: PathBuf,
     emit: Box<dyn Fn(Evento) + Send + Sync>,
     st: Mutex<Estado<Handle<D>>>,
+    /// Um login por vez: o navegador e o retorno em localhost são de um só.
+    login: Mutex<()>,
 }
 
 fn nome(a: Activity) -> &'static str {
@@ -318,6 +326,7 @@ impl<D: Deps> App<D> {
                 geracao: None,
                 configurado: None,
             }),
+            login: Mutex::new(()),
         }
     }
 
@@ -395,7 +404,7 @@ impl<D: Deps> App<D> {
             Some(EstadoPasso::Falta {
                 acao: AcaoPasso::Entrar,
                 ..
-            }) => self.deps.entrar(p),
+            }) => self.entrar(p),
             Some(EstadoPasso::Bloqueado) => {
                 return Err(ApiError::new(
                     "configuracao",
@@ -407,6 +416,25 @@ impl<D: Deps> App<D> {
         // só a mensagem de cima: o detalhe (caminhos, comandos) fica nos adapters
         feito.map_err(|e| ApiError::new("configuracao", e.to_string()))?;
         Ok(self.configuracao())
+    }
+
+    /// Login da wiki ou do Claude; volta quando a pessoa termina no navegador. Com outro login
+    /// aberto, espera ele terminar sem abrir outro: quem chamou só reconfere depois.
+    pub fn entrar(&self, p: PassoId) -> anyhow::Result<()> {
+        let _vez = match self.login.try_lock() {
+            Ok(vez) => vez,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            Err(TryLockError::WouldBlock) => {
+                drop(self.login.lock());
+                return Ok(());
+            }
+        };
+        self.deps.entrar(p, &|url| {
+            (self.emit)(Evento::LoginUrl {
+                passo: p,
+                url: url.into(),
+            })
+        })
     }
 
     /// Não confere a configuração (`claude mcp get` sem VPN leva segundos): devolve a última

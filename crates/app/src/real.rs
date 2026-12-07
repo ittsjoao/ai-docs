@@ -1,18 +1,21 @@
 //! Adapters reais do app (composition root, spec §4).
+use std::io::{Read, Write};
 use std::os::windows::process::CommandExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::AtomicBool;
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use anyhow::{anyhow, bail, Context, Result};
+use portable_pty::{native_pty_system, CommandBuilder, PtySize};
 use screenmanual_agent::{
     check_claude, find_claude, install_skill_dir, saida_com_limite, AmbienteFaltando, ClaudeAgent,
     CustomSkill, Saida,
 };
 use screenmanual_app::{
-    ler_mcp_get, python_valido, wiki_sem_rede, AcaoPasso, Deps, EstadoPasso, PassoId,
+    ler_mcp_get, python_valido, url_de_autorizacao, wiki_sem_rede, AcaoPasso, Deps, EstadoPasso,
+    PassoId,
 };
 use screenmanual_capture::WinRecorder;
 use screenmanual_core::domain::SkillStatus;
@@ -20,18 +23,145 @@ use screenmanual_settings::{AppConfig, Paths};
 use screenmanual_store::{FsStore, ImageCrops};
 
 const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
+const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Limite de cada conferência da configuração inicial (`claude mcp get` sem VPN demora).
 const CONFERIR: Duration = Duration::from_secs(20);
 /// Tempo para a pessoa entrar no navegador (`claude mcp login`, `claude auth login`).
 const ENTRAR: Duration = Duration::from_secs(5 * 60);
-/// Há um login esperando a pessoa no navegador.
-static LOGIN_ABERTO: AtomicBool = AtomicBool::new(false);
+/// O login da wiki só vale com o endereço dela.
+const WIKI_URL: &str = "https://wiki.auster.local/";
+/// Saída guardada do terminal do login: a URL vem nas primeiras linhas.
+const SAIDA_MAX: usize = 256 * 1024;
 
-/// Libera `LOGIN_ABERTO` ao sair de `entrar`, por qualquer caminho.
-struct LoginAberto;
-impl Drop for LoginAberto {
-    fn drop(&mut self) {
-        LOGIN_ABERTO.store(false, Ordering::SeqCst);
+/// Mata o processo e os filhos (o `claude.cmd` do npm roda o node por baixo do cmd).
+fn matar_arvore(pid: u32) {
+    let _ = Command::new("taskkill")
+        .args(["/PID", &pid.to_string(), "/T", "/F"])
+        .creation_flags(CREATE_NO_WINDOW)
+        .status();
+}
+
+/// Roda `exe` num pseudo-terminal (ConPTY), sem janela, até sair ou passar `limite` (aí mata a
+/// árvore). `ao_ler` recebe a saída lida até ali a cada pedaço novo, até devolver `true`.
+/// `Err`: o terminal não abriu e nada rodou.
+fn rodar_no_pty(
+    exe: &Path,
+    args: &[&str],
+    limite: Duration,
+    mut ao_ler: impl FnMut(&str) -> bool,
+) -> Result<()> {
+    const ESPERA: Duration = Duration::from_millis(100);
+    // largo: a URL do login não quebra em linhas
+    let tamanho = PtySize {
+        rows: 40,
+        cols: 1000,
+        pixel_width: 0,
+        pixel_height: 0,
+    };
+    let par = native_pty_system().openpty(tamanho)?;
+    let mut leitor = par.master.try_clone_reader()?;
+    let mut escritor = par.master.take_writer()?;
+    let mut cmd = CommandBuilder::new(exe);
+    cmd.args(args);
+    let mut filho = par.slave.spawn_command(cmd)?;
+    drop(par.slave);
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut buf = [0u8; 4096];
+        while let Ok(n @ 1..) = leitor.read(&mut buf) {
+            if tx.send(buf[..n].to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let mut saida = Vec::new();
+    let mut satisfeito = false;
+    let mut saiu = false;
+    let fim = Instant::now() + limite;
+    loop {
+        let r = rx.recv_timeout(ESPERA);
+        match &r {
+            Ok(pedaco) => {
+                // o ConPTY pergunta a posição do cursor ao abrir e só segue com a resposta
+                for _ in 0..pedaco.windows(4).filter(|w| w == b"\x1b[6n").count() {
+                    let _ = escritor.write_all(b"\x1b[1;1R");
+                }
+                if !satisfeito && saida.len() < SAIDA_MAX {
+                    saida.extend_from_slice(pedaco);
+                    satisfeito = ao_ler(&String::from_utf8_lossy(&saida));
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) if !saiu => std::thread::sleep(ESPERA),
+            Err(_) => {}
+        }
+        // depois do fim, lê o que ainda vem até a saída silenciar
+        if saiu {
+            if r.is_err() {
+                break;
+            }
+            continue;
+        }
+        match filho.try_wait() {
+            Ok(Some(s)) => {
+                // saída diferente de 0 não é erro aqui: a reconferência decide o passo
+                if !s.success() {
+                    eprintln!("{} {} saiu com {s}", exe.display(), args.join(" "));
+                }
+                saiu = true;
+            }
+            Ok(None) if Instant::now() < fim => {}
+            // limite ou erro ao esperar: a reconferência decide o passo
+            r => {
+                if let Err(e) = r {
+                    eprintln!("esperar {} falhou: {e}", exe.display());
+                }
+                if let Some(pid) = filho.process_id() {
+                    matar_arvore(pid);
+                }
+                let _ = filho.kill();
+                let _ = filho.wait();
+                saiu = true;
+            }
+        }
+    }
+    // fecha o terminal com o leitor ainda lendo: o ClosePseudoConsole espera a saída esvaziar
+    drop(escritor);
+    drop(par.master);
+    Ok(())
+}
+
+/// Reserva quando o terminal invisível não abre: console visível; a CLI abre o navegador sozinha
+/// e espera o retorno em localhost.
+fn login_em_console(exe: &Path, args: &[&str]) -> Result<()> {
+    let mut filho = Command::new(exe)
+        .args(args)
+        .creation_flags(CREATE_NEW_CONSOLE)
+        .spawn()
+        .map_err(|e| {
+            eprintln!("console do login não abriu: {e}");
+            anyhow!("Não consegui abrir a janela de login. Tente de novo.")
+        })?;
+    let fim = Instant::now() + ENTRAR;
+    loop {
+        match filho.try_wait() {
+            Ok(Some(s)) => {
+                if !s.success() {
+                    eprintln!("claude {} saiu com {s}", args.join(" "));
+                }
+                return Ok(());
+            }
+            Ok(None) if Instant::now() < fim => std::thread::sleep(Duration::from_millis(200)),
+            // limite ou erro ao esperar: fecha a janela; a reconferência decide o passo
+            r => {
+                if let Err(e) = r {
+                    eprintln!("esperar o login falhou: {e}");
+                }
+                matar_arvore(filho.id());
+                let _ = filho.kill();
+                let _ = filho.wait();
+                return Ok(());
+            }
+        }
     }
 }
 
@@ -418,54 +548,54 @@ impl Deps for RealDeps {
             PassoId::Libreoffice => winget("TheDocumentFoundation.LibreOffice"),
         }
     }
-    fn entrar(&self, p: PassoId) -> Result<()> {
+    fn entrar(&self, p: PassoId, endereco: &dyn Fn(&str)) -> Result<()> {
         let exe = self.claude_exe().ok_or_else(|| anyhow!(SEM_CLAUDE))?;
-        let args: &[&str] = match p {
-            PassoId::Wiki => &["mcp", "login", MCP_NOME],
-            PassoId::Claude => &["auth", "login"],
+        let (args, prefixo): (&[&str], &str) = match p {
+            PassoId::Wiki => (&["mcp", "login", MCP_NOME], WIKI_URL),
+            PassoId::Claude => (&["auth", "login"], "https://"),
             outro => bail!("{outro:?} não tem login"),
         };
-        // um login por vez: o segundo clique não abre outro console nem outro listener
-        if LOGIN_ABERTO.swap(true, Ordering::SeqCst) {
-            return Ok(());
-        }
-        let _livre = LoginAberto;
-        // console visível: o login precisa de um terminal de verdade; a CLI abre o navegador sozinha
-        // e espera o retorno em localhost
-        let mut filho = Command::new(&exe)
-            .args(args)
-            .creation_flags(CREATE_NEW_CONSOLE)
-            .spawn()
-            .map_err(|e| {
-                eprintln!("console do login não abriu: {e}");
-                anyhow!("Não consegui abrir a janela de login. Tente de novo.")
-            })?;
-        let fim = Instant::now() + ENTRAR;
-        loop {
-            match filho.try_wait() {
-                Ok(Some(s)) => {
-                    // saída diferente de 0 não é erro aqui: a reconferência decide o passo
-                    if !s.success() {
-                        eprintln!("claude {} saiu com {s}", args.join(" "));
-                    }
-                    break;
-                }
-                Ok(None) if Instant::now() < fim => std::thread::sleep(Duration::from_millis(200)),
-                // limite ou erro ao esperar: fecha a janela; a reconferência decide o passo
-                r => {
-                    if let Err(e) = r {
-                        eprintln!("esperar o login falhou: {e}");
-                    }
-                    let _ = Command::new("taskkill")
-                        .args(["/PID", &filho.id().to_string(), "/T", "/F"])
-                        .creation_flags(0x0800_0000)
-                        .status();
-                    let _ = filho.kill();
-                    let _ = filho.wait();
-                    break;
-                }
+        // o `claude` só faz login com terminal: um terminal invisível, e quem abre o navegador
+        // é o Pops (pela CLI ele às vezes não abre)
+        let invisivel = rodar_no_pty(&exe, args, ENTRAR, |saida| {
+            let Some(url) = url_de_autorizacao(saida, prefixo) else {
+                return false;
+            };
+            if let Err(e) = open::that(&url) {
+                eprintln!("navegador do login não abriu: {e}");
             }
+            endereco(&url);
+            true
+        });
+        if let Err(e) = invisivel {
+            eprintln!("terminal invisível do login não abriu: {e:#}");
+            login_em_console(&exe, args)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Prova que o terminal invisível lê a saída no Windows (fora do sandbox, que pode barrar o
+    /// ConPTY): `cargo test -p screenmanual-app --bin Pops -- --ignored pty`.
+    #[test]
+    #[ignore]
+    fn pty_le_a_url_sem_janela() {
+        let url = "https://wiki.auster.local/oauth/authorize?x=1";
+        let mut lida = None;
+        rodar_no_pty(
+            Path::new("cmd.exe"),
+            &["/c", "echo", url],
+            Duration::from_secs(20),
+            |saida| {
+                lida = url_de_autorizacao(saida, WIKI_URL);
+                lida.is_some()
+            },
+        )
+        .unwrap();
+        assert_eq!(lida.as_deref(), Some(url));
     }
 }
