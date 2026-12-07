@@ -13,7 +13,7 @@ import {
   DICA_CAPTURA, ERRO_ATALHOS_IGUAIS, type RespostaSaida, type ChaveAtalho, type Execucao,
 } from "./configuracao.js";
 import { htmlLista } from "./lista.js";
-import { htmlPainel, htmlPrimeiroUso, htmlFalhaCarga, rotuloPop } from "./painel.js";
+import { htmlPainel, htmlPrimeiroUso, htmlFalhaCarga, recadoDoFim, rotuloPop } from "./painel.js";
 import { htmlRegistro, abrirPrint, ligarPrint } from "./registro.js";
 
 const invoke = __TAURI__.core.invoke;
@@ -65,6 +65,8 @@ const st = {
   registroRecolhido: lerRegistroRecolhido(),
   /** Prints mudados no rascunho de cada sessão, com o texto do POP em que foram feitos. */
   prints: {} as Record<string, { texto: string; lista: MudancaPrint[] }>,
+  /** Recado da IA no fim da última ação de cada sessão, até "Entendi" ou a próxima ação. */
+  recados: {} as Record<string, string>,
 };
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
@@ -275,6 +277,7 @@ async function tentar(f: () => Promise<unknown>): Promise<void> {
  */
 function disparar(id: string, cmd: string, args: Record<string, unknown> = { id }): void {
   st.ultima[id] = () => disparar(id, cmd, args);
+  delete st.recados[id];
   st.aviso = "";
   st.login = false;
   invoke(cmd, args).catch(async (e) => {
@@ -372,6 +375,7 @@ function renderPainel(): void {
   trocar(p, htmlPainel({
     det: d, texto: st.texto, progresso: st.progresso[d.id] ?? "", inicio: st.inicio, sessoes: st.sessoes,
     podeRepetir: !!st.ultima[d.id] || !d.pop, menuAberto: st.menu, mudancas: st.prints[d.id]?.lista ?? [],
+    recado: st.recados[d.id] ?? null,
   }));
   carregarFiguras(d.id, p);
 }
@@ -383,36 +387,47 @@ function guardarPrints(id: string, lista: MudancaPrint[]): void {
   else st.prints[id] = { texto: st.prints[id]?.texto ?? st.texto ?? "", lista };
 }
 
-/** Botão da barra de um print do POP: troca, edita ou remove e guarda a mudança até "Aplicar nos prints". */
+/**
+ * Botão da barra de um print do POP (ou "Adicionar print" de um passo sem imagem): troca, edita ou
+ * remove e guarda a mudança até "Aplicar nos prints".
+ */
 async function mudarPrint(id: string, b: HTMLElement): Promise<void> {
-  const fig = b.closest<HTMLElement>("figure[data-passo]");
-  if (!fig) return;
-  const passo = Number(fig.dataset.passo);
-  const original = fig.dataset.original!;
-  const atual = fig.dataset.print ?? original;
+  // a figura do passo, ou o próprio "Adicionar print"
+  const alvo = b.closest<HTMLElement>("[data-passo]");
+  if (!alvo) return;
+  const passo = Number(alvo.dataset.passo);
+  // sem original, o passo não tinha imagem: a mudança é acrescentar
+  const original = alvo.dataset.original ?? "";
+  const tipo = original ? "trocar" : "adicionar";
+  const atual = alvo.dataset.print ?? original;
   const acao = b.dataset.acao!;
   const lista = st.prints[id]?.lista ?? [];
   let m: MudancaPrint | null = null;
   switch (acao) {
     case "print-desfazer": guardarPrints(id, semMudanca(lista, passo)); break;
-    case "print-remover": m = { passo, tipo: "remover" }; break;
-    case "print-trocar": {
+    case "print-remover":
+      if (original) m = { passo, tipo: "remover" };
+      else guardarPrints(id, semMudanca(lista, passo));
+      break;
+    case "print-trocar":
+    case "print-adicionar": {
       const prints = await invoke<string[]>("prints", { id }).catch((e) => { st.aviso = mensagem(e); return null; });
       const rel = prints && await escolherPrint(id, passo, atual, prints);
-      if (rel) m = { passo, tipo: "trocar", imagem: rel };
+      if (rel) m = { passo, tipo, imagem: rel };
       break;
     }
     default: {
       const rel = await abrirEditor({ id, rel: atual, passo, modo: acao.slice("print-".length) as ModoEditor });
-      if (rel) m = { passo, tipo: "trocar", imagem: rel };
+      if (rel) m = { passo, tipo, imagem: rel };
     }
   }
   // a lista pode ter mudado enquanto o diálogo estava aberto
   if (m) guardarPrints(id, comMudanca(st.prints[id]?.lista ?? [], m, original));
   render();
-  // o foco volta para a barra do mesmo passo (Remover e Desfazer trocam os botões dela)
+  // o foco volta para a barra do mesmo passo (Remover e Desfazer trocam os botões dela) ou para o "Adicionar print"
   const barra = `#painel figure[data-passo="${passo}"]`;
-  ($<HTMLElement>(`${barra} [data-acao="${acao}"]`) ?? $<HTMLElement>(`${barra} button`))?.focus();
+  ($<HTMLElement>(`${barra} [data-acao="${acao}"]`) ?? $<HTMLElement>(`${barra} button`)
+    ?? $<HTMLElement>(`#painel [data-acao="print-adicionar"][data-passo="${passo}"]`))?.focus();
 }
 
 // ---------- eventos do DOM ----------
@@ -622,6 +637,7 @@ document.addEventListener("click", async (ev) => {
     case "responder": return abrirDuvidas(id);
     case "ajuste": return abrirAjuste(st.prints[id]?.lista.length ?? 0);
     case "print-trocar":
+    case "print-adicionar":
     case "print-recortar":
     case "print-tarjar":
     case "print-remover":
@@ -716,6 +732,11 @@ document.addEventListener("click", async (ev) => {
       return;
     case "passo": return executarPasso(b.dataset.passo as PassoId);
     case "fechar-aviso": st.aviso = ""; return render();
+    case "fechar-recado":
+      delete st.recados[id];
+      render();
+      // o botão sumiu com o recado: o foco vai para a primeira ação do POP
+      return $<HTMLElement>("#painel .estado .btn:not(:disabled)")?.focus();
   }
 });
 
@@ -794,11 +815,14 @@ __TAURI__.event.listen<Evento>("app", async ({ payload: ev }) => {
       }
       return;
     }
-    case "fim":
+    case "fim": {
       delete st.progresso[ev.id];
+      const recado = recadoDoFim(ev);
+      if (recado) st.recados[ev.id] = recado;
       // o Parar gera sozinho e volta Ok: o tipo do erro só chega por aqui
       reagirAoErro(ev.kind);
       return carregar();
+    }
     case "perguntas":
       await carregar();
       return abrirDuvidas(ev.id);

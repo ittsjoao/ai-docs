@@ -1,5 +1,5 @@
 // Centro da tela: placa, título com código, selo de estado, ações e o texto do POP (ou o andamento da IA).
-import type { Detalhe, Inicio, MudancaPrint, PopFase, Resumo, Status } from "./tipos.js";
+import type { Detalhe, Inicio, MudancaPrint, PopFase, PopResult, Resumo, Status } from "./tipos.js";
 import { icone } from "./icones.js";
 import { esc } from "./texto.js";
 import { markdownPop, camposPop, figuraPadrao, type Figura } from "./markdown.js";
@@ -17,6 +17,8 @@ export interface ContextoPainel {
   menuAberto: boolean;
   /** Prints mudados no rascunho e ainda não aplicados. */
   mudancas: MudancaPrint[];
+  /** `mensagem` da última ação da IA, até a pessoa clicar em "Entendi" ou disparar outra ação. */
+  recado: string | null;
 }
 
 const SELO: Record<Status, string> = {
@@ -152,6 +154,35 @@ export function figuraEditavel(mudancas: MudancaPrint[]): Figura {
   };
 }
 
+/**
+ * Passo da DESCRIÇÃO sem imagem: o botão "Adicionar print" ou, com um print já escolhido, a figura
+ * pendente (sem `data-original`: Remover e Desfazer voltam o passo a ficar sem print).
+ */
+export function semPrintEditavel(mudancas: MudancaPrint[]): (passo: number) => string {
+  return (passo) => {
+    const m = mudancas.find((x) => x.passo === passo);
+    if (m?.tipo !== "adicionar") {
+      return `<button type="button" class="btn sec print-add" data-acao="print-adicionar" data-passo="${passo}" aria-label="Adicionar print ao passo ${passo}">Adicionar print</button>`;
+    }
+    const botoes = botaoPrint("recortar", "Recortar") + botaoPrint("tarjar", "Tarjar") + botaoPrint("remover", "Remover") + botaoPrint("desfazer", "Desfazer");
+    return `<figure class="print-pop mudou" data-print="${esc(m.imagem)}" data-passo="${passo}" data-original="">`
+      + `<span class="print-carregando">Print do passo ${passo}</span>`
+      + `<div class="print-barra" role="group" aria-label="Print do passo ${passo}"><span class="print-mudou">Novo</span>${botoes}</div></figure>`;
+  };
+}
+
+/** Ações cujo fim traz um `result.json` da IA (aplicar chega como `publicar`; responder continua as outras). */
+const ACOES_DA_IA = ["gerar", "ajustar", "publicar", "responder"];
+
+/** O recado que o fim de uma ação mostra: a `mensagem` da IA quando a ação deu certo; senão `null`. */
+export function recadoDoFim(fim: { acao: string; pop: PopResult | null; erro: string | null }): string | null {
+  const msg = fim.pop?.mensagem?.trim();
+  return ACOES_DA_IA.includes(fim.acao) && !fim.erro && msg ? msg : null;
+}
+
+const htmlRecado = (msg: string) => `<div class="recado" role="status"><p><strong>Recado da IA:</strong> ${esc(msg)}</p>`
+  + `${btn("fechar-recado", "Entendi", "sec")}</div>`;
+
 /** Aviso fixo no topo do POP enquanto há prints mudados. */
 export function htmlMudancas(n: number, travado: boolean): string {
   const ia = travado ? " disabled" : "";
@@ -177,8 +208,11 @@ export function htmlPainel(c: ContextoPainel): string {
   const andamento = d.status === "processing" || d.status === "generating" ? htmlAndamento(c) : "";
   const editavel = c.texto !== null && printsEditaveis(d);
   const mudancas = editavel && c.mudancas.length ? htmlMudancas(c.mudancas.length, !!motivo) : "";
+  const recado = c.recado ? htmlRecado(c.recado) : "";
   const corpo = c.texto
-    ? `${mudancas}<article class="pop">${markdownPop(c.texto, editavel ? figuraEditavel(c.mudancas) : figuraPadrao)}</article>`
+    ? `${mudancas}<article class="pop">${editavel
+      ? markdownPop(c.texto, figuraEditavel(c.mudancas), semPrintEditavel(c.mudancas))
+      : markdownPop(c.texto)}</article>`
     : htmlSemTexto(c);
 
   return `${placa.length ? `<p class="placa">${placa.map((p) => `<span>${esc(p)}</span>`).join("")}</p>` : ""}
@@ -188,7 +222,7 @@ export function htmlPainel(c: ContextoPainel): string {
       ${htmlAcoes(c, !!motivo)}
     </div>
     ${motivo ? `<p class="dica trava">${motivo}</p>` : ""}
-    ${erro}${andamento}${corpo}`;
+    ${erro}${andamento}${recado}${corpo}`;
 }
 
 /** Nenhuma gravação ainda. */

@@ -6,9 +6,14 @@ import { urlDoPrint } from "./registro.js";
 
 /** Texto do `ajustar` (vai só para a skill, nunca para a tela): uma linha por passo, em ordem. */
 export function textoAjustePrints(mudancas: MudancaPrint[]): string {
-  return [...mudancas].sort((a, b) => a.passo - b.passo).map((m) => m.tipo === "trocar"
-    ? `Troque a imagem do passo ${m.passo} para ${m.imagem}.`
-    : `Remova a imagem do passo ${m.passo}.`).join("\n");
+  const linha = (m: MudancaPrint) => {
+    switch (m.tipo) {
+      case "trocar": return `Troque a imagem do passo ${m.passo} para ${m.imagem}.`;
+      case "adicionar": return `Coloque a imagem ${m.imagem} no passo ${m.passo}.`;
+      case "remover": return `Remova a imagem do passo ${m.passo}.`;
+    }
+  };
+  return [...mudancas].sort((a, b) => a.passo - b.passo).map(linha).join("\n");
 }
 
 /** Pedido de ajuste escrito pela pessoa com as linhas dos prints pendentes no fim. */

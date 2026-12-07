@@ -10,6 +10,9 @@ const RE_SEPARADOR = /^\|? *:?-+:? *(\| *:?-+:? *)*\|? *$/;
 const RE_INLINE = /!\[([^\]]*)\]\(([^)\s]*)\)|\[([^\]]+)\]\(([^)\s]+)\)|\*\*(.+?)\*\*|`([^`]+)`/g;
 /** Imagem sozinha na linha (o padrão do POP põe o print como subnível do passo). */
 const RE_IMAGEM = /^!\[([^\]]*)\]\(([^)\s]*)\)$/;
+const RE_DESCRICAO = /^DESCRI[ÇC][ÃA]O$/i;
+/** Último passo da DESCRIÇÃO: não pede print. */
+const RE_FIM = /^Fim do processo\.?$/i;
 
 /**
  * Desenha o print da sessão no POP. `legenda` já vem escapada; `passo` é o número do passo da
@@ -61,12 +64,33 @@ export function camposPop(md: string): Record<string, string> {
   return out;
 }
 
+/** Passos da DESCRIÇÃO que já têm uma imagem sozinha na linha (da sessão ou não), com a mesma contagem do `markdownPop`. */
+function passosComImagem(linhas: string[]): Set<number> {
+  const com = new Set<number>();
+  let passo: number | undefined;
+  let descricao = false;
+  for (const l of linhas) {
+    const it = RE_ITEM.exec(l);
+    const t = RE_TITULO.exec(l);
+    if (it && !RE_LINHA.test(l)) {
+      if (/\d/.test(it[2]) && Math.round(it[1].length / 4) === 0) passo = parseInt(it[2], 10);
+    } else if (t) {
+      passo = undefined;
+      descricao = RE_DESCRICAO.test(t[2].trim());
+    } else if (descricao && passo !== undefined && RE_IMAGEM.test(l.trim())) com.add(passo);
+  }
+  return com;
+}
+
 /**
  * HTML escapado do pop.md: citação, tabela, `---`, títulos, listas aninhadas (4 espaços), negrito,
- * links e os prints da sessão (desenhados por `figura`).
+ * links e os prints da sessão (desenhados por `figura`). `semPrint`, quando vem, desenha o que vai
+ * logo depois do texto de cada passo da DESCRIÇÃO que ainda não tem imagem (menos o "Fim do processo.").
  */
-export function markdownPop(md: string, figura: Figura = figuraPadrao): string {
+export function markdownPop(md: string, figura: Figura = figuraPadrao, semPrint?: (passo: number) => string): string {
   const linhas = md.replace(/\r\n?/g, "\n").split("\n");
+  const comImagem = semPrint ? passosComImagem(linhas) : new Set<number>();
+  let descricao = false;
   const out: string[] = [];
   const pilha: Lista[] = [];
   let paragrafo: string[] = [];
@@ -120,6 +144,7 @@ export function markdownPop(md: string, figura: Figura = figuraPadrao): string {
       const numero = numerada ? parseInt(it[2], 10) : 0;
       if (numerada && nivel === 0) passo = numero;
       item(nivel, numerada ? "ol" : "ul", numero, it[3]);
+      if (semPrint && descricao && numerada && nivel === 0 && !comImagem.has(numero) && !RE_FIM.test(it[3].trim())) out.push(semPrint(numero));
       continue;
     }
     // linha recuada dentro de uma lista: continua o item aberto
@@ -136,6 +161,7 @@ export function markdownPop(md: string, figura: Figura = figuraPadrao): string {
     const t = RE_TITULO.exec(l);
     if (t) {
       passo = undefined;
+      descricao = RE_DESCRICAO.test(t[2].trim());
       const n = Math.min(Math.max(t[1].length, 2), 4); // o h1 é o título da página, fora do corpo
       out.push(`<h${n}>${inline(t[2])}</h${n}>`);
     } else if (RE_LINHA.test(l)) {

@@ -203,6 +203,18 @@ h1 .ponto { color: var(--tinta-2); margin: 0 10px; font-weight: 400; }
   background: var(--faixa); border-radius: 4px;
 }
 .mudancas p { flex: 1 1 200px; font-weight: 600; }
+/* passo sem imagem no rascunho: um botão discreto embaixo do texto */
+.btn.print-add { display: flex; width: fit-content; margin: 4px 0 2px; font-size: 12px; padding: 3px 10px; border-style: dashed; color: var(--tinta-2); }
+.btn.print-add:hover { color: var(--tinta); }
+
+/* recado da IA no fim da última ação: faixa de papel com o rótulo na tinta do trilho */
+.recado {
+  max-width: 75ch; margin-bottom: 18px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; padding: 10px 10px 10px 14px;
+  background: var(--faixa); border-radius: 4px;
+}
+.recado p { flex: 1 1 280px; line-height: 1.45; }
+.recado strong { color: var(--trilho); }
 
 /* ---------- configurações ---------- */
 .config { max-width: 680px; margin-top: 18px; display: flex; flex-direction: column; }

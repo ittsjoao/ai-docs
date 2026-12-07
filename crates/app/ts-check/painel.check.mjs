@@ -1,4 +1,4 @@
-import { figuraEditavel, htmlMudancas, printsEditaveis, htmlPainel, rotuloPop } from "../ui/painel.js";
+import { figuraEditavel, htmlMudancas, printsEditaveis, htmlPainel, rotuloPop, recadoDoFim } from "../ui/painel.js";
 import assert from "node:assert/strict";
 
 // barra de edição: só na primeira figura do passo; figura sem passo fica sem barra
@@ -58,5 +58,37 @@ assert.match(botao(comPop("error", "publicado")), /data-acao="atualizar-este"/);
 for (const s of ["draft", "edit_ready", "awaiting", "ready", "generating", "stopped"]) assert.doesNotMatch(botao(comPop(s, "rascunho")), /atualizar-este/, s);
 assert.equal(rotuloPop(comPop("published", "publicado")), "TI-004 · Criar usuário");
 assert.equal(rotuloPop(det("published")), "T", "sem código, só o título");
+
+// "Adicionar print": só em passo sem figura e só nos estados em que os prints mudam
+const mdDesc = "## DESCRIÇÃO\n\n1. Abrir.\n2. Clicar.\n    ![Tela](crops/c1.png)\n3. Fim do processo.";
+const ctxDesc = (status, mudancas = []) => ({ ...ctx(status, mudancas), texto: mdDesc });
+const rascunho = htmlPainel(ctxDesc("draft"));
+assert.deepEqual([...rascunho.matchAll(/data-acao="print-adicionar" data-passo="(\d+)"/g)].map((m) => m[1]), ["1"]);
+assert.match(rascunho, /<button type="button" class="btn sec print-add" data-acao="print-adicionar" data-passo="1" aria-label="Adicionar print ao passo 1">Adicionar print<\/button>/);
+for (const s of ["published", "generating", "awaiting"]) assert.doesNotMatch(htmlPainel(ctxDesc(s)), /print-adicionar/, s);
+assert.match(htmlPainel(ctxDesc("edit_ready")), /print-adicionar/);
+// escolhido o print: figura pendente com Recortar, Tarjar, Remover e Desfazer, sem caminho em texto
+const acrescentado = htmlPainel(ctxDesc("draft", [{ passo: 1, tipo: "adicionar", imagem: "crops/u004.png" }]));
+assert.doesNotMatch(acrescentado, /print-adicionar/);
+const figAdd = acrescentado.match(/<figure class="print-pop mudou" data-print="crops\/u004\.png" data-passo="1" data-original="">.*?<\/figure>/s);
+assert.ok(figAdd, acrescentado);
+for (const acao of ["recortar", "tarjar", "remover", "desfazer"]) assert.match(figAdd[0], new RegExp(`data-acao="print-${acao}"`), acao);
+assert.doesNotMatch(figAdd[0], /print-trocar/);
+assert.match(figAdd[0], /<span class="print-mudou">Novo<\/span>/);
+assert.doesNotMatch(acrescentado.replace(/data-print="[^"]*"/g, ""), /crops\/u004/, "o caminho nunca aparece na tela");
+
+// recado da IA: texto simples escapado no topo do POP, com "Entendi"
+const comRecado = htmlPainel({ ...ctxDesc("draft"), recado: "Não consegui cobrir <o endereço>." });
+assert.match(comRecado, /<div class="recado" role="status"><p><strong>Recado da IA:<\/strong> Não consegui cobrir &#60;o endereço&#62;\.<\/p><button type="button" class="btn sec" data-acao="fechar-recado">Entendi<\/button><\/div>/);
+assert.ok(comRecado.indexOf('class="recado"') < comRecado.indexOf('<article class="pop">'), "acima do texto do POP");
+assert.doesNotMatch(htmlPainel(ctxDesc("draft")), /class="recado"/);
+// só o fim de uma ação da IA sem erro e com mensagem vira recado
+const fim = (acao, mensagem, erro = null) => ({ acao, pop: mensagem === undefined ? null : { fase: "rascunho", mensagem }, erro });
+for (const acao of ["gerar", "ajustar", "publicar", "responder"]) assert.equal(recadoDoFim(fim(acao, "Feito.")), "Feito.", acao);
+assert.equal(recadoDoFim(fim("processar", "x")), null);
+assert.equal(recadoDoFim(fim("ajustar", "x", "falhou")), null);
+assert.equal(recadoDoFim(fim("ajustar", null)), null);
+assert.equal(recadoDoFim(fim("ajustar", "   ")), null);
+assert.equal(recadoDoFim(fim("gerar")), null);
 
 console.log("painel ok");

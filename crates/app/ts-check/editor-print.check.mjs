@@ -7,6 +7,11 @@ assert.equal(textoAjustePrints([
   { passo: 3, tipo: "trocar", imagem: "crops/u001.png" },
 ]), "Troque a imagem do passo 3 para crops/u001.png.\nRemova a imagem do passo 5.");
 assert.equal(textoAjustePrints([]), "");
+// print acrescentado num passo que não tinha imagem
+assert.equal(textoAjustePrints([
+  { passo: 7, tipo: "adicionar", imagem: "crops/u003.png" },
+  { passo: 2, tipo: "remover" },
+]), "Remova a imagem do passo 2.\nColoque a imagem crops/u003.png no passo 7.");
 
 // "Pedir ajuste" com prints pendentes: o pedido da pessoa e, depois, as linhas dos prints
 assert.equal(textoAjusteComPrints("Trocar o título.", [{ passo: 2, tipo: "remover" }]), "Trocar o título.\nRemova a imagem do passo 2.");

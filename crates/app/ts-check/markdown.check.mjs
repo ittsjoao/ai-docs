@@ -75,6 +75,14 @@ assert.doesNotMatch(markdownPop("Veja ![Tela](crops/c1.png) aqui."), /<figure/, 
 // quem desenha a figura pode trocar o HTML (o painel põe a barra de edição)
 assert.equal(markdownPop("3. Passo.\n    ![a](crops/c1.png)", (rel, passo, legenda) => `[${rel}|${passo}|${legenda}]`), `<ol start="3"><li>Passo.[crops/c1.png|3|a]</li></ol>`);
 
+// passo sem figura: só os de primeiro nível da DESCRIÇÃO (sem o "Fim do processo.") ganham o gancho, logo depois do texto
+const sem = (passo) => `[+${passo}]`;
+const desc = "1. Abrir.\n\n## DESCRIÇÃO\n\n1. Abrir.\n2. Clicar.\n    ![Tela](crops/c1.png)\n3. Conferir.\n    - a. Se houver: x.\n4. Anexar.\n    ![Tela](material/x.png)\n5. Fim do processo.\n\n## OBSERVAÇÕES DO PROCEDIMENTO\n\n1. Nota.";
+const comGancho = markdownPop(desc, undefined, sem);
+assert.deepEqual([...comGancho.matchAll(/\[\+(\d+)\]/g)].map((m) => Number(m[1])), [1, 3], "fora da DESCRIÇÃO, com figura, com imagem de fora ou no fim: sem gancho");
+assert.match(comGancho, /<li>Conferir\.\[\+3\]<ul><li>a\. Se houver: x\./, "o gancho vem logo depois do texto do passo");
+assert.doesNotMatch(markdownPop(desc), /\[\+/, "sem gancho, nada muda");
+
 // campos da tabela para a placa
 assert.deepEqual(camposPop(pop), { "Código": "FIS-33", "Cargo responsável": "Assistente", "Periodicidade": "Mensal" });
 assert.deepEqual(camposPop("sem tabela"), {});

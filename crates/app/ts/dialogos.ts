@@ -255,14 +255,15 @@ export function htmlGaleria(prints: string[], atual: string): string {
 }
 
 /**
- * Abre a galeria para trocar o print do passo. Devolve o print escolhido, ou `null` se a pessoa
- * cancelou. `prints` vem do comando `prints`.
+ * Abre a galeria para trocar o print do passo (ou escolher um, com `atual` vazio). Devolve o print
+ * escolhido, ou `null` se a pessoa cancelou. `prints` vem do comando `prints`.
  */
 export function escolherPrint(id: string, passo: number, atual: string, prints: string[]): Promise<string | null> {
   const dlg = $<HTMLDialogElement>("#galeria");
   const f = dlg.querySelector("form")!;
   miniGaleria.liberar();
-  $("#galeria-titulo").textContent = `Trocar o print do passo ${passo}`;
+  // sem print atual, o passo ainda não tinha imagem ("Adicionar print")
+  $("#galeria-titulo").textContent = `${atual ? "Trocar" : "Escolher"} o print do passo ${passo}`;
   $("#galeria-lista").innerHTML = htmlGaleria(prints, atual);
   $("#galeria-lista").scrollTop = 0;
   miniGaleria.carregar(id, $("#galeria-lista"));
