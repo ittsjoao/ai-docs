@@ -51,17 +51,21 @@ a.erro = { id: "python", mensagem: "Não consegui instalar." };
 assert.match(htmlAssistente(a), /role="alert">Não consegui instalar\./);
 a.erro = null;
 
-// "Entrar": rodando, o navegador e a janelinha; se o passo seguir em falta depois, a frase de tentar de novo
+// "Entrar": rodando, selo curto e a explicação abaixo do detalhe; se o passo seguir em falta depois,
+// a frase de tentar de novo
 const w = novoAssistente(false);
 w.passos = passos(ok("claude"), ok("skill"), { id: "wiki", estado: "falta", detalhe: "Falta entrar", acao: "entrar" },
   { id: "python", estado: "bloqueado" }, { id: "libreoffice", estado: "bloqueado" });
 const FALHOU = /Não deu para concluir o login\. Clique em Entrar de novo\./;
+const ENTRANDO = /<p class="passo-estado">Falta entrar<\/p>\s*<p class="passo-nota como">O navegador abriu na página de login\. Entre com seu usuário; o Pops confere sozinho quando você terminar\.<\/p>/;
 const RESERVA = /<a class="link" data-link="https:\/\/wiki\.auster\.local\/oauth\/authorize\?x=1&#38;y=2" role="link" tabindex="0">Se o navegador não abriu, clique aqui\.<\/a>/;
 assert.match(htmlAssistente(w), /data-passo="wiki"[^>]*>Entrar</);
 assert.doesNotMatch(htmlAssistente(w), FALHOU);
 const rodandoWiki = htmlAssistente(w, { id: "wiki", acao: "entrar" });
-assert.match(rodandoWiki, /Abrindo o navegador… entre com seu usuário e volte aqui\. Uma janelinha preta fica aberta enquanto isso; ela fecha sozinha\./);
-assert.match(rodandoWiki, /O navegador vai abrir na página de login da Auster\./);
+assert.match(rodandoWiki, /<span class="selo vivo">Entrando…<\/span>/, "o selo só tem o rótulo curto");
+assert.match(rodandoWiki, ENTRANDO);
+assert.match(rodandoWiki, /role="status">Wiki da Auster: Entrando…</);
+assert.doesNotMatch(rodandoWiki, /janelinha/);
 assert.doesNotMatch(rodandoWiki, /data-link/, "sem endereço ainda, sem link de reserva");
 assert.doesNotMatch(rodandoWiki, FALHOU);
 // o endereço chegou: link de reserva, com o endereço escapado
@@ -73,7 +77,7 @@ assert.match(htmlAssistente(w), FALHOU);
 assert.doesNotMatch(htmlAssistente(w), /\/mcp/);
 w.passos[0] = { id: "claude", estado: "falta", detalhe: "Falta entrar na sua conta", acao: "entrar" };
 w.entrou = "claude";
-assert.match(htmlAssistente(w, { id: "claude", acao: "entrar" }), /O navegador vai abrir na página de login do Claude\./);
+assert.match(htmlAssistente(w, { id: "claude", acao: "entrar" }), /<span class="selo vivo">Entrando…<\/span>/);
 assert.match(htmlAssistente(w), FALHOU);
 
 // tudo ok: "Começar a usar"

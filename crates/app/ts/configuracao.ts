@@ -35,17 +35,14 @@ const NOME: Record<PassoId, string> = {
 };
 
 const BOTAO: Record<AcaoPasso, string> = { instalar: "Instalar", conectar: "Conectar", entrar: "Entrar" };
-const RODANDO: Record<AcaoPasso, string> = { instalar: "Instalando…", conectar: "Conectando…", entrar: "Abrindo o navegador… entre com seu usuário e volte aqui. Uma janelinha preta fica aberta enquanto isso; ela fecha sozinha." };
+/** Rótulo curto do selo enquanto o passo roda; a explicação vai abaixo do detalhe. */
+const RODANDO: Record<AcaoPasso, string> = { instalar: "Instalando…", conectar: "Conectando…", entrar: "Entrando…" };
 
-const NAVEGADOR: Partial<Record<PassoId, string>> = {
-  wiki: "O navegador vai abrir na página de login da Auster. Entre com seu usuário e autorize; o Pops confere sozinho quando você terminar.",
-  claude: "O navegador vai abrir na página de login do Claude. Entre na sua conta; o Pops confere sozinho quando você terminar.",
-};
+const ENTRANDO = "O navegador abriu na página de login. Entre com seu usuário; o Pops confere sozinho quando você terminar.";
+const LINK_RESERVA = "Se o navegador não abriu, clique aqui.";
 
 /** O login terminou e o passo continua em falta. */
 const LOGIN_FALHOU = "Não deu para concluir o login. Clique em Entrar de novo.";
-
-const LINK_RESERVA = "Se o navegador não abriu, clique aqui.";
 
 /** Link para abrir de novo o endereço do login (o clique vai para o `abrir_link`). */
 export const htmlLinkReserva = (url: string): string =>
@@ -74,7 +71,7 @@ function htmlPasso(a: Assistente, x: Execucao | null, id: PassoId, n: number): s
       case "falta":
         texto = p.detalhe;
         if (rodando === "entrar") {
-          if (NAVEGADOR[id]) extra.push(`<p class="passo-nota como">${NAVEGADOR[id]}</p>`);
+          extra.push(`<p class="passo-nota como">${ENTRANDO}</p>`);
           if (x?.url) extra.push(`<p class="passo-nota">${htmlLinkReserva(x.url)}</p>`);
         }
         acao = rodando
