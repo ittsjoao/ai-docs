@@ -37,6 +37,10 @@ jobs:
           npm run build
           npm test
 
+      # o build.rs do Tauri exige o resource target/release/pops-cli.exe até para compilar os testes
+      - name: pops-cli
+        run: cargo build --release -p pops-cli
+
       - name: testes
         run: cargo test --workspace
 
