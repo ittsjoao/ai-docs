@@ -2,20 +2,27 @@
 
 ## O que e
 
-screenManual: app Windows (Tauri v2 + Rust) que grava um procedimento e gera com Claude Code um manual passo a passo no Outline.
+Pops: app Windows (Tauri v2 + Rust) que grava um procedimento (cliques, texto digitado e prints, sem audio) e gera ou atualiza, com a skill `/criar-pop` em modo app via `claude -p`, um POP no padrao da Auster na wiki (Outline). Antes se chamava screenManual.
 
 ## Como rodar
 
-- UI: `crates/app/ts` compila com `npm run build` (tsc) para `crates/app/ui/*.js`, que e gitignored
-- instalador: `scripts/build-instalador.ps1` -> `target/release/bundle/nsis/screenManual_<versao>_x64-setup.exe`
-- CI: `.github/workflows/build.yml` (windows-latest) roda o mesmo script em push no master; tag `v*` publica o setup na Release
+- UI: `crates/app/ts` compila com `npm run build` (tsc) para `crates/app/ui/*.js`, que e gitignored; `npm test` roda os `ts-check/*.check.mjs`
+- testes: `cargo test --workspace` e `cargo clippy --workspace --all-targets -- -D warnings`
+- instalador: `scripts/build-instalador.ps1` -> `target/release/bundle/nsis/Pops_<versao>_x64-setup.exe` (rodar fora do sandbox)
+- versao: `version` em `crates/app/tauri.conf.json` e `crates/app/Cargo.toml`
+- CI: `.github/workflows/build.yml` (windows-latest) roda testes, clippy, `npm test` e o instalador em push no master; tag `v*` publica o setup na Release
 
 ## Armadilhas
 
-- `pops-cli.exe` precisa estar ao lado do `screenManual.exe` (`real.rs` procura em `current_exe().parent()`); o bundle o leva como resource, entao o CLI tem que ser compilado em release antes do `cargo tauri build`
+- `pops-cli.exe` precisa estar ao lado do `Pops.exe` (`real.rs` procura em `current_exe().parent()`); o bundle o leva como resource, entao o CLI tem que ser compilado em release antes do `cargo tauri build`
 - `cargo tauri build` extrai o NSIS em `%LOCALAPPDATA%\tauri`; no sandbox do Claude Code isso da "Acesso negado (os error 5)"
 - dados em `%LOCALAPPDATA%\com.b2list.pops` (config, sessoes, skill do operador); a caixinha da desinstalacao apaga essa pasta (precisa bater com `identifier`); o programa fica em `%LOCALAPPDATA%\Pops`
+- `customLanguageFiles` do NSIS substitui o arquivo de idioma inteiro: `crates/app/nsis/PortugueseBR.nsh` tem todas as LangStrings e fica sem BOM (o Tauri poe o BOM ao copiar)
 - `claude mcp login`/`claude auth login` saem com 1 sem terminal: o Pops roda num ConPTY invisivel (`portable-pty`), responde ao `ESC[6n` que o ConPTY manda ao abrir (sem resposta ele trava) e abre a URL lida; prova manual: `cargo test -p screenmanual-app --bin Pops -- --ignored pty`
+- agente headless: so o MCP `Wiki_Auster` (`--strict-mcp-config --mcp-config`); escrita so por `Edit(...)`; scripts da skill so por `pops-cli py|baixar|tamanho|tarjar` (regra com caminho do python entre aspas e negada); `claude -p` aninhado numa sessao do Claude Code falha com "Linha de comando muito longa"
+- a skill `skill/criar-pop` e embutida no app e sobrescreve `~/.claude/skills/criar-pop`; `skill/.gitattributes` (`* -text`) mantem os bytes estaveis
+- area do `pops-cli tarjar` sempre entre aspas: o Windows PowerShell 5.1 transforma `0.0,0.0,1.0,1.0` sem aspas em `0,0,1,1`
+- o MCP nao informa permissao por usuario; a lista de POPs vem dos `tool_result` do stream-json (nao do texto da IA) e a permissao de edicao so e conferida ao aplicar
 
 <!-- hooks:start — gerenciado por ~/.claude/scripts; edite la, nao aqui -->
 ## Tarefa, branch e commit
