@@ -43,7 +43,10 @@
         "installMode": "currentUser",
         "languages": [
           "PortugueseBR"
-        ]
+        ],
+        "customLanguageFiles": {
+          "PortugueseBR": "nsis/PortugueseBR.nsh"
+        }
       }
     }
   }

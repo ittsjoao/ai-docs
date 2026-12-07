@@ -5,27 +5,31 @@ use anyhow::{Context, Result};
 use screenmanual_core::domain::{Atalhos, BuildConfig, CaptureConfig};
 use serde::{Deserialize, Serialize};
 
-/// Onde o app guarda seus dados. Pastas novas: as sessões do screenManual ficam onde estão.
+/// Pasta de dados do app em `%LOCALAPPDATA%`. Precisa bater com o `identifier` do
+/// `tauri.conf.json`: é a pasta que a caixinha da desinstalação (NSIS) apaga.
+pub const IDENTIFICADOR: &str = "com.b2list.pops";
+
+/// Onde o app guarda seus dados: tudo abaixo de `%LOCALAPPDATA%\com.b2list.pops`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Paths {
-    /// `%LOCALAPPDATA%\Pops`: config.json, logs\
+    /// Raiz dos dados: config.json, logs\, criar-pop\
     pub data: PathBuf,
-    /// `%USERPROFILE%\Pops\sessions`
+    /// `<raiz>\sessions`
     pub sessions: PathBuf,
 }
 
 impl Paths {
     pub fn from_env() -> Result<Self> {
         let local = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA não definida")?;
-        let home = std::env::var_os("USERPROFILE").context("USERPROFILE não definida")?;
-        Ok(Self::new(Path::new(&local), Path::new(&home)))
+        Ok(Self::em(Path::new(&local)))
     }
 
-    /// `local` = `%LOCALAPPDATA%`, `home` = `%USERPROFILE%`.
-    pub fn new(local: &Path, home: &Path) -> Self {
+    /// `localappdata` = `%LOCALAPPDATA%`.
+    pub fn em(localappdata: &Path) -> Self {
+        let data = localappdata.join(IDENTIFICADOR);
         Self {
-            data: local.join("Pops"),
-            sessions: home.join("Pops").join("sessions"),
+            sessions: data.join("sessions"),
+            data,
         }
     }
 
@@ -180,11 +184,24 @@ mod tests {
     }
 
     #[test]
-    fn paths_ficam_nas_pastas_do_pops() {
-        let p = Paths::new(Path::new(r"C:\L"), Path::new(r"C:\U"));
-        assert_eq!(p.sessions, PathBuf::from(r"C:\U\Pops\sessions"));
-        assert_eq!(p.config_file(), PathBuf::from(r"C:\L\Pops\config.json"));
-        assert_eq!(p.logs_dir(), PathBuf::from(r"C:\L\Pops\logs"));
-        assert_eq!(p.skill_dir(), PathBuf::from(r"C:\L\Pops\criar-pop"));
+    fn paths_ficam_na_pasta_do_identificador() {
+        let p = Paths::em(Path::new(r"C:\L"));
+        let raiz = PathBuf::from(r"C:\L").join("com.b2list.pops");
+        assert_eq!(p.data, raiz);
+        assert_eq!(p.sessions, raiz.join("sessions"));
+        assert_eq!(p.config_file(), raiz.join("config.json"));
+        assert_eq!(p.logs_dir(), raiz.join("logs"));
+        assert_eq!(p.skill_dir(), raiz.join("criar-pop"));
+    }
+
+    #[test]
+    fn identificador_bate_com_o_tauri_conf() {
+        let conf = std::fs::read_to_string(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../app/tauri.conf.json"
+        ))
+        .unwrap();
+        let v: serde_json::Value = serde_json::from_str(&conf).unwrap();
+        assert_eq!(v["identifier"], IDENTIFICADOR);
     }
 }
