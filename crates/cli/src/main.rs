@@ -1,4 +1,5 @@
-//! Binário chamado pelo agente: `pops-cli py <script> [args] | baixar <url> <arquivo> | tamanho <arquivo>`.
+//! Binário chamado pelo agente: `pops-cli py <script> [args] | baixar <url> <arquivo> |
+//! tamanho <arquivo> | tarjar <print> <x,y,w,h>...`.
 use pops_cli::{run, CliEnv};
 
 fn main() {

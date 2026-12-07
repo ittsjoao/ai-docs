@@ -3469,7 +3469,10 @@ dependencies = [
 name = "pops-cli"
 version = "0.1.0"
 dependencies = [
+ "image",
  "reqwest 0.12.28",
+ "screenmanual-core",
+ "screenmanual-store",
 ]
 
 [[package]]

@@ -2,5 +2,5 @@
 mod fs_store;
 mod imaging;
 
-pub use fs_store::{session_path, utc_now_rfc3339, FsStore};
+pub use fs_store::{salvar_print_editado_na_pasta, session_path, utc_now_rfc3339, FsStore};
 pub use imaging::{redact, ImageCrops};

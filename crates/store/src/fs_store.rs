@@ -139,6 +139,30 @@ fn proximo_numero_editado(crops: &Path) -> Result<u32> {
     Ok(maior.map_or(1, |n| n + 1))
 }
 
+/// Edita `origem` (`crops/…` ou `shots/…`) numa cópia nova `crops/u###.png` da pasta `dir` e
+/// devolve o caminho relativo dela; o original fica intacto. Usado pelo app e pelo `pops-cli tarjar`.
+pub fn salvar_print_editado_na_pasta(
+    dir: &Path,
+    origem: &str,
+    edicao: &EdicaoPrint,
+) -> Result<String> {
+    if !caminho_de_print_valido(origem) {
+        bail!("imagem inválida: {origem:?}");
+    }
+    let img = image::open(inside(dir, origem)?)
+        .context(PrintIlegivel)?
+        .to_rgba8();
+    let nova = editar(&img, edicao)?;
+    let rel = format!(
+        "crops/u{:03}.png",
+        proximo_numero_editado(&dir.join("crops"))?
+    );
+    let mut png = std::io::Cursor::new(Vec::new());
+    nova.write_to(&mut png, image::ImageFormat::Png)?;
+    write_atomic(&dir.join(&rel), png.get_ref())?;
+    Ok(rel)
+}
+
 fn remove_if_exists<F>(path: &Path, remove: F) -> Result<()>
 where
     F: Fn(&Path) -> std::io::Result<()>,
@@ -247,22 +271,7 @@ impl SessionStore for FsStore {
     }
 
     fn salvar_print_editado(&self, id: &str, origem: &str, edicao: &EdicaoPrint) -> Result<String> {
-        if !caminho_de_print_valido(origem) {
-            bail!("imagem inválida: {origem:?}");
-        }
-        let dir = self.dir(id);
-        let img = image::open(inside(&dir, origem)?)
-            .context(PrintIlegivel)?
-            .to_rgba8();
-        let nova = editar(&img, edicao)?;
-        let rel = format!(
-            "crops/u{:03}.png",
-            proximo_numero_editado(&dir.join("crops"))?
-        );
-        let mut png = std::io::Cursor::new(Vec::new());
-        nova.write_to(&mut png, image::ImageFormat::Png)?;
-        write_atomic(&dir.join(&rel), png.get_ref())?;
-        Ok(rel)
+        salvar_print_editado_na_pasta(&self.dir(id), origem, edicao)
     }
 
     fn prints(&self, id: &str) -> Result<Vec<String>> {

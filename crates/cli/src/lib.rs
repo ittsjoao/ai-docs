@@ -1,12 +1,14 @@
-//! `pops-cli`: roda os scripts Python da skill, baixa arquivos para a pasta da sessão e mede o
-//! tamanho deles.
+//! `pops-cli`: roda os scripts Python da skill, baixa arquivos para a pasta da sessão, mede o
+//! tamanho deles e tarja prints.
 //! Existe porque a permissão do Claude casa por prefixo do comando: `pops-cli py:*` vale,
 //! um caminho longo de python entre aspas foi negado.
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
-const USO: &str = "uso: pops-cli py <script> [args] | baixar <url> <arquivo> | tamanho <arquivo>";
+use screenmanual_core::domain::{caminho_de_print_valido, EdicaoPrint, RetPrint};
+
+const USO: &str = "uso: pops-cli py <script> [args] | baixar <url> <arquivo> | tamanho <arquivo>                    | tarjar <print> <x,y,w,h> [<x,y,w,h> ...]";
 
 pub struct CliEnv {
     pub python: Option<PathBuf>,
@@ -27,6 +29,7 @@ pub fn run(args: &[String], env: &CliEnv) -> (i32, String) {
         Some("py") if args.len() >= 2 => run_py(env, &args[1], &args[2..]),
         Some("baixar") if args.len() == 3 => baixar(env, &args[1], &args[2]),
         Some("tamanho") if args.len() == 2 => tamanho(env, &args[1]),
+        Some("tarjar") if args.len() >= 3 => tarjar(env, &args[1], &args[2..]),
         _ => uso(),
     }
 }
@@ -135,5 +138,31 @@ fn tamanho(env: &CliEnv, arquivo: &str) -> (i32, String) {
         Ok(m) if m.is_file() => (0, m.len().to_string()),
         Ok(_) => erro(format!("{arquivo} não é um arquivo")),
         Err(e) => erro(format!("não consegui ler {arquivo}: {e}")),
+    }
+}
+
+/// `x,y,w,h` em pixels da imagem; qualquer outra forma é `None`.
+fn retangulo(arg: &str) -> Option<RetPrint> {
+    let v: Vec<u32> = arg
+        .split(',')
+        .map(|n| n.parse().ok())
+        .collect::<Option<_>>()?;
+    let [x, y, w, h] = v[..] else { return None };
+    Some(RetPrint { x, y, w, h })
+}
+
+/// Cópia de `origem` com tarjas pretas sólidas em `crops/u###.png` (a mesma regra da tarja feita
+/// pela pessoa no app); imprime só o caminho novo. O agente não tem outro jeito de editar imagem.
+fn tarjar(env: &CliEnv, origem: &str, areas: &[String]) -> (i32, String) {
+    if !caminho_de_print_valido(origem) {
+        return uso();
+    }
+    let Some(retangulos) = areas.iter().map(|a| retangulo(a)).collect() else {
+        return uso();
+    };
+    let edicao = EdicaoPrint::Tarjar { retangulos };
+    match screenmanual_store::salvar_print_editado_na_pasta(&env.cwd, origem, &edicao) {
+        Ok(rel) => (0, rel),
+        Err(e) => erro(format!("{origem}: {e}")),
     }
 }

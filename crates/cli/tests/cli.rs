@@ -173,3 +173,77 @@ fn tamanho_recusa_caminho_fora_da_pasta() {
     assert_eq!(run(&args(&["tamanho", "..\\x.pdf"]), &e).0, 2);
     assert_eq!(run(&args(&["tamanho", "../x.pdf"]), &e).0, 2);
 }
+
+/// Pasta de sessão com `shots/001.png` branco de 40x20.
+fn sessao_com_print(nome: &str) -> CliEnv {
+    let cwd = skill_tmp(nome);
+    std::fs::create_dir_all(cwd.join("shots")).unwrap();
+    image::RgbaImage::from_pixel(40, 20, image::Rgba([255, 255, 255, 255]))
+        .save(cwd.join("shots").join("001.png"))
+        .unwrap();
+    CliEnv {
+        python: None,
+        skill_dir: None,
+        cwd,
+    }
+}
+
+fn pixel(e: &CliEnv, rel: &str, x: u32, y: u32) -> [u8; 4] {
+    image::open(e.cwd.join(rel))
+        .unwrap()
+        .to_rgba8()
+        .get_pixel(x, y)
+        .0
+}
+
+#[test]
+fn tarjar_grava_copia_e_preserva_original() {
+    let e = sessao_com_print("tarjar");
+    let (code, out) = run(
+        &args(&["tarjar", "shots/001.png", "2,3,5,4", "30,10,4,4"]),
+        &e,
+    );
+    assert_eq!((code, out.as_str()), (0, "crops/u001.png"));
+    let preto = [0, 0, 0, 255];
+    let branco = [255, 255, 255, 255];
+    assert_eq!(pixel(&e, "crops/u001.png", 2, 3), preto);
+    assert_eq!(pixel(&e, "crops/u001.png", 6, 6), preto);
+    assert_eq!(pixel(&e, "crops/u001.png", 7, 6), branco);
+    assert_eq!(pixel(&e, "crops/u001.png", 33, 13), preto);
+    assert_eq!(pixel(&e, "shots/001.png", 2, 3), branco, "original intacto");
+    // a cópia tarjada também serve de origem; o número é o próximo livre
+    let (code, out) = run(&args(&["tarjar", "crops/u001.png", "0,0,1,1"]), &e);
+    assert_eq!((code, out.as_str()), (0, "crops/u002.png"));
+}
+
+#[test]
+fn tarjar_area_fora_do_print_e_erro() {
+    let e = sessao_com_print("tarjar-fora");
+    let (code, out) = run(&args(&["tarjar", "shots/001.png", "50,0,5,5"]), &e);
+    assert_eq!(code, 1);
+    assert!(out.starts_with("erro: "), "{out}");
+    assert!(!e.cwd.join("crops").exists(), "nada gravado");
+    let (code, out) = run(&args(&["tarjar", "shots/nada.png", "0,0,5,5"]), &e);
+    assert_eq!(code, 1);
+    assert!(out.starts_with("erro: "), "{out}");
+}
+
+#[test]
+fn tarjar_recusa_caminho_e_area_malformados() {
+    let e = sessao_com_print("tarjar-uso");
+    for a in [
+        &["tarjar", "shots/001.png"][..],
+        &["tarjar", "../shots/001.png", "0,0,1,1"],
+        &["tarjar", "C:/x.png", "0,0,1,1"],
+        &["tarjar", r"shots\001.png", "0,0,1,1"],
+        &["tarjar", "material/x.png", "0,0,1,1"],
+        &["tarjar", "shots/../../x.png", "0,0,1,1"],
+        &["tarjar", "shots/001.png", "0,0,1"],
+        &["tarjar", "shots/001.png", "0,0,1,1,1"],
+        &["tarjar", "shots/001.png", "a,0,1,1"],
+        &["tarjar", "shots/001.png", "-1,0,1,1"],
+    ] {
+        assert_eq!(run(&args(a), &e).0, 2, "{a:?}");
+    }
+    assert!(!e.cwd.join("crops").exists(), "nada gravado");
+}
