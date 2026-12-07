@@ -15,6 +15,4 @@ path = "src/main.rs"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "native-tls"] }
 screenmanual-core = { path = "../core" }
 screenmanual-store = { path = "../store" }
-
-[dev-dependencies]
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

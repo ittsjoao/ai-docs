@@ -26,6 +26,10 @@ fn sem_argumentos_e_uso_incorreto() {
     let (code, out) = run(&[], &env(None, None));
     assert_eq!(code, 2);
     assert!(out.contains("uso: pops-cli py <script> [args] | baixar <url> <arquivo>"));
+    assert!(
+        out.contains("tamanho <arquivo> | tarjar <print> <x,y,w,h>"),
+        "{out}"
+    );
 }
 
 #[test]
@@ -203,7 +207,8 @@ fn tarjar_grava_copia_e_preserva_original() {
         &args(&["tarjar", "shots/001.png", "2,3,5,4", "30,10,4,4"]),
         &e,
     );
-    assert_eq!((code, out.as_str()), (0, "crops/u001.png"));
+    // o caminho na primeira linha; o tamanho do print na segunda
+    assert_eq!((code, out.as_str()), (0, "crops/u001.png\ntamanho: 40x20"));
     let preto = [0, 0, 0, 255];
     let branco = [255, 255, 255, 255];
     assert_eq!(pixel(&e, "crops/u001.png", 2, 3), preto);
@@ -213,7 +218,49 @@ fn tarjar_grava_copia_e_preserva_original() {
     assert_eq!(pixel(&e, "shots/001.png", 2, 3), branco, "original intacto");
     // a cópia tarjada também serve de origem; o número é o próximo livre
     let (code, out) = run(&args(&["tarjar", "crops/u001.png", "0,0,1,1"]), &e);
-    assert_eq!((code, out.as_str()), (0, "crops/u002.png"));
+    assert_eq!(code, 0);
+    assert_eq!(out.lines().next(), Some("crops/u002.png"));
+}
+
+/// Área em fração da largura e da altura (o agente pode ver o print reduzido), arredondada para fora.
+#[test]
+fn tarjar_aceita_area_em_fracao_da_imagem() {
+    let e = sessao_com_print("tarjar-fracao");
+    let preto = [0, 0, 0, 255];
+    let branco = [255, 255, 255, 255];
+    // 40x20: x 0.25..0.5 → 10..20, y 0.5..0.75 → 10..15
+    let (code, out) = run(
+        &args(&["tarjar", "shots/001.png", "0.25,0.5,0.25,0.25"]),
+        &e,
+    );
+    assert_eq!((code, out.as_str()), (0, "crops/u001.png\ntamanho: 40x20"));
+    assert_eq!(pixel(&e, "crops/u001.png", 10, 10), preto);
+    assert_eq!(pixel(&e, "crops/u001.png", 19, 14), preto);
+    assert_eq!(pixel(&e, "crops/u001.png", 9, 10), branco);
+    assert_eq!(pixel(&e, "crops/u001.png", 20, 14), branco);
+    assert_eq!(pixel(&e, "crops/u001.png", 19, 15), branco);
+    // 12,5..17,5 px vira 12..18; misturada com uma área em pixels
+    let (code, _) = run(
+        &args(&["tarjar", "shots/001.png", "0.3125,0.0,0.125,1.0", "0,0,1,1"]),
+        &e,
+    );
+    assert_eq!(code, 0);
+    assert_eq!(pixel(&e, "crops/u002.png", 12, 0), preto);
+    assert_eq!(pixel(&e, "crops/u002.png", 17, 19), preto);
+    assert_eq!(pixel(&e, "crops/u002.png", 11, 5), branco);
+    assert_eq!(pixel(&e, "crops/u002.png", 18, 5), branco);
+    assert_eq!(pixel(&e, "crops/u002.png", 0, 0), preto);
+    // passa da borda: fica presa à imagem, como em pixels
+    let (code, _) = run(&args(&["tarjar", "shots/001.png", "0.75,0.0,0.5,0.5"]), &e);
+    assert_eq!(code, 0);
+    assert_eq!(pixel(&e, "crops/u003.png", 39, 9), preto);
+    assert_eq!(pixel(&e, "crops/u003.png", 29, 9), branco);
+    assert_eq!(pixel(&e, "crops/u003.png", 39, 10), branco);
+    // começa na borda: fora do print
+    assert_eq!(
+        run(&args(&["tarjar", "shots/001.png", "1.0,0.0,0.5,0.5"]), &e).0,
+        1
+    );
 }
 
 #[test]
@@ -242,6 +289,12 @@ fn tarjar_recusa_caminho_e_area_malformados() {
         &["tarjar", "shots/001.png", "0,0,1,1,1"],
         &["tarjar", "shots/001.png", "a,0,1,1"],
         &["tarjar", "shots/001.png", "-1,0,1,1"],
+        // fração e pixel na mesma área, fração acima de 1 ou sem ponto decimal em todas
+        &["tarjar", "shots/001.png", "0.5,0,0.5,0.5"],
+        &["tarjar", "shots/001.png", "1.5,0.0,0.1,0.1"],
+        &["tarjar", "shots/001.png", "0.5,0.5,0.5"],
+        &["tarjar", "shots/001.png", "-0.5,0.0,0.1,0.1"],
+        &["tarjar", "shots/001.png", "NaN,0.0,0.1,0.1"],
     ] {
         assert_eq!(run(&args(a), &e).0, 2, "{a:?}");
     }

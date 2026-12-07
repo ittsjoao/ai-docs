@@ -7,8 +7,10 @@ use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 use screenmanual_core::domain::{caminho_de_print_valido, EdicaoPrint, RetPrint};
+use screenmanual_core::ports::PrintIlegivel;
 
-const USO: &str = "uso: pops-cli py <script> [args] | baixar <url> <arquivo> | tamanho <arquivo>                    | tarjar <print> <x,y,w,h> [<x,y,w,h> ...]";
+const USO: &str = "uso: pops-cli py <script> [args] | baixar <url> <arquivo> | tamanho <arquivo> \
+                   | tarjar <print> <x,y,w,h> [<x,y,w,h> ...]";
 
 pub struct CliEnv {
     pub python: Option<PathBuf>,
@@ -141,28 +143,75 @@ fn tamanho(env: &CliEnv, arquivo: &str) -> (i32, String) {
     }
 }
 
-/// `x,y,w,h` em pixels da imagem; qualquer outra forma é `None`.
-fn retangulo(arg: &str) -> Option<RetPrint> {
-    let v: Vec<u32> = arg
-        .split(',')
-        .map(|n| n.parse().ok())
+/// Área da tarja: em pixels (`10,20,300,40`) ou em fração da largura e da altura
+/// (`0.12,0.40,0.55,0.06`), que não depende do tamanho em que o agente viu o print.
+#[derive(Debug, Clone, Copy)]
+enum Area {
+    Pixels(RetPrint),
+    Fracao([f64; 4]),
+}
+
+/// `x,y,w,h` só com inteiros (pixels) ou só com números com ponto entre 0 e 1 (fração);
+/// qualquer outra forma é `None`.
+fn area(arg: &str) -> Option<Area> {
+    let partes: Vec<&str> = arg.split(',').collect();
+    if partes.len() != 4 {
+        return None;
+    }
+    if partes.iter().all(|p| p.contains('.')) {
+        let v: Vec<f64> = partes
+            .iter()
+            .map(|p| p.parse().ok().filter(|f| (0.0..=1.0).contains(f)))
+            .collect::<Option<_>>()?;
+        return Some(Area::Fracao([v[0], v[1], v[2], v[3]]));
+    }
+    let v: Vec<u32> = partes
+        .iter()
+        .map(|p| p.parse().ok())
         .collect::<Option<_>>()?;
-    let [x, y, w, h] = v[..] else { return None };
-    Some(RetPrint { x, y, w, h })
+    Some(Area::Pixels(RetPrint {
+        x: v[0],
+        y: v[1],
+        w: v[2],
+        h: v[3],
+    }))
+}
+
+/// Pixels de uma imagem `iw`x`ih`; a fração é arredondada para fora (a tarja nunca encolhe).
+/// O que passar da borda é cortado depois, como na área em pixels.
+fn em_pixels(a: Area, iw: u32, ih: u32) -> RetPrint {
+    let [x, y, w, h] = match a {
+        Area::Pixels(r) => return r,
+        Area::Fracao(f) => f,
+    };
+    let (iw, ih) = (f64::from(iw), f64::from(ih));
+    let (x0, y0) = ((x * iw).floor(), (y * ih).floor());
+    let (x1, y1) = (((x + w) * iw).ceil(), ((y + h) * ih).ceil());
+    RetPrint {
+        x: x0 as u32,
+        y: y0 as u32,
+        w: (x1 - x0) as u32,
+        h: (y1 - y0) as u32,
+    }
 }
 
 /// Cópia de `origem` com tarjas pretas sólidas em `crops/u###.png` (a mesma regra da tarja feita
-/// pela pessoa no app); imprime só o caminho novo. O agente não tem outro jeito de editar imagem.
-fn tarjar(env: &CliEnv, origem: &str, areas: &[String]) -> (i32, String) {
+/// pela pessoa no app). Imprime o caminho novo na primeira linha e `tamanho: <largura>x<altura>`
+/// na segunda. O agente não tem outro jeito de editar imagem.
+fn tarjar(env: &CliEnv, origem: &str, args: &[String]) -> (i32, String) {
     if !caminho_de_print_valido(origem) {
         return uso();
     }
-    let Some(retangulos) = areas.iter().map(|a| retangulo(a)).collect() else {
+    let Some(areas) = args.iter().map(|a| area(a)).collect::<Option<Vec<_>>>() else {
         return uso();
     };
+    let Ok((iw, ih)) = image::image_dimensions(env.cwd.join(origem)) else {
+        return erro(format!("{origem}: {PrintIlegivel}"));
+    };
+    let retangulos = areas.into_iter().map(|a| em_pixels(a, iw, ih)).collect();
     let edicao = EdicaoPrint::Tarjar { retangulos };
     match screenmanual_store::salvar_print_editado_na_pasta(&env.cwd, origem, &edicao) {
-        Ok(rel) => (0, rel),
+        Ok(rel) => (0, format!("{rel}\ntamanho: {iw}x{ih}")),
         Err(e) => erro(format!("{origem}: {e}")),
     }
 }
