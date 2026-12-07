@@ -1256,18 +1256,15 @@ fn lista_de_pops_uma_busca_por_vez() {
         std::thread::spawn(move || app.pops_wiki(true))
     };
     esperar(|| *app.deps().buscas.lock().unwrap() == 1);
+    // sem cache: a segunda chamada espera a busca em andamento (ou, se chegar depois dela,
+    // já encontra o cache); nos dois casos não roda outra busca
     let b = {
         let app = app.clone();
-        std::thread::spawn(move || app.pops_wiki(true))
+        std::thread::spawn(move || app.pops_wiki(false))
     };
-    // a segunda chamada já leu o cache (vazio) e espera a vez
-    std::thread::sleep(Duration::from_millis(150));
     app.deps().pops_portao.store(true, Ordering::SeqCst);
     let (a, b) = (a.join().unwrap().unwrap(), b.join().unwrap().unwrap());
-    assert_eq!(
-        a, b,
-        "quem esperou fica com o resultado da busca em andamento"
-    );
+    assert_eq!(a, b, "quem esperou fica com o resultado da busca");
     assert_eq!(*app.deps().buscas.lock().unwrap(), 1);
 }
 

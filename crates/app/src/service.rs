@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 
-use screenmanual_agent::{AmbienteFaltando, LoginRequired};
+use screenmanual_agent::{AmbienteFaltando, LoginRequired, NAO_LISTOU};
 use screenmanual_core::commands::{
     ajustar_pop, answer_questions, cancel_questions, delete_session, gerar_pop, process_session,
     publicar_pop, refazer_pop, start_recording, stop_recording, CommandError,
@@ -296,9 +296,6 @@ pub struct App<D: Deps> {
     busca_pops: Mutex<()>,
 }
 
-/// O que a UI recebe quando a lista de POPs não veio (o detalhe vai para o log).
-const SEM_LISTA: &str = "Não consegui buscar os POPs da wiki agora.";
-
 fn nome(a: Activity) -> &'static str {
     match a {
         Activity::Recording => "gravando",
@@ -488,7 +485,8 @@ impl<D: Deps> App<D> {
                 return ApiError::new("cancelada", Cancelada.to_string());
             }
             eprintln!("lista de POPs da wiki falhou: {e:#}");
-            ApiError::new("outro", SEM_LISTA)
+            // a UI recebe só a frase; o detalhe fica no log
+            ApiError::new("outro", NAO_LISTOU)
         })?;
         let lista = ListaPops {
             pops,
@@ -945,17 +943,19 @@ impl<D: Deps> App<D> {
         }
     }
 
-    /// Para tudo antes de sair: cancela a IA (o agente mata a árvore do claude em até ~200 ms)
-    /// e encerra a gravação sem processar.
+    /// Para tudo antes de sair: cancela a IA e a busca da lista de POPs (o agente mata a árvore
+    /// do claude em até ~200 ms) e encerra a gravação sem processar.
     pub fn encerrar(&self) -> Result<(), ApiError> {
         self.cancelar();
         if let Some(cancel) = &self.st().busca_pops {
             cancel.store(true, Ordering::Relaxed);
         }
         for _ in 0..50 {
-            if self.st().geracao.is_none() {
+            let st = self.st();
+            if st.geracao.is_none() && st.busca_pops.is_none() {
                 break;
             }
+            drop(st);
             std::thread::sleep(Duration::from_millis(100));
         }
         if self.st().gravacao.is_some() {

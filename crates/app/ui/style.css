@@ -317,6 +317,7 @@ legend { padding: 0; }
 .pop-op-dep { flex: none; font-size: 12px; color: var(--tinta-2); }
 .combo-lista li.pop-vazio { cursor: default; color: var(--tinta-2); }
 .combo-lista li.pop-vazio:hover { background: transparent; }
+.combo-lista li.pop-livre { border-top: 1px solid var(--fio); margin-top: 4px; color: var(--trilho); font-weight: 600; }
 
 /* perguntas da IA: a lista rola entre o cabeçalho e os botões */
 #duvidas { width: min(600px, calc(100vw - 32px)); }

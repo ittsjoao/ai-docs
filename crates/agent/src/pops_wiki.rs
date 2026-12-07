@@ -10,6 +10,21 @@ use serde_json::Value;
 const LISTAR_COLECOES: &str = "mcp__Wiki_Auster__list_collections";
 const LISTAR_DOCUMENTOS: &str = "mcp__Wiki_Auster__list_collection_documents";
 
+/// Ferramentas da wiki que escrevem ou apagam: barradas na listagem, que só lê.
+const ESCRITA_NA_WIKI: [&str; 11] = [
+    "create_document",
+    "update_document",
+    "delete_document",
+    "create_attachment",
+    "create_collection",
+    "update_collection",
+    "delete_collection",
+    "move_document",
+    "create_comment",
+    "update_comment",
+    "delete_comment",
+];
+
 /// Sem `;`, aspas nem `&`: o prompt passa inteiro como argumento até pelo `claude.cmd`.
 const PROMPT: &str = "Chame mcp__Wiki_Auster__list_collections com limit 100. Depois chame mcp__Wiki_Auster__list_collection_documents para cada collection com isPersonal false. Não escreva a lista. Responda só OK.";
 
@@ -42,6 +57,7 @@ pub fn args_lista_pops(mcp_config: &Path) -> Vec<String> {
         ]
         .map(String::from),
     );
+    a.extend(ESCRITA_NA_WIKI.map(|f| format!("mcp__Wiki_Auster__{f}")));
     a
 }
 
@@ -70,8 +86,10 @@ fn chave(p: &PopWiki) -> (String, u32, String, String) {
 }
 
 /// Os valores JSON de um `tool_result`: `content` em texto ou em blocos `{type: text}`, cada
-/// texto com um ou mais objetos colados (o MCP devolve um objeto por item).
-fn valores(content: &Value) -> Vec<Value> {
+/// texto com um ou mais objetos colados (o MCP devolve um objeto por item). `None` se algum
+/// texto não é JSON até o fim (erro em texto do MCP, saída cortada pelo Claude Code): o
+/// resultado não conta como lido.
+fn valores(content: &Value) -> Option<Vec<Value>> {
     let textos: Vec<&str> = match content {
         Value::String(s) => vec![s],
         Value::Array(blocos) => blocos
@@ -81,22 +99,21 @@ fn valores(content: &Value) -> Vec<Value> {
             .collect(),
         _ => vec![],
     };
-    textos
-        .into_iter()
-        // texto que deixa de ser JSON no meio: fica o que veio antes
-        .flat_map(|t| {
-            serde_json::Deserializer::from_str(t)
-                .into_iter::<Value>()
-                .map_while(Result::ok)
-        })
-        .flat_map(|v| match v {
-            Value::Array(itens) => itens,
-            Value::Object(ref o) if o.get("data").is_some_and(Value::is_array) => {
-                o["data"].as_array().cloned().unwrap_or_default()
+    let mut itens = Vec::new();
+    for t in textos {
+        for v in serde_json::Deserializer::from_str(t).into_iter::<Value>() {
+            match v.ok()? {
+                Value::Array(a) => itens.extend(a),
+                Value::Object(mut o) if o.get("data").is_some_and(Value::is_array) => {
+                    if let Some(Value::Array(a)) = o.remove("data") {
+                        itens.extend(a);
+                    }
+                }
+                v => itens.push(v),
             }
-            v => vec![v],
-        })
-        .collect()
+        }
+    }
+    Some(itens)
 }
 
 struct Colecao {
@@ -111,6 +128,8 @@ pub struct LeituraPops {
     chamadas: HashMap<String, (String, Option<String>)>,
     /// `None` até a lista de collections voltar.
     colecoes: Option<HashMap<String, Colecao>>,
+    /// Alguma lista de collections voltou ilegível: pode faltar collection.
+    colecoes_ilegiveis: bool,
     /// Documentos de cada collection, na ordem em que voltaram.
     documentos: Vec<(String, Value)>,
     lidas: HashSet<String>,
@@ -147,8 +166,12 @@ impl LeituraPops {
                     };
                     match chamada {
                         (nome, _) if nome == LISTAR_COLECOES => {
+                            let Some(lidas) = valores(&r["content"]) else {
+                                self.colecoes_ilegiveis = true;
+                                continue;
+                            };
                             let mapa = self.colecoes.get_or_insert_with(HashMap::new);
-                            for c in valores(&r["content"]) {
+                            for c in lidas {
                                 if let (Some(id), Some(nome)) =
                                     (c["id"].as_str(), c["name"].as_str())
                                 {
@@ -164,8 +187,12 @@ impl LeituraPops {
                             }
                         }
                         (nome, Some(colecao)) if nome == LISTAR_DOCUMENTOS => {
+                            // ilegível: a collection fica sem ler e a lista falha
+                            let Some(docs) = valores(&r["content"]) else {
+                                continue;
+                            };
                             let colecao = colecao.clone();
-                            for d in valores(&r["content"]) {
+                            for d in docs {
                                 self.documentos.push((colecao.clone(), d));
                             }
                             self.lidas.insert(colecao);
@@ -182,6 +209,9 @@ impl LeituraPops {
     /// Erro se faltou a lista de collections ou os documentos de alguma delas: lista pela
     /// metade esconderia o POP que a pessoa procura.
     pub fn pops(self) -> Result<Vec<PopWiki>> {
+        if self.colecoes_ilegiveis {
+            bail!("a lista de collections da wiki voltou ilegível");
+        }
         let Some(colecoes) = self.colecoes else {
             bail!("a lista de collections da wiki não voltou");
         };
@@ -318,6 +348,24 @@ mod tests {
         let e = ler(&sem_geral).unwrap_err().to_string();
         assert!(e.contains("Geral"), "{e}");
 
+        // resultado em texto (erro do MCP, saída cortada): a collection não conta como lida
+        let em_texto = AMOSTRA.replace(
+            r#"{"tool_use_id":"t4","type":"tool_result","content":"#,
+            r#"{"tool_use_id":"t4","type":"tool_result","content":"Error: output too large","ignorado":"#,
+        );
+        assert!(ler(&em_texto).unwrap_err().to_string().contains("Geral"));
+        let cortado = AMOSTRA.replace(
+            r#"\"title\":\"Agendamento de Salas\""#,
+            r#"\"title\":\"Agendamento de Sa... [output truncated]"#,
+        );
+        assert_ne!(cortado, AMOSTRA);
+        assert!(ler(&cortado).unwrap_err().to_string().contains("Geral"));
+        let colecoes_em_texto = AMOSTRA.replace(
+            r#"{"tool_use_id":"t1","type":"tool_result","content":"#,
+            r#"{"tool_use_id":"t1","type":"tool_result","content":"Error: unauthorized","ignorado":"#,
+        );
+        assert!(ler(&colecoes_em_texto).is_err());
+
         // a ferramenta falhou: conta como documentos que não voltaram
         let com_erro = AMOSTRA.replace(
             r#""tool_use_id":"t4","type":"tool_result","#,
@@ -335,15 +383,20 @@ mod tests {
         assert_eq!(a[pos("--mcp-config") + 1], r"C:\dados\cache\logs\mcp.json");
         assert!(a.contains(&"--strict-mcp-config".to_string()));
         assert_eq!(
-            &a[pos("--allowedTools") + 1..],
-            [
-                LISTAR_COLECOES,
-                LISTAR_DOCUMENTOS,
-                "--disallowedTools",
-                "WebFetch",
-                "WebSearch"
-            ]
+            &a[pos("--allowedTools") + 1..pos("--disallowedTools")],
+            [LISTAR_COLECOES, LISTAR_DOCUMENTOS]
         );
+        let barradas = &a[pos("--disallowedTools") + 1..];
+        assert_eq!(&barradas[..2], ["WebFetch", "WebSearch"]);
+        for f in [
+            "create_document",
+            "update_document",
+            "delete_document",
+            "move_document",
+        ] {
+            assert!(barradas.contains(&format!("mcp__Wiki_Auster__{f}")), "{f}");
+        }
+        assert_eq!(barradas.len(), 2 + ESCRITA_NA_WIKI.len());
         assert!(a[1].contains("list_collections") && a[1].contains("isPersonal false"));
         assert!(!a[1].contains([';', '"', '&', '|', '%']));
     }

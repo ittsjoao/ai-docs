@@ -750,9 +750,16 @@ fn lista_de_pops_vem_das_ferramentas_e_roda_na_pasta_de_trabalho() {
         "haiku",
         "a lista não usa o modelo da geração"
     );
-    assert!(!args
-        .iter()
-        .any(|a| a.starts_with("Edit(") || a.contains("create_document")));
+    // liberadas só as duas de listar; as de escrita na wiki vêm barradas
+    assert_eq!(
+        &args[pos("--allowedTools") + 1..pos("--disallowedTools")],
+        [
+            "mcp__Wiki_Auster__list_collections",
+            "mcp__Wiki_Auster__list_collection_documents"
+        ]
+    );
+    assert!(args[pos("--disallowedTools")..].contains(&"mcp__Wiki_Auster__create_document"));
+    assert!(!args.iter().any(|a| a.starts_with("Edit(")));
     assert_eq!(
         std::fs::read_to_string(dir.join("logs").join("mcp.json")).unwrap(),
         MCP_CONFIG

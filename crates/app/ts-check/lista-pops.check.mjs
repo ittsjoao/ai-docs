@@ -1,4 +1,4 @@
-import { filtrarPops, htmlOpcoesPops, rotuloPopWiki, textoDaLista } from "../ui/lista-pops.js";
+import { filtrarPops, htmlOpcoesPops, popPeloTexto, rotuloPopWiki, textoDaLista } from "../ui/lista-pops.js";
 import { normalizar } from "../ui/texto.js";
 import assert from "node:assert/strict";
 
@@ -24,16 +24,32 @@ assert.deepEqual(cods("fiscal"), ["FIS-25", "PES-11"], "departamento");
 assert.deepEqual(cods("fiscal dctf"), ["PES-11"]);
 assert.deepEqual(cods("usuarios"), ["TI-01"]);
 assert.deepEqual(cods("xyz"), []);
+// o rótulo inteiro (com o ·) acha o próprio POP: o campo depois de escolher mostra o rótulo
+for (const p of pops) assert.ok(filtrarPops(pops, rotuloPopWiki(p)).includes(p), rotuloPopWiki(p));
+assert.deepEqual(cods("·"), ["FIS-25", "PES-19", "PES-11", "TI-01"]);
+
+// texto que já nomeia um POP (sessão antiga sem id, código digitado) ganha o id; ambíguo não
+const repetido = [...pops, pop("PES-11", "DCTFWeb", "Pessoal")];
+repetido[4].id = "doc-PES-11-p";
+assert.equal(popPeloTexto(pops, " FIS-25 · DASN-Mei ")?.id, "doc-FIS-25");
+assert.equal(popPeloTexto(pops, "fis-25")?.id, "doc-FIS-25");
+assert.equal(popPeloTexto(repetido, "PES-11"), null);
+assert.equal(popPeloTexto(pops, "DASN"), null);
+assert.equal(popPeloTexto(pops, "  "), null);
 
 // opções: código em destaque, departamento à parte, escolhido marcado, ativo com id para o aria-activedescendant
 const html = htmlOpcoesPops([pops[0], pop("X-1", "<b>", "Dep & cia")], 1, "doc-FIS-25");
-assert.equal((html.match(/role="option"/g) ?? []).length, 2);
+assert.equal((html.match(/role="option"/g) ?? []).length, 3, "dois POPs e o Não está na lista");
+assert.match(html, /id="nova-pop-2" role="option" data-livre aria-selected="false" class="pop-livre">Não está na lista/);
+assert.match(htmlOpcoesPops([pops[0]], 1, null), /class="pop-livre ativo"/, "o Não está na lista anda pelas setas");
 assert.match(html, /id="nova-pop-0" role="option" data-i="0" aria-selected="true">/);
 assert.match(html, /id="nova-pop-1" role="option" data-i="1" aria-selected="false" class="ativo">/);
 assert.match(html, /<span class="cod">FIS-25<\/span> · DASN-Mei/);
 assert.match(html, /<span class="pop-op-dep">Fiscal<\/span>/);
 assert.doesNotMatch(html, /<b>/);
-assert.match(htmlOpcoesPops([], -1, null), /Nenhum POP encontrado/);
+const vazia = htmlOpcoesPops([], -1, null);
+assert.match(vazia, /Nenhum POP encontrado/);
+assert.match(vazia, /id="nova-pop-0" role="option" data-livre/, "lista vazia ainda deixa escrever");
 
 // texto embaixo do campo
 const iso = "2026-12-07T13:05:00Z";
@@ -45,5 +61,7 @@ assert.equal(textoDaLista({ carregando: true, falhou: false, temLista: true, atu
 assert.equal(textoDaLista({ carregando: false, falhou: false, temLista: true, atualizado: iso }), `Lista de ${de}`);
 assert.equal(textoDaLista({ carregando: false, falhou: true, temLista: false, atualizado: null }), "Não consegui buscar os POPs da wiki agora. Escreva o nome ou o código do POP.");
 assert.equal(textoDaLista({ carregando: false, falhou: true, temLista: true, atualizado: iso }), `Não consegui atualizar a lista agora. Lista de ${de}.`);
+
+assert.equal(textoDaLista({ carregando: false, falhou: false, temLista: true, atualizado: iso, livre: true }), "Escreva o nome ou o código do POP como está na wiki.");
 
 console.log("lista de POPs ok");
