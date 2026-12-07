@@ -15,14 +15,21 @@ fn lists_newest_first_with_derived_status() {
             ..Default::default()
         },
     );
-    let mut p = PublishState::new("col");
-    p.outline_id = Some("doc-1".into());
-    p.url = Some("https://wiki/doc/doc-1".into());
+    let p = PopResult {
+        fase: PopFase::Rascunho,
+        doc_id: Some("doc-1".into()),
+        url: Some("https://wiki/doc/doc-1".into()),
+        codigo: Some("FIS-33".into()),
+        titulo: None,
+        departamento: None,
+        pdf: None,
+        mensagem: None,
+    };
     store.s.lock().unwrap().insert(
         "b".into(),
         Sess {
             meta: Some(meta("b", "Nova", "2026-09-29T10:00:00-03:00")),
-            publish: Some(p),
+            pop: Some(p),
             ..Default::default()
         },
     );
@@ -39,6 +46,8 @@ fn lists_newest_first_with_derived_status() {
         ]
     );
     assert_eq!(list[0].url.as_deref(), Some("https://wiki/doc/doc-1"));
+    assert_eq!(list[0].codigo.as_deref(), Some("FIS-33"));
+    assert_eq!(list[0].tipo, PopTipo::Criar);
 }
 
 #[test]

@@ -1,6 +1,6 @@
 use std::path::{Path, PathBuf};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::domain::*;
 
@@ -14,149 +14,87 @@ pub trait SessionStore {
     fn meta(&self, id: &str) -> PortResult<SessionMeta>;
     fn save_meta(&self, meta: &SessionMeta) -> PortResult<()>;
     fn events(&self, id: &str) -> PortResult<Vec<Event>>;
-    fn audio_path(&self, id: &str) -> PortResult<Option<PathBuf>>;
-    fn transcript(&self, id: &str) -> PortResult<Option<Vec<Segment>>>;
-    fn save_transcript(&self, id: &str, segments: &[Segment]) -> PortResult<()>;
     fn candidates(&self, id: &str) -> PortResult<Vec<Candidate>>;
     fn save_candidates(&self, id: &str, candidates: &[Candidate]) -> PortResult<()>;
-    fn manual(&self, id: &str) -> PortResult<Option<Manual>>;
-    fn save_manual(&self, id: &str, manual: &Manual) -> PortResult<()>;
-    /// Decodifica PNG/JPEG, grava como `crops/u###.png` (próximo número livre) e devolve `u###`.
-    fn add_image(&self, id: &str, bytes: &[u8]) -> PortResult<String>;
-    /// Grava manual.md e copia cada `images[i].from` para `images[i].to`.
-    fn save_rendered(&self, id: &str, rendered: &Rendered) -> PortResult<()>;
+    /// Grava `registro.md`, o texto da gravação que a IA lê.
+    fn save_registro(&self, id: &str, md: &str) -> PortResult<()>;
     fn read_file(&self, id: &str, rel: &str) -> PortResult<Vec<u8>>;
-    /// Grava published/manual.md e published/img/<attachment_id>.png.
-    fn save_published(
+    /// Aplica `edicao` a `origem` (`crops/` ou `shots/`) e grava o resultado em `crops/u###.png`
+    /// (próximo número livre), sem tocar no original. Devolve o caminho relativo da cópia.
+    fn salvar_print_editado(
         &self,
         id: &str,
-        markdown: &str,
-        images: &[(String, Vec<u8>)],
-    ) -> PortResult<()>;
-    fn publish_state(&self, id: &str) -> PortResult<Option<PublishState>>;
-    fn save_publish_state(&self, id: &str, state: &PublishState) -> PortResult<()>;
-    /// Acrescenta uma linha {t, texto} a feedback.jsonl (o adapter carimba a hora).
-    fn append_feedback(&self, id: &str, text: &str) -> PortResult<()>;
+        origem: &str,
+        edicao: &EdicaoPrint,
+    ) -> PortResult<String>;
+    /// Todos os `crops/*.png` e `shots/*.png` da sessão, em ordem.
+    fn prints(&self, id: &str) -> PortResult<Vec<String>>;
+    /// `pop.json`: cópia do result.json de uma execução bem-sucedida.
+    fn pop(&self, id: &str) -> PortResult<Option<PopResult>>;
+    /// `pop.md`: o texto do POP escrito pela skill.
+    fn pop_md(&self, id: &str) -> PortResult<Option<String>>;
+    /// Acrescenta uma linha {t, perguntas, respostas} a conversa.jsonl (o adapter carimba a hora).
+    fn append_conversa(&self, id: &str, p: &Perguntas, r: &Respostas) -> PortResult<()>;
+    /// Acrescenta uma linha {t, texto} a ajustes.jsonl (o adapter carimba a hora).
+    fn append_ajuste(&self, id: &str, texto: &str) -> PortResult<()>;
     fn perguntas(&self, id: &str) -> PortResult<Option<Perguntas>>;
     fn save_respostas(&self, id: &str, respostas: &Respostas) -> PortResult<()>;
     /// Apaga perguntas.json e respostas.json.
     fn clear_perguntas(&self, id: &str) -> PortResult<()>;
+    /// Apaga tudo o que a IA produziu (pop.md, perguntas, respostas, conversa, ajustes,
+    /// result.json, pop.json); `estado.json` fica.
+    fn clear_ia(&self, id: &str) -> PortResult<()>;
     /// Apaga a pasta da sessão. Pasta inexistente conta como ok.
     fn delete(&self, id: &str) -> PortResult<()>;
     /// Contrato que o adapter de disco (plano 03) deve reproduzir:
     /// `ended` = events.jsonl contém um evento `session_end`; `has_candidates` = candidates.json existe;
-    /// `publish` = conteúdo de publish.json; `error` = mensagem gravada por `set_error`
+    /// `pop` = conteúdo de pop.json; `error` = mensagem gravada por `set_error`
     /// (persistida na pasta da sessão, ex.: `error.txt`) e limpa com `set_error(None)`; `perguntas_pendentes` = perguntas.json existe e respostas.json não.
     fn facts(&self, id: &str) -> PortResult<SessionFacts>;
     fn set_error(&self, id: &str, message: Option<&str>) -> PortResult<()>;
-}
-
-pub trait Transcriber {
-    /// Segmentos com tempos relativos ao início do áudio.
-    fn transcribe(&self, audio: &Path, prompt: &str) -> PortResult<Vec<Segment>>;
 }
 
 pub trait Imaging {
     fn render_crops(&self, dir: &Path, specs: &[CropSpec]) -> PortResult<()>;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum AgentMode {
-    Gerar,
-    Melhoria,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Validacao {
-    pub tipo: String,
-    pub detalhe: String,
-}
-
-/// Conteúdo de result.json escrito pela skill.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct AgentResult {
-    pub url: String,
-    pub revision: u64,
-    pub rodadas: u32,
-    #[serde(default)]
-    pub validacao: Vec<Validacao>,
-}
-
-/// O que uma execução do agente devolve: o manual publicado ou dúvidas para o operador.
+/// O que uma execução do agente devolve: o resultado da skill ou dúvidas para a pessoa.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "tipo", rename_all = "lowercase")]
 pub enum AgentOutcome {
-    Pronto(AgentResult),
+    Pronto(PopResult),
     Perguntas(Perguntas),
 }
 
-impl AgentOutcome {
-    pub fn url(&self) -> Option<&str> {
-        match self {
-            Self::Pronto(r) => Some(&r.url),
-            Self::Perguntas(_) => None,
-        }
-    }
-}
+/// O Cancelar da UI interrompeu o agente. Não é falha da sessão: nada é gravado como erro.
+#[derive(Debug, thiserror::Error)]
+#[error("Geração cancelada.")]
+pub struct Cancelada;
 
-pub trait ManualAgent {
+/// A área marcada num print não cabe nele (tamanho zero, fora da imagem ou recorte vazio).
+#[derive(Debug, thiserror::Error)]
+#[error("A área marcada está fora do print.")]
+pub struct AreaForaDoPrint;
+
+/// O print de origem de uma edição não abriu (apagado da pasta ou arquivo estragado).
+#[derive(Debug, thiserror::Error)]
+#[error("Não consegui abrir esse print.")]
+pub struct PrintIlegivel;
+
+pub trait PopAgent {
     fn run(
         &self,
         dir: &Path,
-        mode: AgentMode,
+        acao: PopAcao,
         progress: &mut dyn FnMut(&str),
     ) -> PortResult<AgentOutcome>;
-    /// Continua depois que o operador respondeu (`respostas.json` já gravado).
+    /// Continua depois que a pessoa respondeu (`respostas.json` já gravado).
     fn continuar(&self, dir: &Path, progress: &mut dyn FnMut(&str)) -> PortResult<AgentOutcome>;
-}
-
-#[derive(Debug, Clone, PartialEq)]
-pub struct DocInfo {
-    pub id: String,
-    pub url: String,
-    pub revision: u64,
-    pub text: String,
-}
-
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct Collection {
-    pub id: String,
-    pub name: String,
-}
-
-/// Nó da árvore de documentos de uma coleção (`collections.documents`).
-#[derive(Debug, Clone, PartialEq, Serialize)]
-pub struct DocNode {
-    pub id: String,
-    pub title: String,
-    pub children: Vec<DocNode>,
-}
-
-pub trait Wiki {
-    fn collections(&self) -> PortResult<Vec<Collection>>;
-    /// Árvore inteira de documentos da coleção.
-    fn documents(&self, collection_id: &str) -> PortResult<Vec<DocNode>>;
-    fn upload_image(&self, doc_id: Option<&str>, name: &str, bytes: &[u8]) -> PortResult<String>;
-    fn create_draft(
-        &self,
-        collection_id: &str,
-        parent: Option<&str>,
-        title: &str,
-        icon: &str,
-        text: &str,
-    ) -> PortResult<DocInfo>;
-    fn update(&self, id: &str, title: &str, icon: &str, text: &str) -> PortResult<DocInfo>;
-    fn info(&self, id: &str) -> PortResult<DocInfo>;
-    fn publish(&self, id: &str) -> PortResult<DocInfo>;
-    fn download_attachment(&self, attachment_id: &str) -> PortResult<Vec<u8>>;
-    /// Manda o documento para a lixeira do Outline. Documento inexistente conta como ok.
-    fn delete(&self, id: &str) -> PortResult<()>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StopInfo {
     pub duration_ms: u64,
-    pub audio_offset_ms: Option<i64>,
 }
 
 pub trait RecordingHandle: Send {

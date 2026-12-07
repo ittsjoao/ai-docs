@@ -1,42 +1,79 @@
-//! Adapter `ManualAgent`: roda o Claude Code headless (`claude -p`) na pasta da sessão (spec §7.2).
+//! Adapter `PopAgent`: roda o Claude Code headless (`claude -p`) na pasta da sessão (spec §7.2).
+mod pops_wiki;
 mod skill;
+mod skill_files;
 
+pub use pops_wiki::{args_lista_pops, codigo_e_nome, LeituraPops};
 pub use skill::CustomSkill;
+pub use skill_files::{install_skill_dir, SKILL_FILES, SKILL_MD};
 
 use std::ffi::OsStr;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{channel, RecvTimeoutError};
+use std::sync::mpsc::{channel, Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use anyhow::{bail, Context, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use screenmanual_core::domain::Perguntas;
-use screenmanual_core::ports::{AgentMode, AgentOutcome, ManualAgent, PortResult};
+use screenmanual_core::domain::{PopAcao, PopFase, PopResult, PopWiki};
+pub use screenmanual_core::ports::Cancelada;
+use screenmanual_core::ports::{AgentOutcome, PopAgent, PortResult};
 use serde_json::Value;
 
-/// Skill embutida; `install_skill` grava ela ou a cópia do operador (`CustomSkill`) em ~/.claude/skills/gerar-manual/.
-pub const SKILL: &str = include_str!("../../../skill/gerar-manual/SKILL.md");
-
 /// Ferramentas liberadas (spec §7.2). `Write(...)` não libera escrita: a regra de arquivo é
-/// `Edit` (validação de 2026-10-04).
-const ALLOWED_TOOLS: [&str; 13] = [
+/// `Edit` (validação de 2026-10-04). Na wiki só leitura, criar e atualizar: nada é apagado.
+const ALLOWED_TOOLS: [&str; 29] = [
     "Read(./**)",
+    "Read(~/.claude/skills/criar-pop/**)",
     "Glob",
-    "Edit(./steps.json)",
-    "Edit(./result.json)",
+    "Edit(./pop.md)",
+    "Edit(./estado.json)",
     "Edit(./perguntas.json)",
-    "PowerShell(screenmanual-cli render:*)",
-    "PowerShell(screenmanual-cli publish:*)",
-    "PowerShell(screenmanual-cli fetch:*)",
-    "PowerShell(screenmanual-cli redact:*)",
-    "Bash(screenmanual-cli render:*)",
-    "Bash(screenmanual-cli publish:*)",
-    "Bash(screenmanual-cli fetch:*)",
-    "Bash(screenmanual-cli redact:*)",
+    "Edit(./result.json)",
+    "Edit(./enviado.md)",
+    "Edit(./original.md)",
+    "Edit(./pops.json)",
+    "Edit(./resposta.json)",
+    "Edit(./comparar-wiki.md)",
+    "Edit(./comparar-skill.md)",
+    "Edit(./material/**)",
+    "mcp__Wiki_Auster__list_collections",
+    "mcp__Wiki_Auster__list_collection_documents",
+    "mcp__Wiki_Auster__list_documents",
+    "mcp__Wiki_Auster__fetch",
+    "mcp__Wiki_Auster__create_document",
+    "mcp__Wiki_Auster__update_document",
+    "mcp__Wiki_Auster__create_attachment",
+    "PowerShell(pops-cli py:*)",
+    "PowerShell(pops-cli baixar:*)",
+    "PowerShell(pops-cli tamanho:*)",
+    "PowerShell(pops-cli tarjar:*)",
+    "Bash(pops-cli py:*)",
+    "Bash(pops-cli baixar:*)",
+    "Bash(pops-cli tamanho:*)",
+    "Bash(pops-cli tarjar:*)",
 ];
+
+/// Só o MCP da wiki (validação de 2026-12-04); gravado em `logs/mcp.json` a cada execução.
+pub const MCP_CONFIG: &str =
+    r#"{"mcpServers":{"Wiki_Auster":{"type":"http","url":"https://wiki.auster.local/mcp"}}}"#;
+
+// Frases para o funcionário: sem nome de arquivo, programa, caminho nem código de saída.
+const LOGIN: &str = "Sua sessão do Claude expirou. Clique em Fazer login.";
+const NAO_TERMINOU: &str = "A IA não terminou o POP. Tente de novo.";
+const NAO_ABRIU: &str = "Não consegui abrir o Claude. Refaça a configuração inicial.";
+const DEMOROU: &str = "A IA demorou demais. Tente de novo.";
+const PERGUNTAS_DEMAIS: &str = "A IA fez perguntas demais. Tente refazer o POP.";
+pub const NAO_LISTOU: &str = "Não consegui buscar os POPs da wiki agora.";
+
+/// Limite da busca da lista de POPs (validação de 2026-12-07: ~20 s com 9 collections).
+const LIMITE_LISTA: Duration = Duration::from_secs(3 * 60);
+
+/// Rodadas de perguntas numa mesma execução; passou disso, a IA está andando em círculos.
+const MAX_RODADAS: u32 = 10;
 
 /// O Claude Code não está logado; a UI oferece "Fazer login" (spec §7.2).
 #[derive(Debug)]
@@ -44,22 +81,135 @@ pub struct LoginRequired;
 
 impl std::fmt::Display for LoginRequired {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("o Claude Code não está logado: abra um terminal, rode `claude` e faça login")
+        f.write_str(LOGIN)
     }
 }
 
 impl std::error::Error for LoginRequired {}
 
-/// Grava `content` como a skill quando falta ou mudou (spec §8). Devolve `true` se gravou.
-pub fn install_skill(home: &Path, content: &str) -> Result<bool> {
-    let dir = home.join(".claude").join("skills").join("gerar-manual");
-    let path = dir.join("SKILL.md");
-    if std::fs::read_to_string(&path).ok().as_deref() == Some(content) {
-        return Ok(false);
+/// A skill terminou com `fase: "erro-ambiente"` (wiki fora do ar, VPN, Python ausente...);
+/// a mensagem já é para a pessoa.
+#[derive(Debug)]
+pub struct AmbienteFaltando(pub String);
+
+impl std::fmt::Display for AmbienteFaltando {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
     }
-    std::fs::create_dir_all(&dir)?;
-    std::fs::write(&path, content)?;
-    Ok(true)
+}
+
+impl std::error::Error for AmbienteFaltando {}
+
+/// Falhas com frase própria em `simplificar`; o `Display` é o detalhe que vai para o log.
+#[derive(Debug)]
+enum Falha {
+    NaoAbriu,
+    Demorou(u64),
+    /// Já é frase para a pessoa (mensagem de erro da skill, perguntas demais).
+    Aviso(String),
+}
+
+impl std::fmt::Display for Falha {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::NaoAbriu => f.write_str("o Claude Code não abriu"),
+            Self::Demorou(s) => write!(f, "passou do tempo limite ({s} s); geração interrompida"),
+            Self::Aviso(m) => f.write_str(m),
+        }
+    }
+}
+
+impl std::error::Error for Falha {}
+
+/// O único lugar que decide o que o funcionário lê de uma falha da IA: sobe uma frase simples
+/// (com o tipo que a UI usa para "Fazer login" ou para reabrir a configuração inicial) e o
+/// detalhe técnico vai para `logs/erros.log`.
+fn simplificar(dir: &Path, e: anyhow::Error) -> anyhow::Error {
+    if e.downcast_ref::<Cancelada>().is_some() {
+        return Cancelada.into();
+    }
+    registrar(dir, &e);
+    if e.downcast_ref::<LoginRequired>().is_some() {
+        return LoginRequired.into();
+    }
+    if let Some(AmbienteFaltando(m)) = e.downcast_ref() {
+        return AmbienteFaltando(m.clone()).into();
+    }
+    match e.downcast_ref::<Falha>() {
+        Some(Falha::NaoAbriu) => AmbienteFaltando(NAO_ABRIU.into()).into(),
+        Some(Falha::Demorou(_)) => anyhow!(DEMOROU),
+        Some(Falha::Aviso(m)) => anyhow!(m.clone()),
+        None => anyhow!(NAO_TERMINOU),
+    }
+}
+
+/// Acrescenta a cadeia inteira do erro a `logs/erros.log` (se a pasta já existe: um cancelar
+/// antes de começar não cria nada) e ao stderr.
+fn registrar(dir: &Path, e: &anyhow::Error) {
+    eprintln!("falha da IA em {}: {e:#}", dir.display());
+    let logs = dir.join("logs");
+    if logs.is_dir() {
+        if let Ok(mut f) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(logs.join("erros.log"))
+        {
+            let _ = writeln!(f, "{} {e:#}", stamp());
+        }
+    }
+}
+
+/// Saída de um comando curto (conferências e instalações da configuração inicial).
+#[derive(Debug, Clone)]
+pub struct Saida {
+    pub stdout: String,
+    pub stderr: String,
+    pub code: i32,
+}
+
+fn ler_tudo<R: Read + Send + 'static>(r: Option<R>) -> Receiver<Vec<u8>> {
+    let (tx, rx) = channel();
+    std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut r) = r {
+            let _ = r.read_to_end(&mut buf);
+        }
+        let _ = tx.send(buf);
+    });
+    rx
+}
+
+/// Roda sem janela, com stdout e stderr separados. Passado o `limite`, mata a árvore do processo
+/// (`taskkill /T /F`) e devolve erro: um `claude mcp get` sem VPN ou um instalador travado não
+/// seguram o app.
+pub fn saida_com_limite(cmd: &mut Command, limite: Duration) -> Result<Saida> {
+    let mut child = no_window(
+        cmd.stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped()),
+    )
+    .spawn()?;
+    let (out, err) = (ler_tudo(child.stdout.take()), ler_tudo(child.stderr.take()));
+    let fim = Instant::now() + limite;
+    let status = loop {
+        if let Some(s) = child.try_wait()? {
+            break s;
+        }
+        if Instant::now() >= fim {
+            kill_tree(&mut child);
+            bail!("demorou demais ({} s) e foi interrompido", limite.as_secs());
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    // neto segurando o pipe não trava: passado o GRACE, fica o que veio
+    let texto = |rx: Receiver<Vec<u8>>| {
+        String::from_utf8_lossy(&rx.recv_timeout(GRACE).unwrap_or_default()).into_owned()
+    };
+    Ok(Saida {
+        stdout: texto(out),
+        stderr: texto(err),
+        code: status.code().unwrap_or(-1),
+    })
 }
 
 /// `claude.exe` ou `claude.cmd` (npm) no PATH; senão o instalador nativo (`~/.local/bin`).
@@ -72,8 +222,11 @@ pub fn find_claude(path_var: &OsStr, home: &Path) -> Option<PathBuf> {
 
 /// `claude --version`; falha = Claude Code ausente (spec §7.2).
 pub fn check_claude(claude: &Path) -> Result<String> {
-    match no_window(Command::new(claude).arg("--version")).output() {
-        Ok(o) if o.status.success() => Ok(String::from_utf8_lossy(&o.stdout).trim().to_string()),
+    match saida_com_limite(
+        Command::new(claude).arg("--version"),
+        Duration::from_secs(20),
+    ) {
+        Ok(o) if o.code == 0 => Ok(o.stdout.trim().to_string()),
         _ => bail!(
             "Claude Code não instalado ou não encontrado ({}); instale e faça login com `claude`",
             claude.display()
@@ -81,25 +234,20 @@ pub fn check_claude(claude: &Path) -> Result<String> {
     }
 }
 
-pub fn prompt_of(mode: AgentMode) -> &'static str {
-    match mode {
-        AgentMode::Gerar => "/gerar-manual gerar",
-        AgentMode::Melhoria => "/gerar-manual melhoria",
-    }
-}
-
-fn modo_nome(mode: AgentMode) -> &'static str {
-    match mode {
-        AgentMode::Gerar => "gerar",
-        AgentMode::Melhoria => "melhoria",
-    }
+pub fn prompt_of(acao: PopAcao) -> String {
+    format!("/criar-pop app {}", acao.as_str())
 }
 
 fn prompt_continuar(modo: &str) -> String {
-    format!("As respostas do operador estão em respostas.json. Continue o modo {modo} do /gerar-manual de onde parou: aplique as respostas e siga a partir da escrita do steps.json.")
+    format!("As respostas do funcionário estão em respostas.json e o histórico em conversa.jsonl. Continue o /criar-pop app {modo} de onde parou, sem repetir perguntas já respondidas.")
 }
 
-pub fn claude_args(prompt: &str, resume: Option<&str>, model: &str) -> Vec<String> {
+pub fn claude_args(
+    prompt: &str,
+    resume: Option<&str>,
+    model: &str,
+    mcp_config: &Path,
+) -> Vec<String> {
     let mut a: Vec<String> = vec!["-p".into(), prompt.into()];
     if let Some(s) = resume {
         a.extend(["--resume".to_string(), s.to_string()]);
@@ -110,11 +258,13 @@ pub fn claude_args(prompt: &str, resume: Option<&str>, model: &str) -> Vec<Strin
             "stream-json",
             "--verbose",
             "--max-turns",
-            "100",
+            "150",
             "--strict-mcp-config",
+            "--mcp-config",
         ]
         .map(String::from),
     );
+    a.push(mcp_config.to_string_lossy().into_owned());
     if !model.is_empty() {
         a.extend(["--model".to_string(), model.to_string()]);
     }
@@ -167,51 +317,45 @@ pub fn parse_line(line: &str) -> Vec<StreamEvent> {
     out
 }
 
+/// Fallback do progresso: o funcionário nunca vê nome de arquivo nem comando.
+const PREPARANDO: &str = "preparando o POP";
+
 fn describe(tool: &str, input: &Value) -> Option<String> {
     let file = input["file_path"]
         .as_str()
         .map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p));
-    match tool {
-        "Read" => file.map(|f| {
-            if f.ends_with(".png") {
-                "lendo as imagens da gravação".to_string()
-            } else {
-                format!("lendo {f}")
-            }
-        }),
-        "Write" | "Edit" => file.map(|f| match f {
-            "steps.json" => "escrevendo o manual".to_string(),
-            "result.json" => "registrando o resultado".to_string(),
-            "perguntas.json" => "preparando perguntas para você".to_string(),
-            _ => format!("editando {f}"),
-        }),
+    let texto = match tool {
+        "Read" => match file? {
+            f if f.ends_with(".png") => "lendo as imagens da gravação",
+            "registro.md" | "candidates.json" => "lendo o registro da gravação",
+            "respostas.json" | "conversa.jsonl" => "lendo as suas respostas",
+            "ajustes.jsonl" => "lendo o ajuste pedido",
+            _ => PREPARANDO,
+        },
+        "Write" | "Edit" => match file? {
+            "pop.md" => "escrevendo o POP",
+            "result.json" => "registrando o resultado",
+            "perguntas.json" => "preparando perguntas para você",
+            _ => PREPARANDO,
+        },
         "Bash" | "PowerShell" => {
-            let cmd = input["command"].as_str()?.trim();
-            let mut words = cmd.split_whitespace();
-            if words.next() != Some("screenmanual-cli") {
-                return Some(describe_command(cmd));
+            let mut words = input["command"].as_str()?.split_whitespace();
+            match (words.next(), words.next()) {
+                (Some("pops-cli"), Some("py")) => "montando o documento do POP",
+                (Some("pops-cli"), Some("baixar")) => "baixando um arquivo",
+                _ => PREPARANDO,
             }
-            Some(match words.next() {
-                Some("render") => "montando o manual".to_string(),
-                Some("publish") => "publicando o rascunho no Outline".to_string(),
-                Some("fetch") => "conferindo o que foi publicado".to_string(),
-                Some("redact") => "tarjando um dado sensível".to_string(),
-                _ => describe_command(cmd),
-            })
         }
-        _ => None,
-    }
-}
-
-/// `comando: ...` com só a primeira linha, em até 80 caracteres (`…` quando cortou).
-fn describe_command(cmd: &str) -> String {
-    let mut lines = cmd.lines();
-    let first = lines.next().unwrap_or("");
-    let mut short: String = first.chars().take(80).collect();
-    if short.len() < first.len() || lines.next().is_some() {
-        short.push('…');
-    }
-    format!("comando: {short}")
+        // `mcp__<servidor>__<ferramenta>`: só a wiki está configurada
+        t if t.starts_with("mcp__") => match t.rsplit("__").next() {
+            Some("create_document" | "update_document" | "create_attachment") => {
+                "publicando na wiki"
+            }
+            _ => "consultando a wiki",
+        },
+        _ => return None,
+    };
+    Some(texto.to_string())
 }
 
 const OMITTED_IMAGE: &str = r#"{"type":"user","omitido":"imagem"}"#;
@@ -244,14 +388,16 @@ fn is_login_error(text: &str) -> bool {
 /// herdaram o stdout/stderr podem segurar os pipes, então passado isso paramos de esperar o EOF.
 const GRACE: Duration = Duration::from_secs(2);
 
-/// Adapter da porta `ManualAgent` (spec §7.2).
+/// Adapter da porta `PopAgent` (spec §7.2).
 pub struct ClaudeAgent {
     /// `claude.exe`/`claude.cmd` (veja `find_claude`).
     pub claude: PathBuf,
-    /// Pasta do `screenmanual-cli.exe`; vai na frente do PATH do Claude.
+    /// Pasta do `pops-cli.exe`; vai na frente do PATH do Claude.
     pub cli_dir: PathBuf,
-    pub outline_url: String,
-    pub outline_token: String,
+    /// Python que o `pops-cli py` usa (`POPS_PYTHON`).
+    pub python: PathBuf,
+    /// Pasta da skill instalada (`POPS_SKILL_DIR`).
+    pub skill_dir: PathBuf,
     /// `--model`; vazio = padrão da conta.
     pub model: String,
     pub timeout: Duration,
@@ -261,21 +407,21 @@ pub struct ClaudeAgent {
 }
 
 impl ClaudeAgent {
-    /// Padrões do spec: 15 min de limite, sem cancelamento pedido.
+    /// Padrões do spec: 20 min de limite, sem cancelamento pedido.
     pub fn new(
         claude: PathBuf,
         cli_dir: PathBuf,
-        outline_url: &str,
-        outline_token: &str,
+        python: PathBuf,
+        skill_dir: PathBuf,
         model: &str,
     ) -> Self {
         Self {
             claude,
             cli_dir,
-            outline_url: outline_url.to_string(),
-            outline_token: outline_token.to_string(),
+            python,
+            skill_dir,
             model: model.to_string(),
-            timeout: Duration::from_secs(15 * 60),
+            timeout: Duration::from_secs(20 * 60),
             cancel: Arc::new(AtomicBool::new(false)),
         }
     }
@@ -311,11 +457,30 @@ struct Exec {
 }
 
 impl ClaudeAgent {
-    /// Spawn + leitura do stream + timeout/cancelar. `logs/` já deve existir.
-    fn exec(&self, dir: &Path, args: Vec<String>, progress: &mut dyn FnMut(&str)) -> Result<Exec> {
-        let mut log =
-            std::fs::File::create(dir.join("logs").join(format!("claude-{}.jsonl", stamp())))
-                .context("falha ao criar o log do Claude")?;
+    /// Uma execução da skill, com log próprio em `logs/`. `logs/` já deve existir.
+    fn exec(
+        &self,
+        dir: &Path,
+        prompt: &str,
+        resume: Option<&str>,
+        progress: &mut dyn FnMut(&str),
+    ) -> Result<Exec> {
+        let args = claude_args(prompt, resume, &self.model, &gravar_mcp(dir)?);
+        let log = dir.join("logs").join(format!("claude-{}.jsonl", stamp()));
+        self.exec_com(dir, &args, &log, self.timeout, progress, &mut |_| {})
+    }
+
+    /// Spawn + leitura do stream + limite/cancelar; `linha` recebe cada linha crua do stream.
+    fn exec_com(
+        &self,
+        dir: &Path,
+        args: &[String],
+        log: &Path,
+        limite: Duration,
+        progress: &mut dyn FnMut(&str),
+        linha: &mut dyn FnMut(&str),
+    ) -> Result<Exec> {
+        let mut log = std::fs::File::create(log).context("falha ao criar o log do Claude")?;
 
         let inherited = std::env::var_os("PATH").unwrap_or_default();
         let path = std::env::join_paths(
@@ -324,17 +489,22 @@ impl ClaudeAgent {
         .context("PATH inválido")?;
         let mut child = no_window(
             Command::new(&self.claude)
-                .args(&args)
+                .args(args)
                 .current_dir(dir)
                 .env("PATH", path)
-                .env("OUTLINE_URL", &self.outline_url)
-                .env("OUTLINE_API_TOKEN", &self.outline_token)
+                .env("POPS_PYTHON", &self.python)
+                .env("POPS_SKILL_DIR", &self.skill_dir)
+                .env("PYTHONIOENCODING", "utf-8")
+                // a skill fala com a wiki só pelo MCP; um token do Outline herdado não vaza
+                .env_remove("OUTLINE_URL")
+                .env_remove("OUTLINE_API_TOKEN")
                 .stdin(Stdio::null())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped()),
         )
         .spawn()
-        .with_context(|| format!("falha ao iniciar o Claude Code ({})", self.claude.display()))?;
+        .with_context(|| format!("falha ao iniciar o Claude Code ({})", self.claude.display()))
+        .context(Falha::NaoAbriu)?;
 
         let (tx, rx) = channel::<String>();
         let stdout = child
@@ -362,7 +532,7 @@ impl ClaudeAgent {
             let _ = err_tx.send(s);
         });
 
-        let deadline = Instant::now() + self.timeout;
+        let deadline = Instant::now() + limite;
         let (mut done, mut last) = (None, String::new());
         let mut finished_at: Option<Instant> = None;
         let mut session = None;
@@ -370,6 +540,7 @@ impl ClaudeAgent {
             match rx.recv_timeout(Duration::from_millis(200)) {
                 Ok(line) => {
                     let _ = writeln!(log, "{}", log_line(&line)); // log é auxiliar: falha ao gravar não derruba a geração
+                    linha(&line);
                     for ev in parse_line(&line) {
                         match ev {
                             StreamEvent::Progress(p) if p != last => {
@@ -396,14 +567,11 @@ impl ClaudeAgent {
             }
             if self.cancel.load(Ordering::Relaxed) {
                 kill_tree(&mut child);
-                bail!("geração cancelada");
+                return Err(Cancelada.into());
             }
             if Instant::now() >= deadline {
                 kill_tree(&mut child);
-                bail!(
-                    "o Claude Code passou do tempo limite ({} s); geração interrompida",
-                    self.timeout.as_secs()
-                );
+                return Err(Falha::Demorou(limite.as_secs()).into());
             }
         }
         // sobrou processo (neto segurando o pipe, claude lento para sair): mata a árvore, que também espera
@@ -437,6 +605,53 @@ impl ClaudeAgent {
     }
 }
 
+/// Grava `logs/mcp.json` (só o MCP da wiki) e devolve o caminho.
+fn gravar_mcp(dir: &Path) -> Result<PathBuf> {
+    let mcp = dir.join("logs").join("mcp.json");
+    std::fs::write(&mcp, MCP_CONFIG).context("falha ao gravar logs/mcp.json")?;
+    Ok(mcp)
+}
+
+impl ClaudeAgent {
+    /// Os POPs que a pessoa vê na wiki (todas as collections não pessoais), pelo MCP. Roda em
+    /// `dir_trabalho` (criada se faltar), com o log em `logs/lista-pops.jsonl`. Falha sobe como
+    /// `NAO_LISTOU` (o detalhe vai para `logs/erros.log`); o Cancelar sobe como `Cancelada`.
+    pub fn listar_pops(&self, dir_trabalho: &Path) -> Result<Vec<PopWiki>> {
+        let r = std::fs::create_dir_all(dir_trabalho.join("logs"))
+            .context("falha ao criar logs/")
+            .and_then(|_| self.listar_em(&long_dir(dir_trabalho)));
+        r.map_err(|e| {
+            if e.downcast_ref::<Cancelada>().is_some() {
+                return Cancelada.into();
+            }
+            registrar(&long_dir(dir_trabalho), &e);
+            anyhow!(NAO_LISTOU)
+        })
+    }
+
+    fn listar_em(&self, dir: &Path) -> Result<Vec<PopWiki>> {
+        if self.cancel.load(Ordering::Relaxed) {
+            return Err(Cancelada.into());
+        }
+        let args = args_lista_pops(&gravar_mcp(dir)?);
+        let log = dir.join("logs").join("lista-pops.jsonl");
+        let mut leitura = LeituraPops::default();
+        let e = self.exec_com(dir, &args, &log, LIMITE_LISTA, &mut |_| {}, &mut |l| {
+            leitura.linha(l)
+        })?;
+        if e.is_error || e.text.is_none() {
+            bail!(
+                "o Claude Code parou sem listar ({} {}): {} {}",
+                e.status,
+                e.subtype,
+                e.text.unwrap_or_default(),
+                tail(&e.stderr)
+            );
+        }
+        leitura.pops()
+    }
+}
+
 const PERGUNTAS: &str = "perguntas.json";
 const RESPOSTAS: &str = "respostas.json";
 
@@ -450,11 +665,17 @@ fn stamp() -> u128 {
 /// Move perguntas.json/respostas.json para logs/ (histórico), se existirem.
 fn arquivar(dir: &Path) {
     let s = stamp();
-    for (f, prefixo) in [(PERGUNTAS, "perguntas"), (RESPOSTAS, "respostas")] {
-        let from = dir.join(f);
-        if from.is_file() {
-            let _ = std::fs::rename(&from, dir.join("logs").join(format!("{prefixo}-{s}.json")));
-        }
+    for f in [PERGUNTAS, RESPOSTAS] {
+        mover_para_logs(dir, f, s);
+    }
+}
+
+/// `perguntas.json` vira `logs/perguntas-<s>.json`; arquivo ausente não é erro.
+fn mover_para_logs(dir: &Path, arquivo: &str, s: u128) {
+    let from = dir.join(arquivo);
+    if from.is_file() {
+        let nome = arquivo.trim_end_matches(".json");
+        let _ = std::fs::rename(&from, dir.join("logs").join(format!("{nome}-{s}.json")));
     }
 }
 
@@ -467,8 +688,28 @@ fn remover_result(dir: &Path) -> Result<()> {
     }
 }
 
-/// result.json → Pronto; perguntas.json novo → Perguntas (com sessão e modo); senão, erro.
-fn concluir(dir: &Path, modo: &str, e: Exec, pode_perguntar: bool) -> Result<AgentOutcome> {
+/// Só resultado de sucesso vira `pop.json`: um erro não apaga o POP bom de uma rodada anterior.
+fn ler_resultado(dir: &Path, bytes: &[u8]) -> Result<AgentOutcome> {
+    let r: PopResult = serde_json::from_slice(bytes).context("result.json inválido")?;
+    let mensagem = || {
+        r.mensagem
+            .clone()
+            .filter(|m| !m.trim().is_empty())
+            .unwrap_or_else(|| "Não consegui concluir. Tente de novo.".into())
+    };
+    match r.fase {
+        PopFase::ErroAmbiente => Err(AmbienteFaltando(mensagem()).into()),
+        PopFase::Erro => Err(Falha::Aviso(mensagem()).into()),
+        PopFase::Rascunho | PopFase::Publicado | PopFase::EdicaoPronta | PopFase::Aplicado => {
+            std::fs::write(dir.join("pop.json"), bytes).context("falha ao gravar pop.json")?;
+            Ok(AgentOutcome::Pronto(r))
+        }
+    }
+}
+
+/// result.json → Pronto; perguntas.json novo → Perguntas (com sessão, modo e `rodada`, a
+/// contagem desta execução); senão, erro.
+fn concluir(dir: &Path, modo: &str, e: Exec, rodada: u32) -> Result<AgentOutcome> {
     if (e.is_error || e.text.is_none())
         && (is_login_error(e.text.as_deref().unwrap_or("")) || is_login_error(&e.stderr))
     {
@@ -487,9 +728,7 @@ fn concluir(dir: &Path, modo: &str, e: Exec, pode_perguntar: bool) -> Result<Age
     match std::fs::read(dir.join("result.json")) {
         Ok(b) => {
             arquivar(dir);
-            return serde_json::from_slice(&b)
-                .map(AgentOutcome::Pronto)
-                .context("result.json inválido");
+            return ler_resultado(dir, &b);
         }
         Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
             return Err(err).context("falha ao ler o result.json");
@@ -499,9 +738,9 @@ fn concluir(dir: &Path, modo: &str, e: Exec, pode_perguntar: bool) -> Result<Age
     let Ok(b) = std::fs::read(dir.join(PERGUNTAS)) else {
         bail!("a skill terminou sem gravar result.json: {text}");
     };
-    if !pode_perguntar {
+    if rodada > MAX_RODADAS {
         arquivar(dir);
-        bail!("a IA fez novas perguntas depois das respostas; gere de novo");
+        return Err(Falha::Aviso(PERGUNTAS_DEMAIS.into()).into());
     }
     let mut p: Perguntas = match serde_json::from_slice(&b) {
         Ok(p) => p,
@@ -516,49 +755,62 @@ fn concluir(dir: &Path, modo: &str, e: Exec, pode_perguntar: bool) -> Result<Age
     }
     p.session_id = e.session;
     p.modo = Some(modo.to_string());
+    p.rodada = rodada;
     std::fs::write(dir.join(PERGUNTAS), serde_json::to_vec_pretty(&p)?)
         .context("falha ao gravar perguntas.json")?;
+    // as respostas da rodada anterior já estão em conversa.jsonl; sem elas a sessão volta a
+    // esperar respostas
+    mover_para_logs(dir, RESPOSTAS, stamp());
     Ok(AgentOutcome::Perguntas(p))
 }
 
-impl ManualAgent for ClaudeAgent {
+impl PopAgent for ClaudeAgent {
     fn run(
         &self,
         dir: &Path,
-        mode: AgentMode,
+        acao: PopAcao,
         progress: &mut dyn FnMut(&str),
     ) -> PortResult<AgentOutcome> {
         let dir = long_dir(dir);
-        let dir = dir.as_path();
-        if self.cancel.load(Ordering::Relaxed) {
-            bail!("geração cancelada");
-        }
-        remover_result(dir)?;
-        std::fs::create_dir_all(dir.join("logs")).context("falha ao criar logs/")?;
-        arquivar(dir); // perguntas de uma rodada anterior não valem para esta
-        let e = self.exec(
-            dir,
-            claude_args(prompt_of(mode), None, &self.model),
-            progress,
-        )?;
-        concluir(dir, modo_nome(mode), e, true)
+        self.rodar(&dir, acao, progress)
+            .map_err(|e| simplificar(&dir, e))
     }
 
     fn continuar(&self, dir: &Path, progress: &mut dyn FnMut(&str)) -> PortResult<AgentOutcome> {
         let dir = long_dir(dir);
-        let dir = dir.as_path();
+        self.continuar_em(&dir, progress)
+            .map_err(|e| simplificar(&dir, e))
+    }
+}
+
+impl ClaudeAgent {
+    fn rodar(
+        &self,
+        dir: &Path,
+        acao: PopAcao,
+        progress: &mut dyn FnMut(&str),
+    ) -> Result<AgentOutcome> {
         if self.cancel.load(Ordering::Relaxed) {
-            bail!("geração cancelada");
+            return Err(Cancelada.into());
         }
+        remover_result(dir)?;
+        std::fs::create_dir_all(dir.join("logs")).context("falha ao criar logs/")?;
+        arquivar(dir); // perguntas de uma rodada anterior não valem para esta
+        let e = self.exec(dir, &prompt_of(acao), None, progress)?;
+        concluir(dir, acao.as_str(), e, 1)
+    }
+
+    fn continuar_em(&self, dir: &Path, progress: &mut dyn FnMut(&str)) -> Result<AgentOutcome> {
         let bytes = std::fs::read(dir.join(PERGUNTAS)).context("não há perguntas pendentes")?;
         let p: Perguntas = serde_json::from_slice(&bytes).context("perguntas.json inválido")?;
-        let modo = p.modo.clone().unwrap_or_else(|| "gerar".into());
-        let mode = if modo == "melhoria" {
-            AgentMode::Melhoria
-        } else {
-            AgentMode::Gerar
-        };
+        let modo = p.modo.clone().unwrap_or_else(|| "criar".into());
+        let acao = PopAcao::from_str(&modo).unwrap_or(PopAcao::Criar);
+        // perguntas.json de antes da contagem conta como a 1ª rodada
+        let rodada = p.rodada.max(1) + 1;
         let r = (|| {
+            if self.cancel.load(Ordering::Relaxed) {
+                return Err(Cancelada.into());
+            }
             remover_result(dir)?;
             std::fs::create_dir_all(dir.join("logs")).context("falha ao criar logs/")?;
             // as perguntas já foram lidas; um perguntas.json depois disto é pergunta nova
@@ -568,11 +820,7 @@ impl ManualAgent for ClaudeAgent {
             )
             .context("falha ao arquivar perguntas.json")?;
             if let Some(sid) = p.session_id.as_deref() {
-                let e = self.exec(
-                    dir,
-                    claude_args(&prompt_continuar(&modo), Some(sid), &self.model),
-                    progress,
-                )?;
+                let e = self.exec(dir, &prompt_continuar(&modo), Some(sid), progress)?;
                 // `--resume` recusado: erro no result ou saída sem result (só stderr)
                 let falhou_resume = (e.is_error || e.text.is_none())
                     && !dir.join("result.json").exists()
@@ -580,20 +828,23 @@ impl ManualAgent for ClaudeAgent {
                     && !is_login_error(e.text.as_deref().unwrap_or(""))
                     && !is_login_error(&e.stderr);
                 if !falhou_resume {
-                    return concluir(dir, &modo, e, false);
+                    return concluir(dir, &modo, e, rodada);
                 }
             }
             // sem sessão ou resume recusado: do zero, no mesmo modo; a skill lê respostas.json
-            let e = self.exec(
-                dir,
-                claude_args(prompt_of(mode), None, &self.model),
-                progress,
-            )?;
-            concluir(dir, &modo, e, false)
+            let e = self.exec(dir, &prompt_of(acao), None, progress)?;
+            concluir(dir, &modo, e, rodada)
         })();
-        // falhou com as respostas ainda lá: as perguntas voltam e "Tentar de novo" responde de novo
-        if r.is_err() && !dir.join(PERGUNTAS).exists() && dir.join(RESPOSTAS).exists() {
-            let _ = std::fs::write(dir.join(PERGUNTAS), &bytes);
+        if let Err(err) = &r {
+            // falhou com as respostas ainda lá: as perguntas voltam e "Tentar de novo" responde de novo
+            if !dir.join(PERGUNTAS).exists() && dir.join(RESPOSTAS).exists() {
+                let _ = std::fs::write(dir.join(PERGUNTAS), &bytes);
+            }
+            // cancelado: a sessão volta a esperar respostas (as dadas ficam no histórico)
+            if err.downcast_ref::<Cancelada>().is_some() {
+                let _ = std::fs::create_dir_all(dir.join("logs"));
+                mover_para_logs(dir, RESPOSTAS, stamp());
+            }
         }
         r
     }
@@ -605,7 +856,7 @@ fn taskkill_path() -> PathBuf {
     PathBuf::from(root).join("System32").join("taskkill.exe")
 }
 
-/// Mata o claude e os filhos (shell, screenmanual-cli); `Child::kill` sozinho deixaria netos vivos.
+/// Mata o claude e os filhos (shell, pops-cli); `Child::kill` sozinho deixaria netos vivos.
 fn kill_tree(child: &mut Child) {
     #[cfg(windows)]
     let _ = no_window(
@@ -650,49 +901,83 @@ mod tests {
         dir
     }
 
+    fn args_de(prompt: &str, model: &str) -> Vec<String> {
+        claude_args(prompt, None, model, Path::new(r"C:\s\logs\mcp.json"))
+    }
+
     #[test]
-    fn args_follow_the_spec() {
-        let a = claude_args(prompt_of(AgentMode::Gerar), None, "sonnet");
+    fn args_carregam_so_o_mcp_da_wiki() {
+        let a = args_de(&prompt_of(PopAcao::Criar), "sonnet");
         assert!(!a.contains(&"--resume".to_string()));
         assert_eq!(
-            &a[..10],
+            &a[..11],
             [
                 "-p",
-                "/gerar-manual gerar",
+                "/criar-pop app criar",
                 "--output-format",
                 "stream-json",
                 "--verbose",
                 "--max-turns",
-                "100",
+                "150",
                 "--strict-mcp-config",
-                "--model",
-                "sonnet"
+                "--mcp-config",
+                r"C:\s\logs\mcp.json",
+                "--model"
             ]
         );
+        assert_eq!(a[11], "sonnet");
+        assert!(!a.iter().any(|x| x.contains("screenmanual-cli")));
         let allowed = a.iter().position(|x| x == "--allowedTools").unwrap();
         assert_eq!(
-            &a[allowed + 1..allowed + 5],
-            [
-                "Read(./**)",
-                "Glob",
-                "Edit(./steps.json)",
-                "Edit(./result.json)"
-            ]
+            &a[allowed + 1..allowed + 4],
+            ["Read(./**)", "Read(~/.claude/skills/criar-pop/**)", "Glob"]
         );
         assert_eq!(
             &a[a.len() - 3..],
             ["--disallowedTools", "WebFetch", "WebSearch"]
         );
-        assert_eq!(a.len(), 10 + 1 + 13 + 3);
+        assert_eq!(a.len(), 12 + 1 + ALLOWED_TOOLS.len() + 3);
 
-        let m = claude_args(prompt_of(AgentMode::Melhoria), None, "");
-        assert_eq!(m[1], "/gerar-manual melhoria");
+        let m = args_de(&prompt_of(PopAcao::Ajustar), "");
+        assert_eq!(m[1], "/criar-pop app ajustar");
         assert!(!m.contains(&"--model".to_string()));
     }
 
     #[test]
+    fn ferramentas_nao_incluem_apagar_na_wiki() {
+        assert!(ALLOWED_TOOLS.iter().all(|t| !t.contains("delete")));
+        assert!(ALLOWED_TOOLS
+            .iter()
+            .filter(|t| t.starts_with("mcp__"))
+            .all(|t| t.starts_with("mcp__Wiki_Auster__")));
+    }
+
+    #[test]
+    fn tamanho_de_anexo_esta_liberado() {
+        for t in ["PowerShell(pops-cli tamanho:*)", "Bash(pops-cli tamanho:*)"] {
+            assert!(ALLOWED_TOOLS.contains(&t), "{t}");
+        }
+    }
+
+    #[test]
+    fn tarja_de_print_esta_liberada() {
+        for t in ["PowerShell(pops-cli tarjar:*)", "Bash(pops-cli tarjar:*)"] {
+            assert!(ALLOWED_TOOLS.contains(&t), "{t}");
+        }
+    }
+
+    #[test]
+    fn prompt_de_cada_acao() {
+        assert_eq!(prompt_of(PopAcao::Aplicar), "/criar-pop app aplicar");
+        assert_eq!(prompt_of(PopAcao::Criar), "/criar-pop app criar");
+        let c = prompt_continuar("editar");
+        assert!(c.contains("respostas.json") && c.contains("conversa.jsonl"));
+        assert!(c.contains("/criar-pop app editar"));
+    }
+
+    #[test]
     fn resume_entra_logo_depois_do_prompt() {
-        let a = claude_args("continue", Some("sess-1"), "");
+        let a = claude_args("continue", Some("sess-1"), "", Path::new("m.json"));
         assert_eq!(&a[..4], ["-p", "continue", "--resume", "sess-1"]);
     }
 
@@ -720,11 +1005,19 @@ mod tests {
         );
         assert_eq!(
             parse_line(&tool("Read", r#"{"file_path":"C:\\s\\candidates.json"}"#)),
-            p("lendo candidates.json")
+            p("lendo o registro da gravação")
         );
         assert_eq!(
-            parse_line(&tool("Write", r#"{"file_path":"C:/s/steps.json"}"#)),
-            p("escrevendo o manual")
+            parse_line(&tool("Read", r#"{"file_path":"C:\\s\\registro.md"}"#)),
+            p("lendo o registro da gravação")
+        );
+        assert_eq!(
+            parse_line(&tool("Read", r#"{"file_path":"C:\\s\\conversa.jsonl"}"#)),
+            p("lendo as suas respostas")
+        );
+        assert_eq!(
+            parse_line(&tool("Write", r#"{"file_path":"C:/s/pop.md"}"#)),
+            p("escrevendo o POP")
         );
         assert_eq!(
             parse_line(&tool("Edit", r#"{"file_path":"result.json"}"#)),
@@ -733,40 +1026,41 @@ mod tests {
         assert_eq!(
             parse_line(&tool(
                 "PowerShell",
-                r#"{"command":"screenmanual-cli redact crops/c005.png 1,2,3,4"}"#
+                r#"{"command":"pops-cli baixar https://x/a.png material/a.png"}"#
             )),
-            p("tarjando um dado sensível")
+            p("baixando um arquivo")
         );
         assert_eq!(
-            parse_line(&tool("Bash", r#"{"command":"screenmanual-cli publish"}"#)),
-            p("publicando o rascunho no Outline")
+            parse_line(&tool("Bash", r#"{"command":"pops-cli py pop_md pop.md"}"#)),
+            p("montando o documento do POP")
         );
         assert_eq!(
-            parse_line(&tool("Bash", r#"{"command":"screenmanual-cli render"}"#)),
-            p("montando o manual")
+            parse_line(&tool(
+                "mcp__Wiki_Auster__create_document",
+                r#"{"title":"x"}"#
+            )),
+            p("publicando na wiki")
         );
         assert_eq!(
-            parse_line(&tool("Bash", r#"{"command":"screenmanual-cli fetch"}"#)),
-            p("conferindo o que foi publicado")
+            parse_line(&tool("mcp__Wiki_Auster__fetch", r#"{"id":"x"}"#)),
+            p("consultando a wiki")
         );
-        assert_eq!(
-            parse_line(&tool("Bash", r#"{"command":"dir"}"#)),
-            p("comando: dir")
-        );
-        assert_eq!(
-            parse_line(&tool("Bash", r#"{"command":"echo a\necho b"}"#)),
-            p("comando: echo a…")
-        );
-        let long = "x".repeat(100);
-        assert_eq!(
-            parse_line(&tool("Bash", &format!(r#"{{"command":"{long}"}}"#))),
-            p(&format!("comando: {}…", "x".repeat(80)))
-        );
-        let acentos = "é".repeat(90);
-        assert_eq!(
-            parse_line(&tool("Bash", &format!(r#"{{"command":"{acentos}"}}"#))),
-            p(&format!("comando: {}…", "é".repeat(80)))
-        );
+        // arquivo ou comando sem frase própria: nunca aparece o nome para o funcionário
+        for (nome, input) in [
+            ("Bash", r#"{"command":"dir"}"#),
+            ("PowerShell", r#"{"command":"pops-cli tamanho anexo.pdf"}"#),
+            (
+                "Read",
+                r#"{"file_path":"C:\\skills\\criar-pop\\referencias\\padrao-pop.md"}"#,
+            ),
+            ("Edit", r#"{"file_path":"C:\\s\\estado.json"}"#),
+        ] {
+            assert_eq!(
+                parse_line(&tool(nome, input)),
+                p("preparando o POP"),
+                "{input}"
+            );
+        }
         assert!(parse_line(&tool("Glob", r#"{"pattern":"crops/*"}"#)).is_empty());
         assert!(parse_line(
             r#"{"type":"assistant","message":{"content":[{"type":"text","text":"oi"}]}}"#
@@ -827,27 +1121,6 @@ mod tests {
             find_claude(&std::env::join_paths([&a]).unwrap(), &home),
             Some(native.join("claude.exe"))
         );
-    }
-
-    #[test]
-    fn skill_is_installed_only_when_it_changes() {
-        assert!(SKILL.contains("name: gerar-manual"));
-        let home = temp("skill");
-        assert!(install_skill(&home, SKILL).unwrap());
-        let path = home
-            .join(".claude")
-            .join("skills")
-            .join("gerar-manual")
-            .join("SKILL.md");
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), SKILL);
-        assert!(!install_skill(&home, SKILL).unwrap());
-        assert!(install_skill(&home, "name: gerar-manual\nminha").unwrap());
-        assert_eq!(
-            std::fs::read_to_string(&path).unwrap(),
-            "name: gerar-manual\nminha"
-        );
-        assert!(install_skill(&home, SKILL).unwrap());
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), SKILL);
     }
 
     #[test]

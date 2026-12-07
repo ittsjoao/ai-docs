@@ -12,5 +12,4 @@ sha2.workspace = true
 
 [dev-dependencies]
 screenmanual-store = { path = "../store" }
-screenmanual-outline = { path = "../outline" }
 screenmanual-settings = { path = "../settings" }

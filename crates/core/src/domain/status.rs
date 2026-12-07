@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-use super::{PublishState, PublishStatus};
+use super::{PopFase, PopResult};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -13,6 +13,7 @@ pub enum SessionStatus {
     Generating,
     Awaiting,
     Draft,
+    EditReady,
     Published,
     Error,
 }
@@ -30,7 +31,8 @@ pub enum Activity {
 pub struct SessionFacts {
     pub ended: bool,
     pub has_candidates: bool,
-    pub publish: Option<PublishState>,
+    /// Conteúdo de pop.json.
+    pub pop: Option<PopResult>,
     pub error: Option<String>,
     /// perguntas.json presente e respostas.json ausente.
     pub perguntas_pendentes: bool,
@@ -49,12 +51,14 @@ pub fn derive_status(f: &SessionFacts, activity: Option<Activity>) -> SessionSta
     if f.perguntas_pendentes {
         return SessionStatus::Awaiting;
     }
-    if let Some(p) = f.publish.as_ref().filter(|p| p.outline_id.is_some()) {
-        return if p.status == Some(PublishStatus::Published) {
-            SessionStatus::Published
-        } else {
-            SessionStatus::Draft
-        };
+    if let Some(p) = &f.pop {
+        match p.fase {
+            PopFase::Rascunho => return SessionStatus::Draft,
+            PopFase::EdicaoPronta => return SessionStatus::EditReady,
+            PopFase::Publicado | PopFase::Aplicado => return SessionStatus::Published,
+            // pop.json só guarda resultado bem-sucedido; fase de erro não muda o estado
+            PopFase::ErroAmbiente | PopFase::Erro => {}
+        }
     }
     if f.has_candidates {
         SessionStatus::Ready
@@ -68,13 +72,18 @@ pub fn derive_status(f: &SessionFacts, activity: Option<Activity>) -> SessionSta
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::{PublishState, PublishStatus};
 
-    fn published(status: PublishStatus) -> Option<PublishState> {
-        let mut p = PublishState::new("col");
-        p.outline_id = Some("doc".into());
-        p.status = Some(status);
-        Some(p)
+    fn pop(fase: PopFase) -> Option<PopResult> {
+        Some(PopResult {
+            fase,
+            doc_id: Some("doc".into()),
+            url: None,
+            codigo: None,
+            titulo: None,
+            departamento: None,
+            pdf: None,
+            mensagem: None,
+        })
     }
 
     #[test]
@@ -102,17 +111,6 @@ mod tests {
         );
         let f = SessionFacts {
             has_candidates: true,
-            publish: published(PublishStatus::Draft),
-            ..Default::default()
-        };
-        assert_eq!(derive_status(&f, None), SessionStatus::Draft);
-        let f = SessionFacts {
-            publish: published(PublishStatus::Published),
-            ..Default::default()
-        };
-        assert_eq!(derive_status(&f, None), SessionStatus::Published);
-        let f = SessionFacts {
-            has_candidates: true,
             error: Some("x".into()),
             ..Default::default()
         };
@@ -120,21 +118,43 @@ mod tests {
     }
 
     #[test]
-    fn aguardando_vence_rascunho_e_perde_para_atividade_e_erro() {
-        let f = SessionFacts {
+    fn status_segue_a_fase_do_pop() {
+        let com = |fase| SessionFacts {
             has_candidates: true,
-            perguntas_pendentes: true,
+            pop: pop(fase),
             ..Default::default()
+        };
+        assert_eq!(
+            derive_status(&com(PopFase::Rascunho), None),
+            SessionStatus::Draft
+        );
+        assert_eq!(
+            derive_status(&com(PopFase::Publicado), None),
+            SessionStatus::Published
+        );
+        assert_eq!(
+            derive_status(&com(PopFase::Aplicado), None),
+            SessionStatus::Published
+        );
+        assert_eq!(
+            derive_status(&com(PopFase::EdicaoPronta), None),
+            SessionStatus::EditReady
+        );
+        // perguntas pendentes vencem a fase
+        let f = SessionFacts {
+            perguntas_pendentes: true,
+            ..com(PopFase::Rascunho)
         };
         assert_eq!(derive_status(&f, None), SessionStatus::Awaiting);
         assert_eq!(
             derive_status(&f, Some(Activity::Generating)),
             SessionStatus::Generating
         );
-        let erro = SessionFacts {
+        // erro vence tudo (menos a atividade em curso)
+        let f = SessionFacts {
             error: Some("x".into()),
             ..f
         };
-        assert_eq!(derive_status(&erro, None), SessionStatus::Error);
+        assert_eq!(derive_status(&f, None), SessionStatus::Error);
     }
 }

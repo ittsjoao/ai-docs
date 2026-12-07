@@ -1,9 +1,9 @@
 //! `#[tauri::command]` finos: cada um chama o `App` numa thread de bloqueio (spec 2026-10-05 §3).
 use screenmanual_app::{
-    validar_id, ApiError, App, Deps, Detalhe, EstadoGravacao, ImagemUi, Inicio, PassoUi,
+    validar_id, ApiError, App, Deps, Detalhe, EstadoGravacao, Inicio, ListaPops, Passo, PassoId,
 };
-use screenmanual_core::domain::{Perguntas, Respostas, TranscriptionModel};
-use screenmanual_core::ports::{AgentOutcome, Collection, DocNode, SessionStore};
+use screenmanual_core::domain::{Candidate, EdicaoPrint, NovaGravacao, Perguntas, Respostas};
+use screenmanual_core::ports::{AgentOutcome, SessionStore};
 use screenmanual_core::queries::SessionSummary;
 use screenmanual_settings::AppConfig;
 use tauri::{AppHandle, State};
@@ -45,37 +45,50 @@ pub async fn detalhe(st: St<'_>, id: String) -> Result<Detalhe, ApiError> {
 }
 
 #[tauri::command]
+pub async fn registro(st: St<'_>, id: String) -> Result<Vec<Candidate>, ApiError> {
+    bloq(&st, move |a| a.registro(&id)).await
+}
+
+#[tauri::command]
+pub async fn texto_pop(st: St<'_>, id: String) -> Result<Option<String>, ApiError> {
+    bloq(&st, move |a| a.texto_pop(&id)).await
+}
+
+/// Bytes crus: chegam à UI como ArrayBuffer (sem base64).
+#[tauri::command]
+pub async fn print(st: St<'_>, id: String, rel: String) -> Result<tauri::ipc::Response, ApiError> {
+    bloq(&st, move |a| a.print(&id, &rel))
+        .await
+        .map(tauri::ipc::Response::new)
+}
+
+#[tauri::command]
+pub async fn editar_print(
+    st: St<'_>,
+    id: String,
+    origem: String,
+    edicao: EdicaoPrint,
+) -> Result<String, ApiError> {
+    bloq(&st, move |a| a.editar_print(&id, &origem, &edicao)).await
+}
+
+#[tauri::command]
+pub async fn prints(st: St<'_>, id: String) -> Result<Vec<String>, ApiError> {
+    bloq(&st, move |a| a.prints(&id)).await
+}
+
+#[tauri::command]
 pub async fn config(st: St<'_>) -> Result<AppConfig, ApiError> {
     bloq(&st, |a| a.config()).await
 }
 
 #[tauri::command]
-pub async fn salvar_config(st: St<'_>, cfg: AppConfig) -> Result<(), ApiError> {
-    bloq(&st, move |a| a.salvar_config(&cfg)).await
-}
-
-#[tauri::command]
-pub async fn conectar_outline(
-    st: St<'_>,
-    url: String,
-    token: String,
-) -> Result<Vec<Collection>, ApiError> {
-    bloq(&st, move |a| a.conectar_outline(&url, &token)).await
-}
-
-#[tauri::command]
-pub async fn documentos(st: St<'_>, colecao: String) -> Result<Vec<DocNode>, ApiError> {
-    bloq(&st, move |a| a.documentos(&colecao)).await
-}
-
-#[tauri::command]
-pub async fn colecoes(st: St<'_>) -> Result<Vec<Collection>, ApiError> {
-    bloq(&st, |a| a.colecoes()).await
-}
-
-#[tauri::command]
-pub async fn baixar_modelo(st: St<'_>, modelo: TranscriptionModel) -> Result<(), ApiError> {
-    bloq(&st, move |a| a.baixar_modelo(modelo)).await
+pub async fn salvar_config(st: St<'_>, cfg: serde_json::Value) -> Result<(), ApiError> {
+    let cfg = screenmanual_app::config_da_ui(cfg)?;
+    let atalhos = cfg.captura.atalhos;
+    bloq(&st, move |a| a.salvar_config(&cfg)).await?;
+    crate::trocar_atalhos(atalhos);
+    Ok(())
 }
 
 #[tauri::command]
@@ -89,8 +102,14 @@ pub async fn restaurar_skill(st: St<'_>) -> Result<(), ApiError> {
 }
 
 #[tauri::command]
-pub async fn gravar(st: St<'_>, titulo: String, quando: String) -> Result<String, ApiError> {
-    bloq(&st, move |a| a.gravar(&titulo, &quando)).await
+pub async fn gravar(st: St<'_>, nova: NovaGravacao, quando: String) -> Result<String, ApiError> {
+    bloq(&st, move |a| a.gravar(&nova, &quando)).await
+}
+
+/// Lista dos POPs da wiki; sem `forcar` vem do cache, se houver.
+#[tauri::command]
+pub async fn pops_wiki(st: St<'_>, forcar: bool) -> Result<ListaPops, ApiError> {
+    bloq(&st, move |a| a.pops_wiki(forcar)).await
 }
 
 #[tauri::command]
@@ -109,46 +128,28 @@ pub async fn parar(st: St<'_>) -> Result<String, ApiError> {
 }
 
 #[tauri::command]
-pub async fn processar(st: St<'_>, id: String, refazer: bool) -> Result<usize, ApiError> {
-    bloq(&st, move |a| a.processar(&id, refazer)).await
+pub async fn processar(st: St<'_>, id: String) -> Result<usize, ApiError> {
+    bloq(&st, move |a| a.processar(&id)).await
 }
 
 #[tauri::command]
-pub async fn gerar(
-    st: St<'_>,
-    id: String,
-    colecao: String,
-    pai: Option<String>,
-    sobrescrever: bool,
-) -> Result<AgentOutcome, ApiError> {
-    bloq(&st, move |a| {
-        a.gerar(&id, &colecao, pai.as_deref(), sobrescrever)
-    })
-    .await
+pub async fn gerar(st: St<'_>, id: String) -> Result<AgentOutcome, ApiError> {
+    bloq(&st, move |a| a.gerar(&id)).await
 }
 
 #[tauri::command]
-pub async fn melhorar(
-    st: St<'_>,
-    id: String,
-    texto: String,
-    sobrescrever: bool,
-) -> Result<AgentOutcome, ApiError> {
-    bloq(&st, move |a| a.melhorar(&id, &texto, sobrescrever)).await
+pub async fn ajustar(st: St<'_>, id: String, texto: String) -> Result<AgentOutcome, ApiError> {
+    bloq(&st, move |a| a.ajustar(&id, &texto)).await
 }
 
 #[tauri::command]
-pub async fn refazer_tudo(
-    st: St<'_>,
-    id: String,
-    sobrescrever: bool,
-) -> Result<AgentOutcome, ApiError> {
-    bloq(&st, move |a| a.refazer_tudo(&id, sobrescrever)).await
+pub async fn publicar(st: St<'_>, id: String) -> Result<AgentOutcome, ApiError> {
+    bloq(&st, move |a| a.publicar(&id)).await
 }
 
 #[tauri::command]
-pub async fn aprovar(st: St<'_>, id: String) -> Result<(), ApiError> {
-    bloq(&st, move |a| a.aprovar(&id)).await
+pub async fn refazer(st: St<'_>, id: String) -> Result<AgentOutcome, ApiError> {
+    bloq(&st, move |a| a.refazer(&id)).await
 }
 
 #[tauri::command]
@@ -176,22 +177,20 @@ pub fn abrir_pasta(app: AppHandle, st: St<'_>, id: String) -> Result<(), ApiErro
         .map_err(falha)
 }
 
-/// Abre um console visível com `claude` para o operador fazer login (spec §7.2).
+/// Abre o login do Claude no navegador (spec §7.2); bloqueia até a pessoa terminar.
 #[tauri::command]
-pub fn fazer_login(st: St<'_>) -> Result<(), ApiError> {
-    use std::os::windows::process::CommandExt;
-    const CREATE_NEW_CONSOLE: u32 = 0x0000_0010;
-    let exe = st
-        .deps()
-        .claude_exe()
-        .ok_or_else(|| ApiError::new("estado_invalido", "Claude Code não instalado"))?;
-    std::process::Command::new("cmd")
-        .arg("/k")
-        .arg(exe)
-        .creation_flags(CREATE_NEW_CONSOLE)
-        .spawn()
-        .map_err(|e| falha(format!("falha ao abrir o terminal: {e}")))?;
-    Ok(())
+pub async fn fazer_login(st: St<'_>) -> Result<(), ApiError> {
+    bloq(&st, |a| a.entrar(PassoId::Claude).map_err(falha)).await
+}
+
+#[tauri::command]
+pub async fn configuracao(st: St<'_>) -> Result<Vec<Passo>, ApiError> {
+    bloq(&st, |a| Ok(a.configuracao())).await
+}
+
+#[tauri::command]
+pub async fn executar_passo(st: St<'_>, passo: PassoId) -> Result<Vec<Passo>, ApiError> {
+    bloq(&st, move |a| a.executar_passo(passo)).await
 }
 
 #[tauri::command]
@@ -199,52 +198,6 @@ pub async fn sair(app: AppHandle, st: St<'_>) -> Result<(), ApiError> {
     bloq(&st, |a| a.encerrar()).await?;
     app.exit(0);
     Ok(())
-}
-
-#[tauri::command]
-pub async fn passos(st: St<'_>, id: String) -> Result<Vec<PassoUi>, ApiError> {
-    bloq(&st, move |a| a.passos(&id)).await
-}
-
-#[tauri::command]
-pub async fn imagens(st: St<'_>, id: String) -> Result<Vec<ImagemUi>, ApiError> {
-    bloq(&st, move |a| a.imagens(&id)).await
-}
-
-/// Bytes crus: chegam à UI como ArrayBuffer (sem base64).
-#[tauri::command]
-pub async fn miniatura(
-    st: St<'_>,
-    id: String,
-    imagem: String,
-) -> Result<tauri::ipc::Response, ApiError> {
-    bloq(&st, move |a| a.miniatura(&id, &imagem))
-        .await
-        .map(tauri::ipc::Response::new)
-}
-
-#[tauri::command]
-pub async fn definir_imagem(
-    st: St<'_>,
-    id: String,
-    passo: usize,
-    imagem: Option<String>,
-) -> Result<(), ApiError> {
-    bloq(&st, move |a| {
-        a.definir_imagem(&id, passo, imagem.as_deref())
-    })
-    .await
-}
-
-// ponytail: bytes vão como array JSON; um print de ~1 MB é ok, troque por ipc::Request se 20 MB pesar
-#[tauri::command]
-pub async fn adicionar_imagem(st: St<'_>, id: String, bytes: Vec<u8>) -> Result<String, ApiError> {
-    bloq(&st, move |a| a.adicionar_imagem(&id, &bytes)).await
-}
-
-#[tauri::command]
-pub async fn republicar(st: St<'_>, id: String, sobrescrever: bool) -> Result<String, ApiError> {
-    bloq(&st, move |a| a.republicar(&id, sobrescrever)).await
 }
 
 #[tauri::command]
@@ -267,8 +220,8 @@ pub async fn pular(st: St<'_>, id: String) -> Result<AgentOutcome, ApiError> {
 }
 
 #[tauri::command]
-pub async fn excluir(st: St<'_>, id: String, outline: bool) -> Result<(), ApiError> {
-    bloq(&st, move |a| a.excluir(&id, outline)).await
+pub async fn excluir(st: St<'_>, id: String) -> Result<(), ApiError> {
+    bloq(&st, move |a| a.excluir(&id)).await
 }
 
 #[tauri::command]

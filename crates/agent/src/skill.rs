@@ -1,4 +1,5 @@
-//! Skill /gerar-manual personalizada pelo operador (spec 2026-10-14 §3).
+//! `SKILL.md` da /criar-pop personalizado pelo operador (spec 2026-10-14 §3); `referencias/` e
+//! `scripts/` vêm sempre do app.
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use std::time::UNIX_EPOCH;
@@ -7,10 +8,10 @@ use anyhow::{bail, Context, Result};
 use screenmanual_core::domain::SkillStatus;
 use sha2::{Digest, Sha256};
 
-use crate::SKILL;
+use crate::SKILL_MD;
 
 /// Sem isto o Claude não reconhece a skill; a cópia que não tem é recusada.
-const MARCA: &str = "name: gerar-manual";
+const MARCA: &str = "name: criar-pop";
 
 /// Cópia em `dir\SKILL.md`; `dir\base.sha256` guarda o hash da embutida que a originou.
 pub struct CustomSkill {
@@ -46,7 +47,7 @@ impl CustomSkill {
             Ok(_) => bail!(
                 "skill personalizada inválida (falta `{MARCA}`); corrija ou restaure o padrão nas Configurações"
             ),
-            Err(e) if e.kind() == ErrorKind::NotFound => Ok(SKILL.to_string()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(SKILL_MD.to_string()),
             Err(e) => Err(e).with_context(|| format!("falha ao ler {}", self.file().display())),
         }
     }
@@ -64,7 +65,7 @@ impl CustomSkill {
         SkillStatus {
             personalizada: true,
             editada_em,
-            desatualizada: base.trim() != sha256(SKILL),
+            desatualizada: base.trim() != sha256(SKILL_MD),
         }
     }
 
@@ -74,9 +75,9 @@ impl CustomSkill {
         if !file.is_file() {
             std::fs::create_dir_all(&self.dir)
                 .with_context(|| format!("falha ao criar {}", self.dir.display()))?;
-            std::fs::write(&file, SKILL)
+            std::fs::write(&file, SKILL_MD)
                 .with_context(|| format!("falha ao gravar {}", file.display()))?;
-            std::fs::write(self.base(), sha256(SKILL))
+            std::fs::write(self.base(), sha256(SKILL_MD))
                 .with_context(|| format!("falha ao gravar {}", self.base().display()))?;
         }
         Ok(file)
@@ -100,7 +101,7 @@ impl CustomSkill {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::SKILL;
+    use crate::SKILL_MD;
     use std::time::{SystemTime, UNIX_EPOCH};
 
     fn temp(name: &str) -> PathBuf {
@@ -114,7 +115,7 @@ mod tests {
     #[test]
     fn sem_copia_usa_a_embutida() {
         let s = CustomSkill::new(temp("padrao"));
-        assert_eq!(s.content().unwrap(), SKILL);
+        assert_eq!(s.content().unwrap(), SKILL_MD);
         assert_eq!(s.status(), SkillStatus::default());
     }
 
@@ -122,12 +123,12 @@ mod tests {
     fn editar_cria_a_copia_e_nao_sobrescreve_a_do_operador() {
         let s = CustomSkill::new(temp("editar"));
         let path = s.editar().unwrap();
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), SKILL);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), SKILL_MD);
         let st = s.status();
         assert!(st.personalizada && !st.desatualizada);
         assert!(st.editada_em.is_some());
 
-        let minha = format!("{SKILL}\n## Regra minha\n");
+        let minha = format!("{SKILL_MD}\n## Regra minha\n");
         std::fs::write(&path, &minha).unwrap();
         assert_eq!(s.editar().unwrap(), path);
         assert_eq!(s.content().unwrap(), minha);
@@ -157,6 +158,15 @@ mod tests {
     }
 
     #[test]
+    fn embutida_tem_a_marca_e_copia_da_gerar_manual_e_recusada() {
+        assert!(SKILL_MD.contains(MARCA));
+        let s = CustomSkill::new(temp("antiga"));
+        let path = s.editar().unwrap();
+        std::fs::write(&path, "---\nname: gerar-manual\n---\n").unwrap();
+        assert!(s.content().is_err());
+    }
+
+    #[test]
     fn hash_ignora_o_fim_de_linha() {
         assert_eq!(sha256("a\r\nb"), sha256("a\nb"));
     }
@@ -165,8 +175,8 @@ mod tests {
     fn content_ignora_bom_da_copia() {
         let s = CustomSkill::new(temp("bom"));
         let path = s.editar().unwrap();
-        std::fs::write(&path, format!("\u{FEFF}{SKILL}")).unwrap();
-        assert_eq!(s.content().unwrap(), SKILL);
+        std::fs::write(&path, format!("\u{FEFF}{SKILL_MD}")).unwrap();
+        assert_eq!(s.content().unwrap(), SKILL_MD);
     }
 
     #[test]
@@ -176,7 +186,7 @@ mod tests {
         s.editar().unwrap();
         s.restaurar().unwrap();
         assert_eq!(s.status(), SkillStatus::default());
-        assert_eq!(s.content().unwrap(), SKILL);
+        assert_eq!(s.content().unwrap(), SKILL_MD);
         s.restaurar().unwrap();
     }
 }

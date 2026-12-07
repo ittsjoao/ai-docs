@@ -39,7 +39,6 @@ fn new_draft(t: u64, kind: CandidateKind, ctx: &Ctx, el: Option<Element>) -> Dra
             el,
             input: None,
             keys: vec![],
-            speech: vec![],
             flags: vec![],
             crop: None,
             context_shot: None,
@@ -133,6 +132,7 @@ pub(crate) fn group(events: &[Event], cfg: &BuildConfig) -> Vec<Draft> {
                 el,
                 chars,
                 password,
+                text,
             } => {
                 if let Some(prev) = drafts.last_mut() {
                     let same = matches!((&prev.cand.el, el), (Some(a), Some(b)) if a.same_as(b));
@@ -145,9 +145,11 @@ pub(crate) fn group(events: &[Event], cfg: &BuildConfig) -> Vec<Draft> {
                         let input = prev.cand.input.get_or_insert(Input {
                             chars: 0,
                             password: false,
+                            text: String::new(),
                         });
                         input.chars += *chars;
                         input.password |= *password;
+                        input.text.push_str(text);
                         continue;
                     }
                 }
@@ -155,6 +157,7 @@ pub(crate) fn group(events: &[Event], cfg: &BuildConfig) -> Vec<Draft> {
                 d.cand.input = Some(Input {
                     chars: *chars,
                     password: *password,
+                    text: text.clone(),
                 });
                 push(&mut drafts, d, &mut after_auto_pause);
             }
@@ -215,11 +218,33 @@ mod tests {
             d[0].cand.input,
             Some(Input {
                 chars: 14,
-                password: false
+                password: false,
+                text: String::new()
             })
         );
         assert_eq!(d[0].cand.keys, vec!["Enter".to_string()]);
         assert!(d[0].shot.is_some(), "fill herda o print do clique");
+    }
+
+    #[test]
+    fn build_leva_texto_para_o_fill() {
+        let cfg = BuildConfig::default();
+        let d = group(
+            &[
+                Event::Type {
+                    t: 2000,
+                    el: Some(field("Período")),
+                    chars: 7,
+                    password: false,
+                    text: "11/2026".into(),
+                },
+                key(2100, "Enter"),
+            ],
+            &cfg,
+        );
+        assert_eq!(kinds(&d), vec![CandidateKind::Fill]);
+        assert_eq!(d[0].cand.input.as_ref().unwrap().text, "11/2026");
+        assert_eq!(d[0].cand.keys, vec!["Enter".to_string()]);
     }
 
     #[test]

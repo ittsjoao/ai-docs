@@ -2,68 +2,141 @@
 <html lang="pt-BR">
   <head>
     <meta charset="utf-8" />
-    <title>screenManual</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Pops</title>
     <link rel="stylesheet" href="style.css" />
     <script type="module" src="app.js"></script>
   </head>
   <body>
-    <aside id="lateral" class="vidro">
-      <div class="marca"><span class="orbe"></span><b>screenManual</b></div>
-      <div id="acoes-gravacao"></div>
-      <p class="rotulo">Gravações</p>
-      <ul id="lista"></ul>
-      <p class="rotulo">Outros</p>
-      <button data-acao="config" class="nav"><span data-icone="settings"></span> Configurações</button>
-    </aside>
+    <nav id="trilho" aria-label="Pops">
+      <p class="marca">Pops</p>
+      <div class="acoes" id="acoes-gravacao"></div>
+      <p class="rot" id="rot-lista">Seus POPs</p>
+      <ul id="lista" class="lista" aria-labelledby="rot-lista"></ul>
+      <button type="button" class="ir-config" data-acao="config"><span data-icone="settings"></span>Configurações</button>
+    </nav>
     <main id="principal">
       <div id="faixa"></div>
       <section id="painel"></section>
     </main>
-    <dialog id="titulo">
-      <form data-form="titulo">
-        <h3>O que você vai documentar?</h3>
-        <input name="titulo" class="campo" required autofocus />
+    <aside id="registro" aria-labelledby="reg-titulo"></aside>
+    <section id="assistente" aria-labelledby="ass-titulo" hidden></section>
+
+    <dialog id="print" aria-labelledby="print-legenda">
+      <header class="print-cab">
+        <p id="print-legenda"></p>
+        <time id="print-hora"></time>
+        <button type="button" class="btn sec icone" data-fechar aria-label="Fechar"><span data-icone="x"></span></button>
+      </header>
+      <div id="print-corpo"></div>
+    </dialog>
+
+    <dialog id="nova" aria-labelledby="nova-cab">
+      <form data-form="nova" novalidate>
+        <h2 id="nova-cab">Gravar novo POP</h2>
+        <div class="campo-bloco">
+          <label for="nova-titulo" class="pergunta">O que você vai documentar?</label>
+          <input id="nova-titulo" name="titulo" autocomplete="off" data-falta="Escreva o que você vai documentar." aria-describedby="nova-titulo-erro" />
+          <p class="erro-campo" id="nova-titulo-erro"></p>
+        </div>
+        <div data-so="editar" hidden>
+          <div class="campo-bloco">
+            <div class="rot-linha">
+              <label for="nova-alvo" id="nova-alvo-rot" class="pergunta">Qual POP?</label>
+              <button type="button" class="btn sec mini" id="nova-lista-atualizar"><span data-icone="refresh-cw"></span>Atualizar lista</button>
+            </div>
+            <div class="combo">
+              <span data-icone="search"></span>
+              <input id="nova-alvo" name="alvo" autocomplete="off" spellcheck="false" data-falta="Escolha o POP na lista." aria-describedby="nova-alvo-erro nova-lista-estado" />
+              <ul id="nova-pops" class="combo-lista" role="listbox" aria-label="POPs da wiki" hidden></ul>
+            </div>
+            <input type="hidden" id="nova-alvo-id" name="alvo_id" />
+            <p class="erro-campo" id="nova-alvo-erro"></p>
+            <p class="dica" id="nova-lista-estado" aria-live="polite"></p>
+          </div>
+          <fieldset class="escopo">
+            <legend class="pergunta">O que você vai gravar?</legend>
+            <label class="opcao"><input type="radio" name="escopo" value="inteiro" checked /><span>O processo inteiro</span></label>
+            <label class="opcao"><input type="radio" name="escopo" value="parte" /><span>Só a parte que mudou</span></label>
+          </fieldset>
+          <div class="campo-bloco" data-so="parte" hidden>
+            <label for="nova-mudou" class="pergunta">O que mudou?</label>
+            <textarea id="nova-mudou" name="o_que_mudou" rows="3" data-falta="Escreva o que mudou no processo." aria-describedby="nova-mudou-erro"></textarea>
+            <p class="erro-campo" id="nova-mudou-erro"></p>
+          </div>
+        </div>
         <menu>
-          <button type="button" data-acao="cancelar-titulo">Cancelar</button>
-          <button value="ok" class="primario">● Gravar</button>
+          <button type="button" class="btn sec" data-acao="fechar-dialogo">Cancelar</button>
+          <button class="btn pri">Começar a gravar</button>
         </menu>
       </form>
     </dialog>
-    <dialog id="pergunta">
-      <p></p>
-      <menu>
-        <button value="nao">Não</button>
-        <button value="sim" class="primario">Sim</button>
-      </menu>
-    </dialog>
-    <dialog id="imagens">
-      <h3 id="imagens-titulo">Imagem do passo</h3>
-      <div id="galeria"></div>
-      <label id="soltar" class="soltar">
-        <span data-icone="upload"></span>
-        Arraste um print aqui, <b>escolha um arquivo</b> ou cole com <b>Ctrl+V</b>
-        <input type="file" id="arquivo" accept="image/png,image/jpeg" hidden />
-      </label>
-      <p class="dica">Imagens escolhidas aqui não passam pela revisão de dados sensíveis. Confira se não mostram senha ou dado de cliente.</p>
-      <menu>
-        <button value="sem"><span data-icone="image-off"></span> Sem imagem</button>
-        <button value="fechar">Fechar</button>
-      </menu>
-    </dialog>
-    <dialog id="zoom">
-      <img id="zoom-img" alt="" />
-      <div class="zoom-rodape"><span id="zoom-legenda"></span><button value="fechar"><span data-icone="x"></span> Fechar</button></div>
-    </dialog>
-    <dialog id="duvidas">
-      <form data-form="duvidas">
-        <h3>A IA tem dúvidas</h3>
-        <div id="lista-duvidas"></div>
+
+    <dialog id="duvidas" aria-labelledby="duvidas-titulo" aria-describedby="duvidas-rodada">
+      <form data-form="duvidas" novalidate>
+        <header class="dlg-cab">
+          <h2 id="duvidas-titulo">A IA tem perguntas</h2>
+          <p id="duvidas-rodada" class="rodada"></p>
+        </header>
+        <div id="lista-duvidas" class="duvidas"></div>
+        <p class="erro-campo" id="duvidas-aviso" role="alert"></p>
         <menu>
-          <button type="button" data-acao="cancelar-perguntas">Cancelar</button>
-          <button type="button" data-acao="pular">Pular</button>
-          <button value="ok" class="primario">Responder</button>
+          <p class="dica" id="pular-dica">Se pular, a IA decide por você.</p>
+          <button type="button" class="btn sec" data-acao="cancelar-perguntas">Cancelar</button>
+          <button type="button" class="btn sec" data-acao="pular" aria-describedby="pular-dica">Pular</button>
+          <button class="btn pri">Responder</button>
         </menu>
       </form>
+    </dialog>
+
+    <dialog id="ajuste" aria-labelledby="ajuste-rot">
+      <form data-form="ajuste" novalidate>
+        <div class="campo-bloco">
+          <label id="ajuste-rot" for="ajuste-texto" class="pergunta">O que precisa mudar no POP?</label>
+          <textarea id="ajuste-texto" name="texto" rows="4" data-falta="Escreva o que precisa mudar." aria-describedby="ajuste-texto-erro ajuste-prints"></textarea>
+          <p class="erro-campo" id="ajuste-texto-erro"></p>
+          <p class="dica" id="ajuste-prints" hidden></p>
+        </div>
+        <menu>
+          <button type="button" class="btn sec" data-acao="fechar-dialogo">Cancelar</button>
+          <button class="btn pri">Pedir ajuste</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="galeria" aria-labelledby="galeria-titulo">
+      <form data-form="galeria" novalidate>
+        <h2 id="galeria-titulo">Trocar o print</h2>
+        <div id="galeria-lista" class="galeria" role="radiogroup" aria-labelledby="galeria-titulo"></div>
+        <menu>
+          <button type="button" class="btn sec" data-acao="fechar-dialogo">Cancelar</button>
+          <button class="btn pri">Usar este print</button>
+        </menu>
+      </form>
+    </dialog>
+
+    <dialog id="editor" aria-labelledby="editor-titulo" aria-describedby="editor-dica">
+      <h2 id="editor-titulo"></h2>
+      <p class="dica" id="editor-dica"></p>
+      <div class="editor-palco">
+        <canvas id="editor-tela" role="img" hidden></canvas>
+        <p class="print-msg" id="editor-msg"></p>
+      </div>
+      <p class="erro-campo" id="editor-erro" role="alert"></p>
+      <menu>
+        <button type="button" class="btn sec" data-editor="desfazer">Desfazer</button>
+        <button type="button" class="btn sec" data-editor="cancelar">Cancelar</button>
+        <button type="button" class="btn pri" data-editor="concluir">Concluir</button>
+      </menu>
+    </dialog>
+
+    <dialog id="pergunta" aria-labelledby="pergunta-texto">
+      <p id="pergunta-texto"></p>
+      <menu>
+        <button type="button" class="btn sec" value="nao">Cancelar</button>
+        <button type="button" class="btn sec" value="meio" hidden>Descartar</button>
+        <button type="button" class="btn pri" value="sim"></button>
+      </menu>
     </dialog>
   </body>
 </html>

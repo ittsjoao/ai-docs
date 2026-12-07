@@ -99,6 +99,9 @@ pub enum Event {
         chars: u32,
         #[serde(default)]
         password: bool,
+        /// Texto digitado; `•••` em campo de senha. Gravações antigas não têm o campo.
+        #[serde(default)]
+        text: String,
     },
     Key {
         t: u64,
@@ -112,9 +115,6 @@ pub enum Event {
         reason: PauseReason,
     },
     Resume {
-        t: u64,
-    },
-    AudioLost {
         t: u64,
     },
     SessionEnd {
@@ -133,7 +133,6 @@ impl Event {
             | Event::Marker { t }
             | Event::Pause { t, .. }
             | Event::Resume { t }
-            | Event::AudioLost { t }
             | Event::SessionEnd { t } => *t,
         }
     }

@@ -8,36 +8,67 @@ declare global {
   const __TAURI__: TauriGlobal;
 }
 
-export type Status = "recording" | "interrupted" | "stopped" | "processing" | "ready" | "generating" | "awaiting" | "draft" | "published" | "error";
-export type Modelo = "minimo" | "rapido" | "equilibrado" | "preciso";
-export type Desempenho = "baixo" | "medio" | "alto";
+export type Status = "recording" | "interrupted" | "stopped" | "processing" | "ready" | "generating" | "awaiting" | "draft" | "edit_ready" | "published" | "error";
 export type Gravacao = "gravando" | "pausado" | "parado";
 export interface SkillStatus { personalizada: boolean; editada_em: number | null; desatualizada: boolean; }
 
-export interface Resumo { id: string; title: string; started_at: string; duration_ms: number | null; status: Status; url: string | null; error: string | null; }
-export interface Validacao { tipo: string; detalhe: string; }
-export interface Detalhe extends Resumo { candidatos: number | null; colecao: string | null; pai: string | null; validacao: Validacao[]; pasta: string; }
-export interface Inicio {
-  claude_versao: string | null; claude_erro: string | null; configurado: boolean;
-  gravacao: Gravacao; gravando: string | null; gerando: string | null;
-  modelo_atual: Modelo; modelos: { modelo: Modelo; baixado: boolean }[]; skill: SkillStatus;
+export type PopTipo = "criar" | "editar";
+export type Escopo = "inteiro" | "parte";
+export type PopFase = "rascunho" | "publicado" | "edicao-pronta" | "aplicado" | "erro-ambiente" | "erro";
+export interface PopResult { fase: PopFase; doc_id: string | null; url: string | null; codigo: string | null; titulo: string | null; departamento: string | null; pdf: string | null; mensagem: string | null; }
+export interface NovaGravacao { titulo: string; tipo: PopTipo; alvo: string | null; alvo_id: string | null; escopo: Escopo; o_que_mudou: string | null; }
+/** POP publicado na wiki (título `CÓD · Nome`), para escolher qual atualizar. */
+export interface PopWiki { id: string; codigo: string; nome: string; departamento: string; url: string | null; }
+/** `atualizado_em`: hora da busca em UTC (RFC 3339). */
+export interface ListaPops { pops: PopWiki[]; atualizado_em: string | null; }
+export interface Resumo { id: string; title: string; started_at: string; duration_ms: number | null; status: Status; url: string | null; codigo: string | null; tipo: PopTipo; error: string | null; }
+/** Um passo montado da gravação (`candidates.json`); `t` em ms desde o início. */
+export type TipoCandidato = "click" | "double_click" | "fill" | "drag" | "key" | "switch";
+export type Marca = "important" | "no_change" | "possible_error" | "noise" | "after_auto_pause";
+export interface Elemento { name: string; role: string; is_password?: boolean; }
+export interface Candidato {
+  id: string; t: number; kind: TipoCandidato; app: string; window: string; url: string | null;
+  el: Elemento | null; input: { chars: number; password: boolean; text: string } | null;
+  keys: string[]; flags: Marca[]; crop: string | null; context_shot: string | null;
 }
-export interface PassoUi { secao: string; n: number; texto: string; imagem: string | null; }
-export interface ImagemUi { id: string; origem: "gravacao" | "operador"; }
-export interface Colecao { id: string; name: string; }
-export interface DocNode { id: string; title: string; children: DocNode[]; }
-export interface Config { outline_url: string; colecao_padrao: string | null; documento_padrao: string | null; transcricao: { modelo: Modelo; vocabulario: boolean; desempenho: Desempenho }; [k: string]: unknown; }
-export interface ApiError { kind: string; mensagem: string; local?: number; remote?: number; }
-export interface Pergunta { id: string; pergunta: string; opcoes: string[]; multipla: boolean; }
+export interface Detalhe extends Resumo { candidatos: number | null; pop: PopResult | null; alvo: string | null; escopo: Escopo | null; o_que_mudou: string | null; pasta: string; }
+export interface Inicio {
+  claude_versao: string | null; claude_erro: string | null;
+  /** `null`: ainda não conferiu (o início não espera a conferência). */
+  configurado: boolean | null;
+  gravacao: Gravacao; gravando: string | null; gerando: string | null;
+  skill: SkillStatus;
+}
+export type PassoId = "claude" | "skill" | "wiki" | "python" | "libreoffice";
+export type AcaoPasso = "instalar" | "conectar" | "entrar";
+export type Passo = { id: PassoId } & (
+  | { estado: "ok"; detalhe: string }
+  | { estado: "falta"; detalhe: string; acao: AcaoPasso }
+  | { estado: "bloqueado" }
+  | { estado: "erro"; mensagem: string });
+/** Texto como `Ctrl+Alt+P`: Ctrl e/ou Alt mais uma letra ou número. */
+export interface Atalhos { pausar: string; marcar: string; }
+export interface Config { modelo_claude: string; python: string | null; captura?: { atalhos?: Atalhos; [k: string]: unknown }; [k: string]: unknown; }
+export interface ApiError { kind: string; mensagem: string; }
+/** Passo do POP com os prints da gravação que podem ilustrá-lo (`crops/…` ou `shots/…`). */
+export interface PassoPrint { n: number; texto: string; opcoes: string[]; }
+/** Sem `tipo`: pergunta de opções. `tipo: "prints"`: um print por passo, em `passos`. */
+export interface Pergunta { id: string; pergunta: string; opcoes: string[]; multipla: boolean; tipo?: "prints"; passos?: PassoPrint[]; }
 export interface Perguntas { perguntas: Pergunta[]; }
-export interface AgentResult { tipo: "pronto" | "perguntas"; url?: string; validacao?: Validacao[]; }
+export type AgentOutcome = ({ tipo: "pronto" } & PopResult) | ({ tipo: "perguntas" } & Perguntas);
 export type Evento =
   | { evento: "sessao"; id: string }
   | { evento: "progresso"; id: string; texto: string }
-  | { evento: "modelo"; modelo: Modelo; baixado: number; total: number }
-  | { evento: "modelo_fim"; modelo: Modelo; erro: string | null }
   | { evento: "gravacao"; estado: Gravacao; id: string }
-  | { evento: "fim"; id: string; titulo: string; url: string | null; erro: string | null }
+  | { evento: "fim"; id: string; titulo: string; acao: string; pop: PopResult | null; erro: string | null; kind: string | null }
   | { evento: "perguntas"; id: string; titulo: string }
+  | { evento: "login_url"; passo: PassoId; url: string }
   | { evento: "pedir_titulo" }
+  | { evento: "aviso"; texto: string }
   | { evento: "confirmar_sair" };
+/** Área de um print em pixels da imagem original. */
+export interface RetPrint { x: number; y: number; w: number; h: number; }
+/** Pedido do `editar_print`: a cópia nova sai recortada ou com tarjas pretas. */
+export type EdicaoPrint = ({ tipo: "recortar" } & RetPrint) | { tipo: "tarjar"; retangulos: RetPrint[] };
+/** Mudança no print de um passo do rascunho, guardada até "Aplicar nos prints"; `adicionar` é o print de um passo que não tinha. */
+export type MudancaPrint = { passo: number; tipo: "trocar" | "adicionar"; imagem: string } | { passo: number; tipo: "remover" };

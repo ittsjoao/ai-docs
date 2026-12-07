@@ -1,17 +1,10 @@
-# Gera o instalador NSIS do screenManual em target/release/bundle/nsis/.
-# O mesmo script roda local e no GitHub Actions. O CLI precisa sair antes do bundle:
-# o tauri.conf.json o empacota como recurso, ao lado do screenManual.exe.
+# Gera o instalador NSIS do Pops (Pops_<versao>_x64-setup.exe) em target/release/bundle/nsis/.
+# O mesmo script roda local e no GitHub Actions. O pops-cli precisa sair antes do bundle:
+# o tauri.conf.json o empacota como recurso, ao lado do Pops.exe. A ultima tela do NSIS
+# (modelo padrao do Tauri) oferece abrir o app.
 $ErrorActionPreference = 'Stop'
 $raiz = Split-Path -Parent $PSScriptRoot
 $app = Join-Path $raiz 'crates/app'
-
-# whisper-rs-sys compila o whisper.cpp com cmake; fora do Developer Prompt ele não está no PATH,
-# então usa o que vem com o Visual Studio (Build Tools)
-if (-not (Get-Command cmake -ErrorAction SilentlyContinue)) {
-    $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-    $vs = & $vswhere -latest -products * -property installationPath
-    $env:PATH = "$vs\Common7\IDE\CommonExtensions\Microsoft\CMake\CMake\bin;$env:PATH"
-}
 
 Push-Location $app
 try {
@@ -23,7 +16,7 @@ try {
 
 Push-Location $raiz
 try {
-    cargo build --release -p screenmanual-cli
+    cargo build --release -p pops-cli
     if ($LASTEXITCODE) { throw 'build do CLI falhou' }
 } finally { Pop-Location }
 

@@ -180,13 +180,11 @@ mod tests {
                 typ(2000, field("CNPJ"), 14),
                 key(2100, "Enter"),
             ],
-            &[seg(500, 1800, "aqui coloca o CNPJ")],
             &BuildConfig::default(),
         );
         assert_eq!(out.candidates.len(), 2);
         let fill = &out.candidates[1];
         assert_eq!(fill.kind, CandidateKind::Fill);
-        assert_eq!(fill.speech, vec!["aqui coloca o CNPJ"]);
         assert_eq!(out.crops.len(), 2, "crop + contexto");
     }
 }

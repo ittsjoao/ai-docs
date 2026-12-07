@@ -44,7 +44,7 @@ fn main() -> anyhow::Result<()> {
         .lines()
         .map(serde_json::from_str)
         .collect::<Result<_, _>>()?;
-    let out = build(&events, &[], &BuildConfig::default());
+    let out = build(&events, &BuildConfig::default());
     println!(
         "{} eventos, {} candidatos, {} crops",
         events.len(),

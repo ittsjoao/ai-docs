@@ -1,23 +1,21 @@
 mod candidate;
 mod config;
 mod crop;
+mod edicao_print;
 mod event;
-mod manual;
 mod perguntas;
-mod publish;
+mod pop;
 mod session;
 mod skill;
 mod status;
-mod transcript;
 
 pub use candidate::*;
 pub use config::*;
 pub use crop::*;
+pub use edicao_print::*;
 pub use event::*;
-pub use manual::*;
 pub use perguntas::*;
-pub use publish::*;
+pub use pop::*;
 pub use session::*;
 pub use skill::*;
 pub use status::*;
-pub use transcript::*;

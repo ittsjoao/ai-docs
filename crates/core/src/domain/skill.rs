@@ -1,6 +1,6 @@
 use serde::Serialize;
 
-/// Estado da skill /gerar-manual personalizada pelo operador (spec 2026-10-14 §3).
+/// Estado do `SKILL.md` da /criar-pop personalizado pelo operador (spec 2026-10-14 §3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub struct SkillStatus {
     pub personalizada: bool,

@@ -3,7 +3,9 @@
 //! `okmentionslogin`, `perguntas` (pergunta na 1ª rodada; com `--resume` ou `respostas.json`
 //! publica), `resume_falha` (o `--resume` falha; do zero publica), `resume_stderr` (o
 //! `--resume` sai com 1 só com stderr; do zero publica), `pergunta_de_novo` (sempre
-//! grava `perguntas.json`) ou `sempre_falha` (toda rodada termina com erro de API). Grava os argumentos e o ambiente em `fake-args.json`.
+//! grava `perguntas.json`), `sempre_falha` (toda rodada termina com erro de API), `erro_ambiente`
+//! e `erro_skill` (result.json com `fase` de erro e `mensagem`), `lista_pops` (o stream da lista de
+//! POPs da wiki, de `tests/fixtures/lista-pops.jsonl`). Grava os argumentos e o ambiente em `fake-args.json`.
 // ponytail: binário de teste no pacote; o instalador (plano 06) só leva o screenmanual-cli
 use std::time::Duration;
 
@@ -22,6 +24,9 @@ fn main() {
         "args": args,
         "outline_url": env("OUTLINE_URL"),
         "token": env("OUTLINE_API_TOKEN"),
+        "pops_python": env("POPS_PYTHON"),
+        "pops_skill_dir": env("POPS_SKILL_DIR"),
+        "pythonioencoding": env("PYTHONIOENCODING"),
         "path": env("PATH"),
         "cwd": std::env::current_dir().unwrap().to_string_lossy(),
     });
@@ -89,11 +94,25 @@ fn main() {
                 r#"{{"type":"result","subtype":"success","is_error":false,"result":"Mais dúvidas.","session_id":"sess-2"}}"#
             );
         }
+        "erro_ambiente" => fase_de_erro("erro-ambiente", "A wiki não respondeu. Confira a VPN."),
+        "erro_skill" => fase_de_erro("erro", "Não deu para montar o POP."),
+        "lista_pops" => print!("{}", include_str!("../../tests/fixtures/lista-pops.jsonl")),
         "sempre_falha" => println!(
             r#"{{"type":"result","subtype":"success","is_error":true,"result":"API Error"}}"#
         ),
         _ => ok_stream("Publicado."),
     }
+}
+
+fn fase_de_erro(fase: &str, mensagem: &str) {
+    std::fs::write(
+        "result.json",
+        format!(r#"{{"fase":"{fase}","mensagem":"{mensagem}"}}"#),
+    )
+    .unwrap();
+    println!(
+        r#"{{"type":"result","subtype":"success","is_error":false,"result":"Parei.","total_cost_usd":0.1}}"#
+    );
 }
 
 fn ok_stream(text: &str) {
@@ -105,11 +124,11 @@ fn ok_stream(text: &str) {
         r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","name":"Read","input":{{"file_path":"C:\\s\\crops\\c002.png"}}}}]}}}}"#
     );
     println!(
-        r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","name":"Bash","input":{{"command":"screenmanual-cli publish"}}}}]}}}}"#
+        r#"{{"type":"assistant","message":{{"content":[{{"type":"tool_use","name":"Bash","input":{{"command":"pops-cli py pop_md pop.md"}}}}]}}}}"#
     );
     std::fs::write(
         "result.json",
-        r#"{"url":"https://wiki.x/doc/a","revision":2,"rodadas":0,"validacao":[]}"#,
+        r#"{"fase":"rascunho","doc_id":"a","url":"https://wiki.x/doc/a"}"#,
     )
     .unwrap();
     println!(

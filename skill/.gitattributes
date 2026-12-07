@@ -1,0 +1,2 @@
+# A skill é embutida byte a byte no app (include_bytes!): sem conversão de fim de linha.
+* -text

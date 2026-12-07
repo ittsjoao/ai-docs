@@ -1,8 +1,10 @@
 /// Como o agregador trata uma tecla pressionada.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum KeyKind {
-    /// Caractere digitado: só é contado, nunca gravado.
+    /// Caractere digitado: entra no texto e na contagem.
     Typing,
+    /// Apaga o último caractere do texto; não é passo nem conta como caractere.
+    Backspace,
     /// Tecla com significado ("Enter", "Ctrl+S"), gravada como evento `key`.
     Combo(String),
     Ignore,
@@ -38,8 +40,11 @@ fn key_name(vk: u32) -> Option<String> {
 }
 
 pub(crate) fn classify_key(vk: u32, ctrl: bool, alt: bool, shift: bool) -> KeyKind {
-    if is_modifier(vk) || vk == 0x08 {
-        return KeyKind::Ignore; // Backspace edita o texto; não é passo nem caractere novo
+    if vk == 0x08 {
+        return KeyKind::Backspace;
+    }
+    if is_modifier(vk) {
+        return KeyKind::Ignore;
     }
     let printable = is_printable(vk);
     // Ctrl+Alt+imprimível = AltGr no ABNT2: é digitação
@@ -61,6 +66,42 @@ pub(crate) fn classify_key(vk: u32, ctrl: bool, alt: bool, shift: bool) -> KeyKi
     }
     combo += &name;
     KeyKind::Combo(combo)
+}
+
+/// Compõe uma tecla morta com a letra seguinte ("´" + "a" = "á"); sem par na tabela, devolve os dois.
+pub(crate) fn compor(dead: char, base: char) -> String {
+    let (minusc, maiusc) = match (dead, base.to_ascii_lowercase()) {
+        ('´', 'a') => ('á', 'Á'),
+        ('´', 'e') => ('é', 'É'),
+        ('´', 'i') => ('í', 'Í'),
+        ('´', 'o') => ('ó', 'Ó'),
+        ('´', 'u') => ('ú', 'Ú'),
+        ('`', 'a') => ('à', 'À'),
+        ('`', 'e') => ('è', 'È'),
+        ('`', 'i') => ('ì', 'Ì'),
+        ('`', 'o') => ('ò', 'Ò'),
+        ('`', 'u') => ('ù', 'Ù'),
+        ('^', 'a') => ('â', 'Â'),
+        ('^', 'e') => ('ê', 'Ê'),
+        ('^', 'i') => ('î', 'Î'),
+        ('^', 'o') => ('ô', 'Ô'),
+        ('^', 'u') => ('û', 'Û'),
+        ('~', 'a') => ('ã', 'Ã'),
+        ('~', 'o') => ('õ', 'Õ'),
+        ('~', 'n') => ('ñ', 'Ñ'),
+        ('¨', 'a') => ('ä', 'Ä'),
+        ('¨', 'e') => ('ë', 'Ë'),
+        ('¨', 'i') => ('ï', 'Ï'),
+        ('¨', 'o') => ('ö', 'Ö'),
+        ('¨', 'u') => ('ü', 'Ü'),
+        _ => return format!("{dead}{base}"),
+    };
+    (if base.is_ascii_uppercase() {
+        maiusc
+    } else {
+        minusc
+    })
+    .to_string()
 }
 
 #[cfg(test)]
@@ -104,8 +145,24 @@ mod tests {
     }
 
     #[test]
+    fn backspace_e_tecla_propria() {
+        assert_eq!(classify_key(0x08, false, false, false), KeyKind::Backspace);
+    }
+
+    #[test]
+    fn tecla_morta_compoe_acento() {
+        assert_eq!(compor('´', 'a'), "á");
+        assert_eq!(compor('~', 'o'), "õ");
+        assert_eq!(compor('^', 'E'), "Ê");
+        assert_eq!(compor('`', 'a'), "à");
+        assert_eq!(compor('¨', 'u'), "ü");
+        assert_eq!(compor('~', 'n'), "ñ");
+        assert_eq!(compor('´', 'x'), "´x");
+    }
+
+    #[test]
     fn modifiers_backspace_and_unnamed_are_ignored() {
-        for vk in [0x10, 0x11, 0x12, 0xA0, 0xA2, 0xA4, 0x5B, 0x14, 0x08] {
+        for vk in [0x10, 0x11, 0x12, 0xA0, 0xA2, 0xA4, 0x5B, 0x14] {
             assert_eq!(
                 classify_key(vk, false, false, false),
                 KeyKind::Ignore,

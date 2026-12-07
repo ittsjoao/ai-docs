@@ -88,6 +88,7 @@ pub fn typ(t: u64, e: Element, chars: u32) -> Event {
         el: Some(e),
         chars,
         password: false,
+        text: String::new(),
     }
 }
 
@@ -104,14 +105,5 @@ pub fn win(t: u64, title: &str) -> Event {
         app: "erp.exe".into(),
         title: title.into(),
         url: None,
-    }
-}
-
-pub fn seg(start: u64, end: u64, text: &str) -> Segment {
-    Segment {
-        start,
-        end,
-        text: text.into(),
-        words: vec![],
     }
 }
