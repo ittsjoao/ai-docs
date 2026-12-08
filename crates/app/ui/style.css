@@ -452,3 +452,10 @@ body.com-assistente > #trilho, body.com-assistente > #principal, body.com-assist
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+/* ---------- outras gravações do mesmo POP ---------- */
+.outras { margin-top: 28px; padding-top: 16px; border-top: 1px solid var(--fio); }
+.outras h2 { font: 600 12px var(--ui); letter-spacing: .06em; text-transform: uppercase; color: var(--tinta-2); margin-bottom: 6px; }
+.outras ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 2px; }
+.link-sessao { background: none; border: 0; padding: 4px 0; color: var(--trilho); text-decoration: underline; text-underline-offset: 3px; text-align: left; }
+.link-sessao:hover { color: var(--tinta); }

@@ -16,6 +16,19 @@ pub struct SessionSummary {
     pub codigo: Option<String>,
     pub tipo: PopTipo,
     pub error: Option<String>,
+    /// Página da wiki do POP: a criada pela sessão ou a que a edição altera. Junta na lista as
+    /// gravações do mesmo POP.
+    pub doc_id: Option<String>,
+    /// Nome do POP sem código; numa edição ainda sem resultado, vem da `alvo` ("CÓD · Nome").
+    pub nome_pop: Option<String>,
+}
+
+/// "TI-03 · Nome" → (Some("TI-03"), "Nome"); sem o separador, só o nome.
+fn separar_alvo(alvo: &str) -> (Option<String>, String) {
+    match alvo.split_once(" · ") {
+        Some((cod, nome)) => (Some(cod.trim().to_string()), nome.trim().to_string()),
+        None => (None, alvo.trim().to_string()),
+    }
 }
 
 pub fn get_session<S: SessionStore>(
@@ -25,14 +38,24 @@ pub fn get_session<S: SessionStore>(
 ) -> CommandResult<SessionSummary> {
     let meta = store.meta(id)?;
     let facts = store.facts(id)?;
+    let (cod_alvo, nome_alvo) = match &meta.alvo {
+        Some(a) if meta.tipo == PopTipo::Editar => {
+            let (c, n) = separar_alvo(a);
+            (c, Some(n))
+        }
+        _ => (None, None),
+    };
+    let pop = facts.pop.as_ref();
     Ok(SessionSummary {
+        doc_id: pop.and_then(|p| p.doc_id.clone()).or(meta.alvo_id),
+        nome_pop: pop.and_then(|p| p.titulo.clone()).or(nome_alvo),
         id: meta.id,
         title: meta.title,
         started_at: meta.started_at,
         duration_ms: meta.duration_ms,
         status: derive_status(&facts, activity),
         url: facts.pop.as_ref().and_then(|p| p.url.clone()),
-        codigo: facts.pop.and_then(|p| p.codigo),
+        codigo: facts.pop.and_then(|p| p.codigo).or(cod_alvo),
         tipo: meta.tipo,
         error: facts.error,
     })
@@ -58,6 +81,8 @@ pub fn list_sessions<S: SessionStore>(
                 codigo: None,
                 tipo: PopTipo::default(),
                 error: Some(e.to_string()),
+                doc_id: None,
+                nome_pop: None,
             },
         })
         .collect::<Vec<_>>();

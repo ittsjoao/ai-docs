@@ -62,6 +62,7 @@ Nunca preencha uma seção com conteúdo inventado para "não ficar vazia".
 - **Uma ação por passo.** Verbo de ação no início, no estilo imperativo dos POPs publicados ("Acessar o módulo **Escrita Fiscal**", "Clicar em **Gravar**").
 - Nome de tela, botão, menu, campo ou aba em **negrito**, escrito exatamente como aparece no material (caminho de menu: `**Movimentos > Apuração**`).
 - Observação dentro de um passo: linha própria, um nível abaixo, começando com `Obs.:` (ex.: `    - Obs.: …`).
+- Tabela dentro de um passo (ex.: campos de um formulário e o que preencher em cada um): tabela Markdown logo abaixo do passo, recuada 4 espaços como subnível, com linha de cabeçalho. O PDF desenha a tabela no passo e a numeração continua depois dela.
 - Decisão: escreva os dois caminhos e o desfecho de cada um (`- a. Se houver compensação: …` / `- b. Se não houver: seguir para o passo 6.`).
 - O último item da DESCRIÇÃO é exatamente `Fim do processo.`
 - Português do Brasil. Nada de passos, telas, sistemas, prazos ou responsáveis que o material ou a pessoa não deram.

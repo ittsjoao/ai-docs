@@ -815,7 +815,7 @@ mod tests {
         mapear(&mut a, &[(0x50, "p"), (0x4D, "m")]);
         assert!(key(&mut a, 100, 0x4B, true, true).is_empty()); // Ctrl+Alt+K
         assert!(key(&mut a, 200, 0x4A, true, true).is_empty()); // Ctrl+Alt+J
-        // Alt+K não é o atalho: segue como atalho comum
+                                                                // Alt+K não é o atalho: segue como atalho comum
         assert_eq!(
             key(&mut a, 300, 0x4B, false, true),
             vec![Event::Key {

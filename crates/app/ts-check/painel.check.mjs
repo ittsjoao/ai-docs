@@ -99,3 +99,19 @@ const errado = htmlPainel({ det: escolheuExistente, texto: null, progresso: "", 
 assert.match(errado, /data-acao="converter-edicao">Atualizar “Criar vouchers” com esta gravação</);
 assert.doesNotMatch(errado, /data-acao="repetir"/);
 assert.match(htmlPainel({ det: { ...escolheuExistente, pagina_existente: null }, texto: null, progresso: "", inicio: null, sessoes: [], podeRepetir: true, menuAberto: false, mudancas: [] }), /data-acao="repetir"/);
+
+// lista por POP: criação e atualizações da mesma página viram uma linha só, com o código e o nome do POP
+{
+  const { agruparPorPop, htmlLista } = await import("../ui/lista.js");
+  const r = (id, started_at, extra) => ({ id, title: id, started_at, duration_ms: null, status: "published", url: null, codigo: null, tipo: "criar", error: null, doc_id: null, nome_pop: null, ...extra });
+  const sessoes = [
+    r("edicao", "2026-12-08T11:58:00-03:00", { tipo: "editar", status: "error", doc_id: "d3", codigo: "TI-03", nome_pop: "Criar vouchers" }),
+    r("outro", "2026-12-08T11:00:00-03:00", { status: "ready" }),
+    r("criacao", "2026-12-08T10:46:00-03:00", { doc_id: "d3", codigo: "TI-03", nome_pop: "Criar vouchers" }),
+  ];
+  const g = agruparPorPop(sessoes);
+  assert.deepEqual(g.map((x) => [x.atual.id, x.anteriores.map((a) => a.id)]), [["edicao", ["criacao"]], ["outro", []]]);
+  const html = htmlLista(sessoes, "criacao");
+  assert.equal((html.match(/<li>/g) || []).length, 2);
+  assert.match(html, /class="item sel" data-sessao="edicao"[\s\S]*TI-03[\s\S]*Criar vouchers/);
+}

@@ -67,6 +67,11 @@ IMAGEM = ('<w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><w
 NUM = ('<w:num w:numId="{}"><w:abstractNumId w:val="2"/><w:lvlOverride w:ilvl="0">'
        '<w:startOverride w:val="1"/></w:lvlOverride></w:num>')
 TIPO_IMAGEM = {"png": "image/png", "jpg": "image/jpeg", "jpeg": "image/jpeg"}
+LARGURA_TABELA_DXA = 9000
+RECUO_TABELA_DXA = 720
+BORDA = '<w:{} w:val="single" w:sz="4" w:space="0" w:color="BFBFBF"/>'
+CELULA_SEP_RX = re.compile(r"(?<!\\)\|")
+SEPARADOR_TABELA_RX = re.compile(r"\|?\s*:?-{3,}:?\s*(\|\s*:?-{3,}:?\s*)*\|?")
 
 
 def esc(texto):
@@ -163,10 +168,47 @@ class Doc:
         desenho = IMAGEM.format(cx=cx, cy=cy, id=DOCPR_BASE + n, descr=esc(legenda), rid=rid)
         return f"<w:p><w:pPr>{PPR_IMAGEM}</w:pPr>{desenho}</w:p>"
 
+    def tabela(self, linhas, recuo):
+        """Tabela em Markdown (`| a | b |`), também dentro de um passo: recuada com ele e sem
+        quebrar a numeração da lista. A primeira linha é o cabeçalho, em negrito."""
+        def celulas(s):
+            partes = [c.strip() for c in CELULA_SEP_RX.split(s.strip().strip("|"))]
+            return [c.replace("\\|", "|").replace("`", "") for c in partes]
+        linhas = [celulas(s) for s in linhas if not SEPARADOR_TABELA_RX.fullmatch(s.strip())]
+        colunas = max(len(c) for c in linhas)
+        recuo_dxa = RECUO_TABELA_DXA * recuo
+        largura = (LARGURA_TABELA_DXA - recuo_dxa) // colunas
+        bordas = "".join(BORDA.format(lado) for lado in ("top", "left", "bottom", "right", "insideH", "insideV"))
+        grade = "".join(f'<w:gridCol w:w="{largura}"/>' for _ in range(colunas))
+        out = [f'<w:tbl><w:tblPr><w:tblW w:w="{largura * colunas}" w:type="dxa"/>'
+               f'<w:tblInd w:w="{recuo_dxa}" w:type="dxa"/><w:tblBorders>{bordas}</w:tblBorders>'
+               '<w:tblLayout w:type="fixed"/><w:tblCellMar><w:left w:w="80" w:type="dxa"/>'
+               f'<w:right w:w="80" w:type="dxa"/></w:tblCellMar></w:tblPr><w:tblGrid>{grade}</w:tblGrid>']
+        for i, linha in enumerate(linhas):
+            out.append("<w:tr>")
+            for c in linha + [""] * (colunas - len(linha)):
+                fundo = '<w:shd w:val="clear" w:color="auto" w:fill="EEF2F7"/>' if i == 0 else ""
+                texto = self.run(c.replace("**", ""), True) if i == 0 else self.inline(c)
+                out.append(f'<w:tc><w:tcPr><w:tcW w:w="{largura}" w:type="dxa"/>{fundo}</w:tcPr>'
+                           f'<w:p><w:pPr><w:spacing w:before="20" w:after="20"/></w:pPr>{texto}</w:p></w:tc>')
+            out.append("</w:tr>")
+        # parágrafo vazio depois: o passo seguinte não cola na borda da tabela
+        out.append('</w:tbl><w:p><w:pPr><w:spacing w:after="60"/></w:pPr></w:p>')
+        return "".join(out)
+
     def corpo(self, md):
         out, secao, raiz = [], None, None
-        for linha in md.replace("\r", "").split("\n"):
+        tabela, recuo_tabela = [], 0
+        for linha in md.replace("\r", "").split("\n") + [""]:
             s = linha.strip()
+            if secao is not None and s.startswith("|"):
+                if not tabela:
+                    recuo_tabela = (len(linha) - len(linha.lstrip(" "))) // 4
+                tabela.append(s)
+                continue
+            if tabela:
+                out.append(self.tabela(tabela, recuo_tabela))
+                tabela = []
             if s.startswith("#"):
                 secao = s.lstrip("#").strip().upper()
                 raiz, self.num_secao = None, None

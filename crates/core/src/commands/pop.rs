@@ -131,7 +131,10 @@ pub fn refazer_pop<S: SessionStore, A: PopAgent>(
 
 /// Página da wiki que a pessoa preferiu atualizar no meio de uma criação: a skill termina com
 /// `fase: "erro"` e o `doc_id` dela no `result.json`, e a gravação serve para editar essa página.
-pub fn pagina_para_editar<S: SessionStore>(store: &S, id: &str) -> CommandResult<Option<PopResult>> {
+pub fn pagina_para_editar<S: SessionStore>(
+    store: &S,
+    id: &str,
+) -> CommandResult<Option<PopResult>> {
     if store.meta(id)?.tipo != PopTipo::Criar || store.pop(id)?.is_some() {
         return Ok(None);
     }

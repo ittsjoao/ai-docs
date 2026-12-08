@@ -130,6 +130,7 @@ Quando tudo estiver ok, não comente detalhes; diga só que está tudo pronto.
    | Contábil | CON | Contábil |
    | Legalização | LEG | Legalização |
    | Financeiro | FIN | Financeiro |
+   | TI-Operacional | TI | TI |
 
    Outra collection existente → pergunte o prefixo (3 letras, guarde em MAIÚSCULAS) e o nome do departamento que sai na capa do PDF.
    Departamento **sem collection** → pare: a skill não cria collections; oriente a pedir à TI que crie a collection (e dê permissão de edição). O estado fica salvo.
@@ -195,7 +196,7 @@ Grave a situação no `estado.json` (a pasta fica para uma retomada).
 Mesmas regras de padrão da criação. Página publicada **continua publicada** o tempo todo; nada muda nela antes do "ok".
 
 1. **Localizar:** a pessoa diz o código ou o nome. Busque com `list_documents(query=…)` (ou a árvore da collection) e confirme a página certa com ela (título e departamento).
-2. **Ler:** `fetch` da página: markdown, título, ícone, collection, página-mãe, linha do PDF. Crie `<PASTA>` = `<DOCS>\POPs\<CÓD> - <Nome>\`, grave `estado.json` (`modo: editar`, `fase: edicao-preparo`, ids, `departamento` pela tabela da Fase 4; fora dela, pergunte o nome da capa) e salve como `<PASTA>\original.md` **só o texto da página** (descarte o bloco de dados que vem antes dele; ver "Texto da página lido com `fetch`"). Ao gravar o `original.md`, apague de `<PASTA>` o `enviado.md` e os `comparar-*.md` que existirem: são de uma sessão anterior (ex.: a criação deste POP) e fariam parecer que a página mudou na wiki.
+2. **Ler:** `fetch` da página: markdown, título, ícone, collection, página-mãe, linha do PDF. Crie `<PASTA>` = `<DOCS>\POPs\<CÓD> - <Nome>\`, grave `estado.json` (`modo: editar`, `fase: edicao-preparo`, ids, `departamento` pela tabela da Fase 4; fora dela, o prefixo do código da página (`TI-03` → `TI`); só pergunte o nome da capa se a página não tiver código) e salve como `<PASTA>\original.md` **só o texto da página** (descarte o bloco de dados que vem antes dele; ver "Texto da página lido com `fetch`"). Ao gravar o `original.md`, apague de `<PASTA>` o `enviado.md` e os `comparar-*.md` que existirem: são de uma sessão anterior (ex.: a criação deste POP) e fariam parecer que a página mudou na wiki.
 3. **Montar o `pop.md`:** copie o texto da página (sem o bloco de dados do `fetch`) e
    - **remova a linha `📄 **PDF do POP:** …`** e a linha em branco seguinte (ela volta só na aplicação, com o anexo novo; `validar` rejeita essa linha);
    - listas aninhadas vêm do `fetch` com recuo de 3 ou 5 espaços e marcadores `*`: deixe como estão, o `normalizar` (passo 4) corrige; não ajuste à mão;

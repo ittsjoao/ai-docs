@@ -269,12 +269,16 @@ fn erro_com_pagina(doc_id: Option<&str>) -> Vec<u8> {
 fn criacao_que_escolheu_pagina_existente_vira_edicao_dela() {
     let store = sessao(PopTipo::Criar, None);
     store.edit_sess("s1", |s| {
-        s.files.insert("result.json".into(), erro_com_pagina(Some("doc-9")));
-        s.files.insert("estado.json".into(), b"{\"modo\":\"criar\"}".to_vec());
+        s.files
+            .insert("result.json".into(), erro_com_pagina(Some("doc-9")));
+        s.files
+            .insert("estado.json".into(), b"{\"modo\":\"criar\"}".to_vec());
         s.ajustes.push("antigo".into());
     });
     assert_eq!(
-        pagina_para_editar(&store, "s1").unwrap().and_then(|p| p.doc_id),
+        pagina_para_editar(&store, "s1")
+            .unwrap()
+            .and_then(|p| p.doc_id),
         Some("doc-9".into())
     );
     let agent = FakeAgent::ok();
@@ -304,7 +308,8 @@ fn sem_pagina_escolhida_nao_converte() {
     // edição não se converte de novo
     let editar = sessao(PopTipo::Editar, None);
     editar.edit_sess("s1", |s| {
-        s.files.insert("result.json".into(), erro_com_pagina(Some("doc-9")));
+        s.files
+            .insert("result.json".into(), erro_com_pagina(Some("doc-9")));
     });
     assert_eq!(pagina_para_editar(&editar, "s1").unwrap(), None);
 }
