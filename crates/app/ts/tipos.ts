@@ -21,7 +21,7 @@ export interface NovaGravacao { titulo: string; tipo: PopTipo; alvo: string | nu
 export interface PopWiki { id: string; codigo: string; nome: string; departamento: string; url: string | null; }
 /** `atualizado_em`: hora da busca em UTC (RFC 3339). */
 export interface ListaPops { pops: PopWiki[]; atualizado_em: string | null; }
-export interface Resumo { id: string; title: string; started_at: string; duration_ms: number | null; status: Status; url: string | null; codigo: string | null; tipo: PopTipo; error: string | null; }
+export interface Resumo { id: string; title: string; started_at: string; duration_ms: number | null; status: Status; url: string | null; codigo: string | null; tipo: PopTipo; error: string | null; doc_id: string | null; nome_pop: string | null; }
 /** Um passo montado da gravação (`candidates.json`); `t` em ms desde o início. */
 export type TipoCandidato = "click" | "double_click" | "fill" | "drag" | "key" | "switch";
 export type Marca = "important" | "no_change" | "possible_error" | "noise" | "after_auto_pause";

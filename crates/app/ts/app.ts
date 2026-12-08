@@ -12,7 +12,7 @@ import {
   atalhoDoTeclado, atalhosAlterados, atalhosSalvos, decidirSaida, htmlAssistente, htmlConfiguracoes, htmlLinkReserva, novoAssistente, tudoOk,
   DICA_CAPTURA, ERRO_ATALHOS_IGUAIS, type RespostaSaida, type ChaveAtalho, type Execucao,
 } from "./configuracao.js";
-import { htmlLista } from "./lista.js";
+import { agruparPorPop, grupoDe, htmlLista } from "./lista.js";
 import { htmlPainel, htmlPrimeiroUso, htmlFalhaCarga, recadoDoFim, rotuloPop } from "./painel.js";
 import { htmlRegistro, abrirPrint, ligarPrint } from "./registro.js";
 
@@ -390,6 +390,10 @@ function renderPainel(): void {
     det: d, texto: st.texto, progresso: st.progresso[d.id] ?? "", inicio: st.inicio, sessoes: st.sessoes,
     podeRepetir: !!st.ultima[d.id] || !temRascunho(d) && !publicado(d), menuAberto: st.menu, mudancas: st.prints[d.id]?.lista ?? [],
     recado: st.recados[d.id] ?? null,
+    outras: (() => {
+      const g = grupoDe(agruparPorPop(st.sessoes), d.id);
+      return g ? [g.atual, ...g.anteriores].filter((s) => s.id !== d.id) : [];
+    })(),
   }));
   carregarFiguras(d.id, p);
   alinharMenu(p);

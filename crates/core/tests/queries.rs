@@ -88,3 +88,23 @@ fn broken_session_is_listed_as_error() {
     assert_eq!(list[1].status, SessionStatus::Error);
     assert!(list[1].error.is_some());
 }
+
+#[test]
+fn edicao_sem_resultado_tem_a_pagina_codigo_e_nome_da_alvo() {
+    let store = FakeStore::default();
+    let mut m = meta("e", "mudanças no pop", "2026-12-08T11:58:00-03:00");
+    m.tipo = PopTipo::Editar;
+    m.alvo = Some("TI-03 · Criar vouchers".into());
+    m.alvo_id = Some("doc-3".into());
+    store.s.lock().unwrap().insert(
+        "e".into(),
+        Sess {
+            meta: Some(m),
+            ..Default::default()
+        },
+    );
+    let s = get_session(&store, "e", None).unwrap();
+    assert_eq!(s.doc_id.as_deref(), Some("doc-3"));
+    assert_eq!(s.codigo.as_deref(), Some("TI-03"));
+    assert_eq!(s.nome_pop.as_deref(), Some("Criar vouchers"));
+}

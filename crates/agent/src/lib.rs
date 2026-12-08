@@ -25,7 +25,7 @@ use serde_json::Value;
 
 /// Ferramentas liberadas (spec §7.2). `Write(...)` não libera escrita: a regra de arquivo é
 /// `Edit` (validação de 2026-10-04). Na wiki só leitura, criar e atualizar: nada é apagado.
-const ALLOWED_TOOLS: [&str; 29] = [
+const ALLOWED_TOOLS: [&str; 30] = [
     "Read(./**)",
     "Read(~/.claude/skills/criar-pop/**)",
     "Glob",
@@ -44,6 +44,8 @@ const ALLOWED_TOOLS: [&str; 29] = [
     "mcp__Wiki_Auster__list_collection_documents",
     "mcp__Wiki_Auster__list_documents",
     "mcp__Wiki_Auster__fetch",
+    // histórico de versões da página: "como era antes" numa edição
+    "mcp__Wiki_Auster__get_document_changes",
     "mcp__Wiki_Auster__create_document",
     "mcp__Wiki_Auster__update_document",
     "mcp__Wiki_Auster__create_attachment",

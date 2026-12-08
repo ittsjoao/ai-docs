@@ -75,8 +75,14 @@ fn comando_py_monta_caminho_do_script() {
 #[test]
 fn baixar_recusa_caminho_fora_da_pasta() {
     let e = env(None, None);
-    assert_eq!(run(&args(&["baixar", "https://x/y", "C:\\x.html"]), &e).0, 2);
-    assert_eq!(run(&args(&["baixar", "https://x/y", "..\\x.html"]), &e).0, 2);
+    assert_eq!(
+        run(&args(&["baixar", "https://x/y", "C:\\x.html"]), &e).0,
+        2
+    );
+    assert_eq!(
+        run(&args(&["baixar", "https://x/y", "..\\x.html"]), &e).0,
+        2
+    );
     assert_eq!(run(&args(&["baixar", "https://x/y", "../x.html"]), &e).0, 2);
 }
 

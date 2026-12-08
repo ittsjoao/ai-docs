@@ -1,7 +1,7 @@
 // Centro da tela: placa, título com código, selo de estado, ações e o texto do POP (ou o andamento da IA).
 import type { Detalhe, Inicio, MudancaPrint, PopFase, PopResult, Resumo, Status } from "./tipos.js";
 import { icone } from "./icones.js";
-import { esc } from "./texto.js";
+import { esc, quando } from "./texto.js";
 import { markdownPop, camposPop, figuraPadrao, type Figura } from "./markdown.js";
 import { AO_VIVO } from "./lista.js";
 
@@ -19,6 +19,15 @@ export interface ContextoPainel {
   mudancas: MudancaPrint[];
   /** `mensagem` da última ação da IA, até a pessoa clicar em "Entendi" ou disparar outra ação. */
   recado: string | null;
+  /** As outras gravações do mesmo POP (criação e atualizações), da mais recente à mais antiga. */
+  outras?: Resumo[];
+}
+
+/** Outras gravações do mesmo POP: a lista mostra o POP uma vez só, e daqui se abre cada uma. */
+function htmlOutras(outras: Resumo[]): string {
+  if (!outras.length) return "";
+  const item = (s: Resumo) => `<li><button type="button" class="link-sessao" data-sessao="${esc(s.id)}">${esc(quando(s.started_at))} · ${s.tipo === "editar" ? "atualização" : "criação"} · ${SELO[s.status]}</button></li>`;
+  return `<section class="outras"><h2>Outras gravações deste POP</h2><ul>${outras.map(item).join("")}</ul></section>`;
 }
 
 const SELO: Record<Status, string> = {
@@ -45,7 +54,7 @@ const FASE_STATUS: Partial<Record<PopFase, Status>> = {
 
 /** Como o POP se chama na wiki: `CÓD · Título`, ou só o título sem código. */
 export function rotuloPop(d: Detalhe): string {
-  const nome = d.pop?.titulo || d.title;
+  const nome = d.pop?.titulo || d.nome_pop || d.title;
   return d.codigo ? `${d.codigo} · ${nome}` : nome;
 }
 
@@ -225,7 +234,7 @@ export function htmlPainel(c: ContextoPainel): string {
       ${htmlAcoes(c, !!motivo)}
     </div>
     ${motivo ? `<p class="dica trava">${motivo}</p>` : ""}
-    ${erro}${andamento}${recado}${corpo}`;
+    ${erro}${andamento}${recado}${corpo}${htmlOutras(c.outras ?? [])}`;
 }
 
 /** Nenhuma gravação ainda. */
