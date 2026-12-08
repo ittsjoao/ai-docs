@@ -44,6 +44,8 @@ pub trait SessionStore {
     /// Apaga tudo o que a IA produziu (pop.md, perguntas, respostas, conversa, ajustes,
     /// result.json, pop.json); `estado.json` fica.
     fn clear_ia(&self, id: &str) -> PortResult<()>;
+    /// Apaga o `estado.json` da skill (a sessão passa de criação a edição). Ausente conta como ok.
+    fn clear_estado(&self, id: &str) -> PortResult<()>;
     /// Apaga a pasta da sessão. Pasta inexistente conta como ok.
     fn delete(&self, id: &str) -> PortResult<()>;
     /// Contrato que o adapter de disco (plano 03) deve reproduzir:

@@ -203,7 +203,10 @@ export function htmlPainel(c: ContextoPainel): string {
 
   const erro = d.status === "error" ? `<div class="falha" role="alert">
       <p><strong>Não deu certo.</strong> ${esc(d.error || "A última ação parou no meio.")}</p>
-      ${c.podeRepetir ? btn("repetir", "Tentar de novo", "pri") : ""}
+      ${d.pagina_existente
+        // a pessoa escolheu atualizar a página que já existe: a mesma gravação serve para isso
+        ? btn("converter-edicao", `Atualizar “${esc(d.pagina_existente)}” com esta gravação`, "pri")
+        : c.podeRepetir ? btn("repetir", "Tentar de novo", "pri") : ""}
     </div>` : "";
   const andamento = d.status === "processing" || d.status === "generating" ? htmlAndamento(c) : "";
   const editavel = c.texto !== null && printsEditaveis(d);

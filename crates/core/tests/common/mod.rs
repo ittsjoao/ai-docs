@@ -138,7 +138,12 @@ impl SessionStore for FakeStore {
             s.respostas = None;
             s.conversa.clear();
             s.ajustes.clear();
+            s.files.remove("result.json");
         });
+        Ok(())
+    }
+    fn clear_estado(&self, id: &str) -> Result<()> {
+        self.edit(id, |s| s.files.remove("estado.json"));
         Ok(())
     }
     fn delete(&self, id: &str) -> Result<()> {

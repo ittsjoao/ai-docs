@@ -26,6 +26,7 @@ const AJUSTES: &str = "ajustes.jsonl";
 const ERROR: &str = "error.txt";
 const PERGUNTAS: &str = "perguntas.json";
 const RESPOSTAS: &str = "respostas.json";
+const ESTADO: &str = "estado.json";
 
 /// Pasta de sessões em disco (spec §3). Cada sessão é uma subpasta com `session.json`.
 pub struct FsStore {
@@ -334,6 +335,10 @@ impl SessionStore for FsStore {
             remove_if_exists(&self.file(id, f), |p| fs::remove_file(p))?;
         }
         Ok(())
+    }
+
+    fn clear_estado(&self, id: &str) -> Result<()> {
+        remove_if_exists(&self.file(id, ESTADO), |p| fs::remove_file(p))
     }
 
     fn delete(&self, id: &str) -> Result<()> {
@@ -775,6 +780,9 @@ mod tests {
             .collect();
         restam.sort();
         assert_eq!(restam, vec!["estado.json", "session.json"]);
+        store.clear_estado("s").unwrap();
+        store.clear_estado("s").unwrap(); // ausente não é erro
+        assert!(!root.join("s").join("estado.json").exists());
         fs::remove_dir_all(root).unwrap();
     }
 }
