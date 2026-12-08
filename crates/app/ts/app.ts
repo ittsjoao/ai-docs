@@ -654,6 +654,7 @@ document.addEventListener("click", async (ev) => {
     case "processar": return disparar(id, "processar");
     case "gerar": return disparar(id, "gerar");
     case "repetir": return d && repetir(d);
+    case "converter-edicao": return disparar(id, "converter_em_edicao");
     case "recarregar": return carregar();
     case "responder": return abrirDuvidas(id);
     case "ajuste": return abrirAjuste(st.prints[id]?.lista.length ?? 0);

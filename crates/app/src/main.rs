@@ -319,6 +319,7 @@ fn main() {
             commands::prints,
             commands::publicar,
             commands::refazer,
+            commands::converter_em_edicao,
             commands::cancelar,
             commands::perguntas,
             commands::responder,

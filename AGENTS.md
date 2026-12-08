@@ -24,6 +24,7 @@ Pops: app Windows (Tauri v2 + Rust) que grava um procedimento (cliques, texto di
 - area do `pops-cli tarjar` sempre entre aspas: o Windows PowerShell 5.1 transforma `0.0,0.0,1.0,1.0` sem aspas em `0,0,1,1`
 - atualizacao automatica (`tauri-plugin-updater`, `src/atualizacao.rs`): o Pops confere `latest.json` da ultima Release ao abrir e a cada 6 h; o build exige a chave `TAURI_SIGNING_PRIVATE_KEY` (secret do repo no CI, `~/.tauri/pops.key` local) e a `pubkey` do `tauri.conf.json` tem que ser o par dela; perder a chave deixa os Pops instalados sem atualizacao
 - publicar versao: subir `version` nos dois arquivos, merge no master e tag `v<versao>`; a Release leva o setup, o `.sig` e o `latest.json`
+- criacao em que a pessoa escolhe atualizar uma pagina existente: a skill termina com `fase: erro` e o `doc_id` dela no `result.json`; o app oferece "Atualizar ... com esta gravacao" (`converter_em_edicao`: vira `editar` com `alvo_id`, apaga a IA e o `estado.json`). `logs/` nao e apagado no refazer: a skill e instruida a nao ler
 - o MCP nao informa permissao por usuario; a lista de POPs vem dos `tool_result` do stream-json (nao do texto da IA) e a permissao de edicao so e conferida ao aplicar
 
 <!-- hooks:start — gerenciado por ~/.claude/scripts; edite la, nao aqui -->

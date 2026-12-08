@@ -149,6 +149,11 @@ pub async fn publicar(st: St<'_>, id: String) -> Result<AgentOutcome, ApiError> 
 }
 
 #[tauri::command]
+pub async fn converter_em_edicao(st: St<'_>, id: String) -> Result<AgentOutcome, ApiError> {
+    bloq(&st, move |a| a.converter_em_edicao(&id)).await
+}
+
+#[tauri::command]
 pub async fn refazer(st: St<'_>, id: String) -> Result<AgentOutcome, ApiError> {
     bloq(&st, move |a| a.refazer(&id)).await
 }

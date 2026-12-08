@@ -255,3 +255,56 @@ fn refazer_pop_publicado_e_recusado() {
         assert!(acoes(&agent).is_empty());
     }
 }
+
+fn erro_com_pagina(doc_id: Option<&str>) -> Vec<u8> {
+    serde_json::to_vec(&serde_json::json!({
+        "fase": "erro", "doc_id": doc_id, "url": null, "codigo": "TI-07",
+        "titulo": "Criar vouchers", "departamento": "TI", "pdf": null,
+        "mensagem": "Você escolheu atualizar a página que já existe."
+    }))
+    .unwrap()
+}
+
+#[test]
+fn criacao_que_escolheu_pagina_existente_vira_edicao_dela() {
+    let store = sessao(PopTipo::Criar, None);
+    store.edit_sess("s1", |s| {
+        s.files.insert("result.json".into(), erro_com_pagina(Some("doc-9")));
+        s.files.insert("estado.json".into(), b"{\"modo\":\"criar\"}".to_vec());
+        s.ajustes.push("antigo".into());
+    });
+    assert_eq!(
+        pagina_para_editar(&store, "s1").unwrap().and_then(|p| p.doc_id),
+        Some("doc-9".into())
+    );
+    let agent = FakeAgent::ok();
+    converter_em_edicao(&store, &agent, "s1", &mut |_| {}).unwrap();
+    let s = store.get("s1");
+    let m = s.meta.unwrap();
+    assert_eq!(m.tipo, PopTipo::Editar);
+    assert_eq!(m.alvo.as_deref(), Some("TI-07 · Criar vouchers"));
+    assert_eq!(m.alvo_id.as_deref(), Some("doc-9"));
+    assert_eq!(m.escopo, Some(Escopo::Inteiro));
+    assert!(s.ajustes.is_empty() && !s.files.contains_key("estado.json"));
+    assert_eq!(acoes(&agent), vec![PopAcao::Editar]);
+}
+
+#[test]
+fn sem_pagina_escolhida_nao_converte() {
+    let store = sessao(PopTipo::Criar, None);
+    store.edit_sess("s1", |s| {
+        s.files.insert("result.json".into(), erro_com_pagina(None));
+    });
+    assert_eq!(pagina_para_editar(&store, "s1").unwrap(), None);
+    let agent = FakeAgent::ok();
+    let err = converter_em_edicao(&store, &agent, "s1", &mut |_| {}).unwrap_err();
+    assert!(matches!(err, CommandError::InvalidState(_)));
+    assert_eq!(store.get("s1").meta.unwrap().tipo, PopTipo::Criar);
+    assert!(acoes(&agent).is_empty());
+    // edição não se converte de novo
+    let editar = sessao(PopTipo::Editar, None);
+    editar.edit_sess("s1", |s| {
+        s.files.insert("result.json".into(), erro_com_pagina(Some("doc-9")));
+    });
+    assert_eq!(pagina_para_editar(&editar, "s1").unwrap(), None);
+}

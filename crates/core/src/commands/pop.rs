@@ -2,7 +2,7 @@
 //! Quem grava `pop.json` é o agente; aqui só se decide a ação e se registra o erro.
 use super::error::finish;
 use super::{CommandError, CommandResult};
-use crate::domain::{PopAcao, PopFase, PopTipo, Respostas};
+use crate::domain::{Escopo, PopAcao, PopFase, PopResult, PopTipo, Respostas};
 use crate::ports::{AgentOutcome, PopAgent, SessionStore};
 
 /// Fase de erro vira `CommandError`; qualquer outro resultado passa.
@@ -126,6 +126,48 @@ pub fn refazer_pop<S: SessionStore, A: PopAgent>(
 ) -> CommandResult<AgentOutcome> {
     pode_gerar(store, id)?;
     store.clear_ia(id)?;
+    gerar_pop(store, agent, id, progress)
+}
+
+/// Página da wiki que a pessoa preferiu atualizar no meio de uma criação: a skill termina com
+/// `fase: "erro"` e o `doc_id` dela no `result.json`, e a gravação serve para editar essa página.
+pub fn pagina_para_editar<S: SessionStore>(store: &S, id: &str) -> CommandResult<Option<PopResult>> {
+    if store.meta(id)?.tipo != PopTipo::Criar || store.pop(id)?.is_some() {
+        return Ok(None);
+    }
+    let Ok(bytes) = store.read_file(id, "result.json") else {
+        return Ok(None);
+    };
+    Ok(serde_json::from_slice::<PopResult>(&bytes)
+        .ok()
+        .filter(|r| r.fase == PopFase::Erro && r.doc_id.is_some()))
+}
+
+/// Passa a sessão de criação para edição da página de `pagina_para_editar`, com a gravação
+/// inteira, e gera. O `estado.json` da criação sai junto com o resto da IA.
+pub fn converter_em_edicao<S: SessionStore, A: PopAgent>(
+    store: &S,
+    agent: &A,
+    id: &str,
+    progress: &mut dyn FnMut(&str),
+) -> CommandResult<AgentOutcome> {
+    let pagina = pagina_para_editar(store, id)?.ok_or(CommandError::InvalidState(
+        "não há página da wiki escolhida para atualizar",
+    ))?;
+    pode_gerar(store, id)?;
+    let mut meta = store.meta(id)?;
+    let nome = pagina.titulo.clone().unwrap_or_else(|| meta.title.clone());
+    meta.tipo = PopTipo::Editar;
+    meta.alvo = Some(match &pagina.codigo {
+        Some(c) => format!("{c} · {nome}"),
+        None => nome,
+    });
+    meta.alvo_id = pagina.doc_id;
+    meta.escopo = Some(Escopo::Inteiro);
+    meta.o_que_mudou = None;
+    store.clear_ia(id)?;
+    store.clear_estado(id)?;
+    store.save_meta(&meta)?;
     gerar_pop(store, agent, id, progress)
 }
 

@@ -7,8 +7,9 @@ use std::time::Duration;
 
 use screenmanual_agent::{AmbienteFaltando, LoginRequired, NAO_LISTOU};
 use screenmanual_core::commands::{
-    ajustar_pop, answer_questions, cancel_questions, delete_session, gerar_pop, process_session,
-    publicar_pop, refazer_pop, start_recording, stop_recording, CommandError,
+    ajustar_pop, answer_questions, cancel_questions, converter_em_edicao, delete_session,
+    gerar_pop, pagina_para_editar, process_session, publicar_pop, refazer_pop, start_recording,
+    stop_recording, CommandError,
 };
 use screenmanual_core::domain::{
     caminho_de_print_valido, Activity, Atalhos, Candidate, EdicaoPrint, Escopo, NovaGravacao,
@@ -274,6 +275,9 @@ pub struct Detalhe {
     pub escopo: Option<Escopo>,
     pub o_que_mudou: Option<String>,
     pub pasta: String,
+    /// Criação que terminou com a pessoa preferindo atualizar uma página que já existe: o nome
+    /// dela, para o botão que usa a gravação nessa edição.
+    pub pagina_existente: Option<String>,
 }
 
 type Handle<D> = <<D as Deps>::Recorder as Recorder>::Handle;
@@ -544,6 +548,8 @@ impl<D: Deps> App<D> {
             escopo: meta.escopo,
             o_que_mudou: meta.o_que_mudou,
             pasta: store.dir(id).display().to_string(),
+            pagina_existente: pagina_para_editar(store, id)?
+                .map(|p| p.titulo.unwrap_or_else(|| "a página da wiki".into())),
         })
     }
 
@@ -868,6 +874,14 @@ impl<D: Deps> App<D> {
         validar_id(id)?;
         self.com_ia(id, Acao::Gerar, None, |agent, p| {
             refazer_pop(self.deps.store(), agent, id, p)
+        })
+    }
+
+    /// Usa a gravação de uma criação para atualizar a página que a pessoa escolheu.
+    pub fn converter_em_edicao(&self, id: &str) -> Result<AgentOutcome, ApiError> {
+        validar_id(id)?;
+        self.com_ia(id, Acao::Gerar, None, |agent, p| {
+            converter_em_edicao(self.deps.store(), agent, id, p)
         })
     }
 

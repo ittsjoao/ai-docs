@@ -92,3 +92,10 @@ assert.equal(recadoDoFim(fim("ajustar", "   ")), null);
 assert.equal(recadoDoFim(fim("gerar")), null);
 
 console.log("painel ok");
+
+// criação que escolheu atualizar a página existente: o erro oferece usar a gravação nela, no lugar do "Tentar de novo"
+const escolheuExistente = { ...det("error"), error: "Você escolheu atualizar a página que já existe.", pagina_existente: "Criar vouchers" };
+const errado = htmlPainel({ det: escolheuExistente, texto: null, progresso: "", inicio: null, sessoes: [], podeRepetir: true, menuAberto: false, mudancas: [] });
+assert.match(errado, /data-acao="converter-edicao">Atualizar “Criar vouchers” com esta gravação</);
+assert.doesNotMatch(errado, /data-acao="repetir"/);
+assert.match(htmlPainel({ det: { ...escolheuExistente, pagina_existente: null }, texto: null, progresso: "", inicio: null, sessoes: [], podeRepetir: true, menuAberto: false, mudancas: [] }), /data-acao="repetir"/);
