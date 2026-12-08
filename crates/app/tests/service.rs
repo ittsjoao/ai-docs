@@ -10,8 +10,8 @@ use fakes::*;
 use screenmanual_app::*;
 use screenmanual_core::commands::CommandError;
 use screenmanual_core::domain::{
-    Atalho, EdicaoPrint, Escopo, NovaGravacao, PopAcao, PopFase, PopResult, PopTipo, Respostas,
-    SessionStatus, SkillStatus,
+    Atalho, Atalhos, EdicaoPrint, Escopo, NovaGravacao, PopAcao, PopFase, PopResult, PopTipo,
+    Respostas, SessionStatus, SkillStatus,
 };
 use screenmanual_core::ports::{AgentOutcome, SessionStore};
 use screenmanual_settings::AppConfig;
@@ -1279,4 +1279,15 @@ fn encerrar_cancela_a_busca_da_lista() {
     esperar(|| *app.deps().buscas.lock().unwrap() == 1);
     app.encerrar().unwrap();
     assert_eq!(t.join().unwrap().unwrap_err().kind, "cancelada");
+}
+
+#[test]
+fn notificacao_de_inicio_lembra_os_atalhos() {
+    assert_eq!(
+        texto_gravacao_iniciada(&Atalhos::default()),
+        (
+            "Gravação iniciada".into(),
+            "Ctrl+Alt+P pausa ou retoma · Ctrl+Alt+M marca um passo".into()
+        )
+    );
 }

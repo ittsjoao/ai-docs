@@ -11,8 +11,8 @@ use screenmanual_core::commands::{
     publicar_pop, refazer_pop, start_recording, stop_recording, CommandError,
 };
 use screenmanual_core::domain::{
-    caminho_de_print_valido, Activity, Candidate, EdicaoPrint, Escopo, NovaGravacao, Perguntas,
-    PopFase, PopResult, PopWiki, Respostas, SessionStatus, SkillStatus,
+    caminho_de_print_valido, Activity, Atalhos, Candidate, EdicaoPrint, Escopo, NovaGravacao,
+    Perguntas, PopFase, PopResult, PopWiki, Respostas, SessionStatus, SkillStatus,
 };
 use screenmanual_core::ports::{
     AgentOutcome, AreaForaDoPrint, Cancelada, Imaging, PopAgent, PrintIlegivel, Recorder,
@@ -114,6 +114,17 @@ pub fn texto_perguntas(titulo: &str) -> (String, String) {
     (
         format!("A IA tem perguntas: {titulo}"),
         "Abra o Pops para responder.".into(),
+    )
+}
+
+/// (título, corpo) da notificação quando a gravação começa: lembra os atalhos em uso.
+pub fn texto_gravacao_iniciada(atalhos: &Atalhos) -> (String, String) {
+    (
+        "Gravação iniciada".into(),
+        format!(
+            "{} pausa ou retoma · {} marca um passo",
+            atalhos.pausar, atalhos.marcar
+        ),
     )
 }
 

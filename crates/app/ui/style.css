@@ -226,10 +226,11 @@ h1 .ponto { color: var(--tinta-2); margin: 0 10px; font-weight: 400; }
 .salvo:empty { display: none; }
 .botoes { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 8px; }
 .config > .botoes { padding-top: 16px; border-top: 1px solid var(--fio); }
-.atalhos { display: grid; gap: 8px; }
-.atalhos div { display: flex; flex-wrap: wrap; gap: 6px 14px; align-items: center; }
-.atalhos dt { min-width: 104px; }
-.atalhos dd { margin: 0; flex: 1 1 180px; }
+.atalhos { display: grid; gap: 6px; }
+.atalhos div { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: center; justify-content: space-between; max-width: 400px; }
+.atalhos dd { margin: 0; display: flex; align-items: center; gap: 2px; }
+.btn.lapis { padding: 5px; background: transparent; color: var(--tinta-2); }
+.btn.lapis:hover:not(:disabled) { background: var(--faixa); color: var(--tinta); }
 kbd.captura { border-color: var(--trilho); color: var(--trilho); }
 .atalho-aviso { margin-top: 8px; min-height: 1.4em; }
 .atalho-aviso.falhou { color: var(--erro); }

@@ -9,6 +9,7 @@ use screenmanual_settings::AppConfig;
 use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::atualizacao;
 use crate::real::RealDeps;
 use crate::AppState;
 
@@ -227,4 +228,22 @@ pub async fn excluir(st: St<'_>, id: String) -> Result<(), ApiError> {
 #[tauri::command]
 pub async fn cancelar_perguntas(st: St<'_>, id: String) -> Result<(), ApiError> {
     bloq(&st, move |a| a.cancelar_perguntas(&id)).await
+}
+
+/// Versão nova já encontrada, se houver; o evento `atualizacao` pode ter saído antes da UI ouvir.
+#[tauri::command]
+pub fn atualizacao_pendente() -> Option<String> {
+    atualizacao::versao_pendente()
+}
+
+/// Instala a versão nova; recusa com gravação ou geração em andamento.
+#[tauri::command]
+pub async fn atualizar(st: St<'_>) -> Result<(), ApiError> {
+    if st.ocupado() {
+        return Err(ApiError::new(
+            "ocupado",
+            "Termine a gravação ou espere a IA antes de atualizar.",
+        ));
+    }
+    atualizacao::instalar().await
 }

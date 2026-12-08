@@ -65,6 +65,7 @@ export type Evento =
   | { evento: "login_url"; passo: PassoId; url: string }
   | { evento: "pedir_titulo" }
   | { evento: "aviso"; texto: string }
+  | { evento: "atualizacao"; versao: string }
   | { evento: "confirmar_sair" };
 /** Área de um print em pixels da imagem original. */
 export interface RetPrint { x: number; y: number; w: number; h: number; }

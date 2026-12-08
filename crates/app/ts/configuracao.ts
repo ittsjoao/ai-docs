@@ -223,9 +223,9 @@ function htmlAtalhos(salvos: Atalhos, a: Atalhos, capturando: ChaveAtalho | null
   const frase = gravando ? ATALHOS_GRAVANDO : capturando ? DICA_CAPTURA : iguais ? ERRO_ATALHOS_IGUAIS : aviso;
   const linhas = (Object.keys(ROTULO_ATALHO) as ChaveAtalho[]).map((k) => {
     const em = capturando === k;
-    return `<div><dt>${em ? `<kbd class="captura">Aperte…</kbd>` : `<kbd>${esc(a[k])}</kbd>`}</dt>
-      <dd>${ROTULO_ATALHO[k].dica}</dd>
-      <button type="button" class="btn sec" data-acao="trocar-atalho" data-atalho="${k}" aria-label="Trocar o atalho de ${ROTULO_ATALHO[k].nome.toLowerCase()}"${em ? ` aria-pressed="true"` : ""}${gravando ? " disabled" : ""}>${em ? "Cancelar" : "Trocar"}</button></div>`;
+    const nome = ROTULO_ATALHO[k].nome.toLowerCase();
+    return `<div><dt>${ROTULO_ATALHO[k].dica}</dt>
+      <dd>${em ? `<kbd class="captura">Aperte…</kbd>` : `<kbd>${esc(a[k])}</kbd>`}<button type="button" class="btn lapis" data-acao="trocar-atalho" data-atalho="${k}" aria-label="${em ? `Cancelar a troca do atalho de ${nome}` : `Alterar o atalho de ${nome}`}" title="${em ? "Cancelar" : "Alterar"}"${em ? ` aria-pressed="true"` : ""}${gravando ? " disabled" : ""}>${icone(em ? "x" : "pencil")}</button></dd></div>`;
   }).join("");
   return `<dl class="atalhos">${linhas}</dl>
     <p class="dica atalho-aviso${iguais && !capturando ? " falhou" : ""}" role="status">${esc(frase)}</p>

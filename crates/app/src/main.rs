@@ -1,12 +1,15 @@
 //! Composition root do app (spec §4, adendo 2026-10-05 §3).
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod atualizacao;
 mod commands;
 mod real;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use screenmanual_app::{texto_notificacao, texto_perguntas, App, EstadoGravacao, Evento};
+use screenmanual_app::{
+    texto_gravacao_iniciada, texto_notificacao, texto_perguntas, App, EstadoGravacao, Evento,
+};
 use screenmanual_core::domain::{Atalho, Atalhos};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
@@ -141,7 +144,15 @@ fn ao_evento(app: &AppHandle, ev: Evento) {
                 }
                 mostrar(app);
             } else if !ATALHOS.swap(true, Ordering::SeqCst) {
+                // parado -> gravando: a gravação acabou de começar
                 registrar_atalhos(app);
+                let (titulo, corpo) = texto_gravacao_iniciada(&atuais());
+                let _ = app
+                    .notification()
+                    .builder()
+                    .title(titulo)
+                    .body(corpo)
+                    .show();
             }
         }
         // a pessoa mesma clicou em Cancelar: não é falha para notificar
@@ -237,6 +248,7 @@ fn main() {
         }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(|app, atalho, ev| {
@@ -273,6 +285,7 @@ fn main() {
             ));
             app.manage(state);
             criar_bandeja(app.handle())?;
+            atualizacao::vigiar(app.handle().clone());
             Ok(())
         })
         .on_window_event(|w, ev| {
@@ -283,6 +296,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::inicio,
+            commands::atualizacao_pendente,
+            commands::atualizar,
             commands::sessoes,
             commands::detalhe,
             commands::registro,
