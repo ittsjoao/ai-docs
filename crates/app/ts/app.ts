@@ -367,7 +367,7 @@ function renderFaixa(): void {
   const avisos: string[] = [];
   if (st.inicio?.claude_erro) avisos.push(`<span>O Claude Code não está instalado neste computador. Sem ele a IA não escreve o POP.</span>`);
   if (st.login) avisos.push(`<span>Sua sessão do Claude expirou.${instalando?.url ? ` ${htmlLinkReserva(instalando.url)}` : ""}</span><button type="button" class="btn sec" data-acao="login"${instalando ? ` aria-disabled="true"` : ""}>${instalando?.acao === "entrar" ? "Abrindo o navegador…" : "Fazer login"}</button>`);
-  if (st.atualizacao) avisos.push(`<span>A versão ${esc(st.atualizacao)} do Pops está disponível. O Pops fecha, instala e abre de novo.</span><button type="button" class="btn sec" data-acao="atualizar"${st.atualizando ? ` aria-disabled="true"` : ""}>${st.atualizando ? "Baixando…" : "Atualizar"}</button>`);
+  if (st.atualizacao) avisos.push(`<span>A versão ${esc(st.atualizacao)} do Pops está disponível. O Pops fecha, instala e abre de novo.</span><button type="button" class="btn sec" data-acao="instalar-versao"${st.atualizando ? ` aria-disabled="true"` : ""}>${st.atualizando ? "Baixando…" : "Atualizar"}</button>`);
   if (st.aviso) avisos.push(`<span>${esc(st.aviso)}</span><button type="button" class="btn sec icone" data-acao="fechar-aviso" aria-label="Fechar aviso">${icone("x")}</button>`);
   trocar($("#faixa"), avisos.map((a) => `<p class="aviso">${icone("circle-alert")}${a}</p>`).join(""));
 }
@@ -392,6 +392,13 @@ function renderPainel(): void {
     recado: st.recados[d.id] ?? null,
   }));
   carregarFiguras(d.id, p);
+  alinharMenu(p);
+}
+
+/** O menu ⋯ abre para a direita; se passar da borda do painel (botão no fim da linha), abre para a esquerda. */
+function alinharMenu(p: HTMLElement): void {
+  const m = p.querySelector<HTMLElement>(".menu");
+  if (m && m.getBoundingClientRect().right > p.getBoundingClientRect().right) m.classList.add("a-esquerda");
 }
 
 // ---------- prints do rascunho ----------
@@ -746,7 +753,7 @@ document.addEventListener("click", async (ev) => {
       return;
     case "passo": return executarPasso(b.dataset.passo as PassoId);
     case "fechar-aviso": st.aviso = ""; return render();
-    case "atualizar":
+    case "instalar-versao":
       if (st.atualizando) return;
       st.atualizando = true;
       render();

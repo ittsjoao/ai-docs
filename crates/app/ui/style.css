@@ -139,13 +139,14 @@ h1 .ponto { color: var(--tinta-2); margin: 0 10px; font-weight: 400; }
 
 .mais { position: relative; }
 .menu {
-  position: absolute; z-index: 5; top: calc(100% + 4px); right: 0; min-width: 190px;
+  position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; min-width: 190px;
   display: flex; flex-direction: column; padding: 4px 0; background: var(--papel); border: 1px solid var(--borda); border-radius: 6px;
 }
 .menu button { background: transparent; border: 0; padding: 8px 14px; text-align: left; font-size: 13.5px; }
 .menu button:hover:not(:disabled), .menu button:focus-visible { background: var(--faixa); outline-offset: -2px; }
 .menu button:disabled { color: var(--tinta-2); opacity: .7; }
 .menu .perigo { color: var(--erro); }
+.menu.a-esquerda { left: auto; right: 0; }
 
 .falha {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 16px;
