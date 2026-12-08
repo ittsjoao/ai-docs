@@ -113,9 +113,10 @@ assert.match(comConfigurado(true), /Tudo pronto neste computador\./);
 assert.match(comConfigurado(false), /Falta terminar a configuração\./);
 assert.match(comConfigurado(null), /Ainda não conferida\./);
 
-// atalhos: cada um com "Trocar"; sem mudança não há "Salvar atalhos"
-assert.match(cfg, /data-acao="trocar-atalho" data-atalho="pausar"[^>]*>Trocar</);
-assert.match(cfg, /data-acao="trocar-atalho" data-atalho="marcar"[^>]*>Trocar</);
+// atalhos: cada um com um lápis ao lado (sem botão "Trocar"); sem mudança não há "Salvar atalhos"
+assert.match(cfg, /data-acao="trocar-atalho" data-atalho="pausar" aria-label="Alterar o atalho de pausar"/);
+assert.match(cfg, /data-acao="trocar-atalho" data-atalho="marcar" aria-label="Alterar o atalho de marcar"/);
+assert.doesNotMatch(cfg, />Trocar</);
 assert.doesNotMatch(cfg, /salvar-atalhos/);
 const config = { modelo_claude: "sonnet", python: null, captura: { atalhos: { pausar: "Ctrl+Alt+K", marcar: "Ctrl+Alt+7" } } };
 assert.deepEqual(atalhosSalvos(config), { pausar: "Ctrl+Alt+K", marcar: "Ctrl+Alt+7" });
@@ -130,19 +131,19 @@ const sujo = htmlConfiguracoes({ config, inicio, salvo: "", instalando: false, a
 assert.match(sujo, /<kbd>Ctrl\+Alt\+J<\/kbd>/);
 assert.match(sujo, /data-acao="salvar-atalhos">Salvar atalhos/);
 assert.match(sujo, /data-acao="descartar-atalhos"/);
-// capturando: o botão vira Cancelar e a dica explica a regra
+// capturando: o lápis vira X de cancelar e a dica explica a regra
 const cap = htmlConfiguracoes({ config, inicio, salvo: "", instalando: false, atalhos: salvos, capturando: "pausar" });
 assert.match(cap, /Aperte…/);
-assert.match(cap, /data-atalho="pausar"[^>]*>Cancelar</);
+assert.match(cap, /data-atalho="pausar" aria-label="Cancelar a troca do atalho de pausar"[^>]*aria-pressed="true"/);
 assert.match(cap, /Ctrl e Alt juntos com uma letra ou número/);
 // os dois iguais: frase de erro e Salvar travado
 const iguais = htmlConfiguracoes({ config, inicio, salvo: "", instalando: false, atalhos: { pausar: "Ctrl+Alt+K", marcar: "Ctrl+Alt+K" } });
 assert.match(iguais, /Os dois atalhos precisam ser diferentes\./);
 assert.match(iguais, /data-acao="salvar-atalhos" disabled/);
 
-// gravando: Trocar e Salvar travados, com a frase de por quê
+// gravando: lápis e Salvar travados, com a frase de por quê
 const grav = htmlConfiguracoes({ config, inicio: { ...inicio, gravacao: "gravando" }, salvo: "", instalando: false, atalhos: mudado });
-assert.match(grav, /data-atalho="pausar"[^>]* disabled>Trocar/);
+assert.match(grav, /data-atalho="pausar"[^>]* disabled>/);
 assert.match(grav, /data-acao="salvar-atalhos" disabled/);
 assert.match(grav, /Pare a gravação antes de trocar os atalhos\./);
 

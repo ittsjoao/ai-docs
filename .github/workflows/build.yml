@@ -54,6 +54,8 @@ jobs:
       - name: instalador
         if: github.event_name != 'pull_request'
         shell: pwsh
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: ./scripts/build-instalador.ps1
 
       - uses: actions/upload-artifact@v4
@@ -64,10 +66,15 @@ jobs:
             target/release/Pops.exe
             target/release/pops-cli.exe
             target/release/bundle/nsis/Pops_*.exe
+            target/release/bundle/nsis/latest.json
 
       - name: release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           name: Pops ${{ github.ref_name }}
-          files: target/release/bundle/nsis/Pops_*.exe
+          # latest.json na Release mais recente é o que o Pops instalado confere para se atualizar
+          files: |
+            target/release/bundle/nsis/Pops_*.exe
+            target/release/bundle/nsis/Pops_*.exe.sig
+            target/release/bundle/nsis/latest.json

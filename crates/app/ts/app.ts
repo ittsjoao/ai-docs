@@ -56,6 +56,9 @@ const st = {
   ass: novoAssistente(false),
   aviso: "",
   login: false,
+  /** Versão nova do Pops pronta para instalar. */
+  atualizacao: null as string | null,
+  atualizando: false,
   /** A lista não carregou: o painel mostra o erro com "Tentar de novo". */
   falha: "",
   /** "Tentar de novo": a última ação disparada para cada sessão. */
@@ -354,6 +357,7 @@ function renderFaixa(): void {
   const avisos: string[] = [];
   if (st.inicio?.claude_erro) avisos.push(`<span>O Claude Code não está instalado neste computador. Sem ele a IA não escreve o POP.</span>`);
   if (st.login) avisos.push(`<span>Sua sessão do Claude expirou.${instalando?.url ? ` ${htmlLinkReserva(instalando.url)}` : ""}</span><button type="button" class="btn sec" data-acao="login"${instalando ? ` aria-disabled="true"` : ""}>${instalando?.acao === "entrar" ? "Abrindo o navegador…" : "Fazer login"}</button>`);
+  if (st.atualizacao) avisos.push(`<span>A versão ${esc(st.atualizacao)} do Pops está disponível. O Pops fecha, instala e abre de novo.</span><button type="button" class="btn sec" data-acao="atualizar"${st.atualizando ? ` aria-disabled="true"` : ""}>${st.atualizando ? "Baixando…" : "Atualizar"}</button>`);
   if (st.aviso) avisos.push(`<span>${esc(st.aviso)}</span><button type="button" class="btn sec icone" data-acao="fechar-aviso" aria-label="Fechar aviso">${icone("x")}</button>`);
   trocar($("#faixa"), avisos.map((a) => `<p class="aviso">${icone("circle-alert")}${a}</p>`).join(""));
 }
@@ -732,6 +736,14 @@ document.addEventListener("click", async (ev) => {
       return;
     case "passo": return executarPasso(b.dataset.passo as PassoId);
     case "fechar-aviso": st.aviso = ""; return render();
+    case "atualizar":
+      if (st.atualizando) return;
+      st.atualizando = true;
+      render();
+      // deu certo: o Pops fecha para o instalador; daqui só volta com erro
+      await tentar(() => invoke("atualizar"));
+      st.atualizando = false;
+      return render();
     case "fechar-recado":
       delete st.recados[id];
       render();
@@ -842,6 +854,9 @@ __TAURI__.event.listen<Evento>("app", async ({ payload: ev }) => {
     case "aviso":
       st.aviso = ev.texto;
       return render();
+    case "atualizacao":
+      st.atualizacao = ev.versao;
+      return render();
     case "confirmar_sair":
       if (await perguntar("Há uma gravação ou a IA está trabalhando. Sair mesmo assim? A gravação é encerrada sem processar.", "Sair", true)) {
         await invoke("sair");
@@ -851,3 +866,4 @@ __TAURI__.event.listen<Evento>("app", async ({ payload: ev }) => {
 });
 
 carregar();
+invoke<string | null>("atualizacao_pendente").then((v) => { st.atualizacao = v; render(); }).catch(() => {});
