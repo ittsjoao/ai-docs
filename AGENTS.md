@@ -22,6 +22,8 @@ Pops: app Windows (Tauri v2 + Rust) que grava um procedimento (cliques, texto di
 - agente headless: so o MCP `Wiki_Auster` (`--strict-mcp-config --mcp-config`); escrita so por `Edit(...)`; scripts da skill so por `pops-cli py|baixar|tamanho|tarjar` (regra com caminho do python entre aspas e negada); `claude -p` aninhado numa sessao do Claude Code falha com "Linha de comando muito longa"
 - a skill `skill/criar-pop` e embutida no app e sobrescreve `~/.claude/skills/criar-pop`; `skill/.gitattributes` (`* -text`) mantem os bytes estaveis
 - area do `pops-cli tarjar` sempre entre aspas: o Windows PowerShell 5.1 transforma `0.0,0.0,1.0,1.0` sem aspas em `0,0,1,1`
+- atualizacao automatica (`tauri-plugin-updater`, `src/atualizacao.rs`): o Pops confere `latest.json` da ultima Release ao abrir e a cada 6 h; o build exige a chave `TAURI_SIGNING_PRIVATE_KEY` (secret do repo no CI, `~/.tauri/pops.key` local) e a `pubkey` do `tauri.conf.json` tem que ser o par dela; perder a chave deixa os Pops instalados sem atualizacao
+- publicar versao: subir `version` nos dois arquivos, merge no master e tag `v<versao>`; a Release leva o setup, o `.sig` e o `latest.json`
 - o MCP nao informa permissao por usuario; a lista de POPs vem dos `tool_result` do stream-json (nao do texto da IA) e a permissao de edicao so e conferida ao aplicar
 
 <!-- hooks:start — gerenciado por ~/.claude/scripts; edite la, nao aqui -->
