@@ -274,28 +274,38 @@ async function tentar(f: () => Promise<unknown>): Promise<void> {
   await carregar();
 }
 
+const GASTAM_PERGUNTAS = ["responder", "pular"];
+const temRascunho = (d: Detalhe): boolean => d.pop?.fase === "rascunho" || d.pop?.fase === "edicao-pronta";
+const publicado = (d: Detalhe): boolean => d.pop?.fase === "publicado" || d.pop?.fase === "aplicado";
+
 /**
  * Ação longa (processar, IA, publicar): não espera. Pode levar minutos; a tela acompanha pelos
  * eventos `sessao`, `progresso` e `fim`. Guarda a ação para o "Tentar de novo".
  */
 function disparar(id: string, cmd: string, args: Record<string, unknown> = { id }): void {
-  st.ultima[id] = () => disparar(id, cmd, args);
+  // responder e pular gastam as perguntas: repetir daria "não há perguntas pendentes"
+  if (GASTAM_PERGUNTAS.includes(cmd)) delete st.ultima[id];
+  else st.ultima[id] = () => disparar(id, cmd, args);
   delete st.recados[id];
   st.aviso = "";
   st.login = false;
   invoke(cmd, args).catch(async (e) => {
     await carregar();
     // falha que virou erro da sessão aberta já aparece no painel
-    const noPainel = st.det?.id === id && st.det.status === "error";
+    // recusa antes de rodar (estado_invalido, ocupado) não vira erro da sessão: precisa do aviso
+    const kind = (e as ApiError).kind;
+    const noPainel = st.det?.id === id && st.det.status === "error" && kind !== "estado_invalido" && kind !== "ocupado";
     if (!reagirAoErro((e as ApiError).kind) && !noPainel) st.aviso = mensagem(e);
     render();
   });
 }
 
+/** Sem a última ação (app reaberto, ou ela gastou as perguntas): processa, ou gera sobre o rascunho, ou recomeça a IA. */
 function repetir(d: Detalhe): void {
   const ultima = st.ultima[d.id];
   if (ultima) return ultima();
-  disparar(d.id, d.candidatos === null ? "processar" : "gerar");
+  if (d.candidatos === null) return disparar(d.id, "processar");
+  disparar(d.id, temRascunho(d) ? "gerar" : "refazer");
 }
 
 // ---------- render ----------
@@ -378,7 +388,7 @@ function renderPainel(): void {
   if (!d) return trocar(p, st.sessoes.length ? "" : htmlPrimeiroUso());
   trocar(p, htmlPainel({
     det: d, texto: st.texto, progresso: st.progresso[d.id] ?? "", inicio: st.inicio, sessoes: st.sessoes,
-    podeRepetir: !!st.ultima[d.id] || !d.pop, menuAberto: st.menu, mudancas: st.prints[d.id]?.lista ?? [],
+    podeRepetir: !!st.ultima[d.id] || !temRascunho(d) && !publicado(d), menuAberto: st.menu, mudancas: st.prints[d.id]?.lista ?? [],
     recado: st.recados[d.id] ?? null,
   }));
   carregarFiguras(d.id, p);

@@ -236,9 +236,10 @@ export function abrirPerguntas(id: string, p: Perguntas): void {
   miniDuvidas.carregar(id, $("#lista-duvidas"));
   $("#duvidas-rodada").textContent = `Rodada ${proximaRodada(id)}`;
   $("#duvidas-aviso").textContent = "";
-  $("#lista-duvidas").scrollTop = 0;
   dlg.dataset.id = id;
   if (!dlg.open) dlg.showModal();
+  // depois do showModal: com o diálogo fechado o scrollTop não vale e a lista voltava onde a rodada anterior parou
+  $("#lista-duvidas").scrollTop = 0;
 }
 
 // ---------- trocar o print de um passo ----------
