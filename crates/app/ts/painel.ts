@@ -72,7 +72,8 @@ function htmlAcoes(c: ContextoPainel, travado: boolean): string {
   const acoes: string[] = [];
   switch (base) {
     case "draft": acoes.push(btn("ajuste", "Pedir ajuste", "sec", ia), wiki, btn("publicar", "Aprovar e publicar", "pri", ia)); break;
-    case "edit_ready": acoes.push(btn("ajuste", "Pedir ajuste", "sec", ia), btn("publicar", "Aplicar na wiki", "pri", ia)); break;
+    // a página publicada continua como está até aplicar: abrir mostra o POP atual para comparar
+    case "edit_ready": acoes.push(btn("ajuste", "Pedir ajuste", "sec", ia), wiki, btn("publicar", "Aplicar na wiki", "pri", ia)); break;
     case "published": acoes.push(wiki, btn("atualizar-este", "Atualizar este POP", "pri")); break;
     case "awaiting": acoes.push(btn("responder", "Responder às perguntas", "pri", ia)); break;
     case "ready": acoes.push(btn("gerar", "Gerar POP", "pri", ia)); break;
