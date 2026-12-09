@@ -115,3 +115,10 @@ assert.match(htmlPainel({ det: { ...escolheuExistente, pagina_existente: null },
   assert.equal((html.match(/<li>/g) || []).length, 2);
   assert.match(html, /class="item sel" data-sessao="edicao"[\s\S]*TI-03[\s\S]*Criar vouchers/);
 }
+
+// edição pronta (e os ajustes dela) também abre a página na wiki
+{
+  const pronto = { ...comPop("edit_ready", "edicao-pronta"), url: "https://wiki/doc/ti-03" };
+  assert.match(botao(pronto), /data-acao="link"[^>]*data-url="https:\/\/wiki\/doc\/ti-03"/);
+  assert.match(botao({ ...pronto, status: "error" }), /data-acao="link"/);
+}
