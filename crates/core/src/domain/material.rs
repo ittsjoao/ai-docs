@@ -6,6 +6,8 @@ use super::PopTipo;
 
 pub const MAX_ARQUIVOS: usize = 10;
 pub const MAX_BYTES_ARQUIVO: u64 = 50 * 1024 * 1024;
+/// Caracteres do nome antes da extensão, no máximo (o caminho da sessão já é longo).
+pub const MAX_NOME: usize = 100;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,6 +45,7 @@ pub fn nome_seguro(nome: &str) -> String {
             }
         })
         .collect();
+    let limpo = cortar(&limpo);
     let limpo = limpo.trim().trim_end_matches('.').trim();
     // sem nome antes da extensão (".pdf"), o arquivo vira "arquivo.pdf"
     if limpo.is_empty() {
@@ -54,6 +57,16 @@ pub fn nome_seguro(nome: &str) -> String {
     } else {
         limpo.to_string()
     }
+}
+
+/// Nome antes da extensão com até `MAX_NOME` caracteres; a extensão fica inteira.
+fn cortar(nome: &str) -> String {
+    let (raiz, ext) = match nome.rsplit_once('.') {
+        Some((raiz, ext)) => (raiz, format!(".{ext}")),
+        None => (nome, String::new()),
+    };
+    let raiz: String = raiz.chars().take(MAX_NOME).collect();
+    format!("{raiz}{ext}")
 }
 
 /// `CON.pdf`, `nul.txt`, `COM1`…: o Windows abre o dispositivo em vez de um arquivo.
@@ -179,6 +192,20 @@ mod tests {
         assert_eq!(nome_seguro("COM0.pdf"), "COM0.pdf");
         assert_eq!(nome_seguro("CONSOLE.pdf"), "CONSOLE.pdf");
         assert_eq!(nome_seguro("LPT10.pdf"), "LPT10.pdf");
+    }
+
+    #[test]
+    fn nome_seguro_corta_o_nome_longo_e_guarda_a_extensao() {
+        let longo = format!("{}.pdf", "ã".repeat(150));
+        let curto = nome_seguro(&longo);
+        assert_eq!(curto, format!("{}.pdf", "ã".repeat(MAX_NOME)));
+        assert_eq!(nome_seguro(&curto), curto, "cortado uma vez, fica igual");
+        assert_eq!(nome_seguro(&"b".repeat(120)), "b".repeat(MAX_NOME));
+        // sem extensão, o corte não deixa espaço no fim (o Windows tiraria)
+        let espaco = format!("{} zzzz", "c".repeat(MAX_NOME - 1));
+        assert_eq!(nome_seguro(&espaco), "c".repeat(MAX_NOME - 1));
+        let no_limite = format!("{}.docx", "d".repeat(MAX_NOME));
+        assert_eq!(nome_seguro(&no_limite), no_limite);
     }
 
     fn novo(tipo: PopTipo, alvo: Option<&str>, texto: Option<&str>) -> NovoMaterial {

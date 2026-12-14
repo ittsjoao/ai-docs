@@ -35,6 +35,10 @@ pub enum Docx {
     Ok,
     Falha,
     Panico,
+    /// O texto e só uma imagem `.emf` (o Word guarda assim; não dá para ler).
+    SoEmf,
+    /// O texto e 61 imagens PNG diferentes.
+    Muitas,
 }
 
 /// O texto que o `extrair_docx` falso tira de qualquer Word.
@@ -220,18 +224,29 @@ impl Deps for FakeDeps {
         Ok(())
     }
     fn extrair_docx(&self, _docx: &Path, saida: &Path) -> Result<DocxExtraido> {
-        match *self.docx.lock().unwrap() {
+        let pngs = match *self.docx.lock().unwrap() {
             Docx::Falha => anyhow::bail!("extrair_docx.py saiu com 1"),
             Docx::Panico => panic!("leitor do Word quebrou"),
-            Docx::Ok => {}
-        }
+            Docx::SoEmf => 0,
+            Docx::Ok => 1,
+            Docx::Muitas => 61,
+        };
         std::fs::create_dir_all(saida)?;
-        let imagem = saida.join("image1.png");
-        image::RgbImage::from_fn(200, 150, |x, y| image::Rgb([x as u8, y as u8, 7]))
-            .save(&imagem)?;
+        let mut imagens = Vec::new();
+        if pngs == 0 {
+            let emf = saida.join("image1.emf");
+            std::fs::write(&emf, "metafile do Windows")?;
+            imagens.push(emf);
+        }
+        for i in 1..=pngs {
+            let imagem = saida.join(format!("image{i}.png"));
+            image::RgbImage::from_fn(200, 150, |x, y| image::Rgb([x as u8, y as u8, i]))
+                .save(&imagem)?;
+            imagens.push(imagem);
+        }
         Ok(DocxExtraido {
             texto: TEXTO_DOCX.into(),
-            imagens: vec![imagem],
+            imagens,
         })
     }
 }

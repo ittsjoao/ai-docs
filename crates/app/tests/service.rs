@@ -1339,6 +1339,8 @@ fn notificacao_de_inicio_lembra_os_atalhos() {
 // ---- material enviado no lugar de uma gravação ----
 
 const SEM_PRINTS: &str = "Não deu para tirar os prints deste arquivo.";
+/// Começo de todo .docx (é um zip).
+const DOCX: &[u8] = b"PK\x03\x04";
 
 /// Pasta dos envios: ao lado do `config.json`.
 fn pasta_envios(app: &App<FakeDeps>) -> PathBuf {
@@ -1436,6 +1438,12 @@ fn material_enviar_recusa_formato_tamanho_e_pdf_ilegivel() {
         recusa("ruim.pdf", b"nao e pdf"),
         "Não consegui abrir este PDF. Salve sem senha e tente de novo."
     );
+    for ruim in [&b"PK"[..], b"", b"texto qualquer"] {
+        assert_eq!(
+            recusa("ruim.DOCX", ruim),
+            "Não consegui abrir este Word. Salve de novo como .docx ou PDF e envie outra vez."
+        );
+    }
     assert_eq!(envios_restantes(&app), 0, "nada recusado fica guardado");
 }
 
@@ -1507,8 +1515,12 @@ fn material_criar_com_pdf_txt_e_procedimento() {
     assert_eq!(envios_restantes(&app), 0);
     let d = app.detalhe(&id).unwrap();
     assert_eq!(d.resumo.status, SessionStatus::Ready);
-    assert_eq!(d.origem, Origem::Material);
+    assert_eq!(d.resumo.origem, Origem::Material);
     assert_eq!(d.material, Some(m));
+    let json = serde_json::to_value(&d).unwrap();
+    assert_eq!(json["origem"], "material", "uma chave só, vinda do resumo");
+    let na_lista = app.sessoes().unwrap();
+    assert_eq!(na_lista[0].origem, Origem::Material);
     assert!(eventos(&rx).contains(&Evento::Sessao { id: id.clone() }));
     assert!(!app.ocupado());
     assert!(app.deps().acoes().is_empty(), "a IA só roda no gerar");
@@ -1568,7 +1580,7 @@ fn material_nome_repetido_ganha_numero() {
 #[test]
 fn material_word_vira_texto_e_prints() {
     let (app, _rx) = app("material-word");
-    let e = app.material_enviar("Passo a passo.docx", b"PK").unwrap();
+    let e = app.material_enviar("Passo a passo.docx", DOCX).unwrap();
     let id = app
         .material_criar(&criar_material(None), QUANDO, &[e])
         .unwrap();
@@ -1590,14 +1602,19 @@ fn material_word_que_falha_nao_impede_a_sessao() {
     for plano in [Docx::Falha, Docx::Panico] {
         let (app, _rx) = app("material-word-falha");
         *app.deps().docx.lock().unwrap() = plano;
-        let w = app.material_enviar("Passo a passo.docx", b"PK").unwrap();
+        let w = app.material_enviar("Passo a passo.docx", DOCX).unwrap();
         let t = app.material_enviar("notas.txt", b"x").unwrap();
         let id = app
             .material_criar(&criar_material(None), QUANDO, &[w, t])
             .unwrap();
         let m = app.deps().store.material(&id).unwrap().unwrap();
         let a = &m.arquivos[0];
-        assert_eq!(a.falha.as_deref(), Some(SEM_PRINTS), "{plano:?}");
+        assert_eq!(
+            a.falha.as_deref(),
+            Some("Não deu para ler o texto e os prints deste Word."),
+            "{plano:?}"
+        );
+        assert_eq!(a.texto, None);
         assert!(a.prints.is_empty());
         assert_eq!(m.arquivos[1].falha, None, "o outro arquivo segue");
         assert_eq!(status(&app, &id), SessionStatus::Ready);
@@ -1605,6 +1622,92 @@ fn material_word_que_falha_nao_impede_a_sessao() {
         // o app segue usável depois do pânico
         assert!(app.sessoes().unwrap().iter().any(|s| s.id == id));
     }
+}
+
+#[test]
+fn material_word_so_com_emf_fica_com_o_texto_e_avisa_dos_prints() {
+    let (app, _rx) = app("material-word-emf");
+    *app.deps().docx.lock().unwrap() = Docx::SoEmf;
+    let w = app.material_enviar("Passo a passo.docx", DOCX).unwrap();
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[w])
+        .unwrap();
+    let a = &app.deps().store.material(&id).unwrap().unwrap().arquivos[0];
+    assert_eq!(a.texto.as_deref(), Some("material/docx-1/texto.txt"));
+    assert!(a.prints.is_empty());
+    assert_eq!(a.falha.as_deref(), Some(SEM_PRINTS));
+}
+
+#[test]
+fn material_word_para_em_60_prints() {
+    let (app, _rx) = app("material-word-60");
+    *app.deps().docx.lock().unwrap() = Docx::Muitas;
+    let w = app.material_enviar("Passo a passo.docx", DOCX).unwrap();
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[w])
+        .unwrap();
+    let a = &app.deps().store.material(&id).unwrap().unwrap().arquivos[0];
+    assert_eq!(a.prints.len(), 60);
+    assert_eq!(a.falha, None, "o limite não é falha");
+    let crops = app.deps().store.dir(&id).join("crops");
+    assert_eq!(std::fs::read_dir(crops).unwrap().count(), 60);
+}
+
+#[test]
+fn material_nome_longo_repetido_continua_abrindo() {
+    let (app, _rx) = app("material-nome-longo");
+    let nome = format!("{}.txt", "a".repeat(130));
+    let a = app.material_enviar(&nome, b"1").unwrap();
+    let b = app.material_enviar(&nome, b"2").unwrap();
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[a, b])
+        .unwrap();
+    let m = app.deps().store.material(&id).unwrap().unwrap();
+    let nomes: Vec<&str> = m.arquivos.iter().map(|a| a.nome.as_str()).collect();
+    assert_eq!(
+        nomes,
+        [
+            format!("{}.txt", "a".repeat(100)),
+            format!("{} (2).txt", "a".repeat(96))
+        ]
+    );
+    for (n, conteudo) in nomes.iter().zip(["1", "2"]) {
+        let caminho = app.arquivo_material(&id, n).unwrap();
+        assert_eq!(std::fs::read_to_string(caminho).unwrap(), conteudo);
+    }
+}
+
+/// PDF de 2 páginas com `bytes` de dados soltos (sem compressão) para pesar.
+fn pdf_pesado(bytes: usize) -> Vec<u8> {
+    let mut doc = lopdf::Document::load_mem(&pdf_de_teste(2)).unwrap();
+    let mut x: u32 = 1;
+    let ruido: Vec<u8> = (0..bytes)
+        .map(|_| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 24) as u8
+        })
+        .collect();
+    doc.add_object(lopdf::Stream::new(lopdf::dictionary! {}, ruido));
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn material_pdf_acima_de_12_mb_sai_em_partes() {
+    let (app, _rx) = app("material-12mb");
+    let leve = app
+        .material_enviar("leve.pdf", &pdf_pesado(11 * 1024 * 1024))
+        .unwrap();
+    let pesado = app
+        .material_enviar("pesado.pdf", &pdf_pesado(13 * 1024 * 1024))
+        .unwrap();
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[leve, pesado])
+        .unwrap();
+    let m = app.deps().store.material(&id).unwrap().unwrap();
+    assert!(m.arquivos[0].partes.is_empty());
+    assert_eq!(m.arquivos[1].partes.len(), 2, "uma página por parte");
 }
 
 fn paginas_do_pdf(caminho: &std::path::Path) -> usize {

@@ -102,6 +102,32 @@ assert.match(doMat("error", { pagina_existente: "NFS-e" }), /Atualizar “NFS-e�
 for (const s of ["ready", "generating", "processing"]) assert.doesNotMatch(doMat(s), /gravação|Gravação/, s);
 assert.match(htmlPainel({ ...ctx("ready"), texto: null }), /A gravação está pronta\./, "gravação segue igual");
 
+// material que não terminou de ser preparado (app fechado no meio): só Excluir, nada de processar
+const incompleto = doMat("interrupted");
+assert.match(incompleto, /<span class="selo">Material incompleto<\/span>/);
+assert.match(incompleto, /O material não terminou de ser preparado\.<\/p><p>Exclua e envie de novo\./);
+assert.match(incompleto, /data-acao="excluir">Excluir</);
+assert.doesNotMatch(incompleto, /data-acao="processar"|data-acao="menu"|data-acao="refazer"|gravação|Gravação/);
+const interrompida = htmlPainel({ ...ctx("interrupted"), texto: null });
+assert.match(interrompida, /data-acao="processar"/, "gravação interrompida segue igual");
+assert.match(interrompida, /Gravação interrompida/);
+
+// outras sessões do mesmo POP: a de material usa os rótulos do material
+{
+  const outra = (status, origem) => ({ ...det(status), id: "o1", origem });
+  const comOutras = (origem, outras) => htmlPainel({ ...ctx("draft"), det: { ...det("draft"), origem }, outras });
+  const deMaterial = comOutras("material", [outra("ready", "material"), outra("interrupted", "material")]);
+  assert.match(deMaterial, /<h2>Outras sessões deste POP<\/h2>/);
+  assert.match(deMaterial, /criação · Material pronto</);
+  assert.match(deMaterial, /criação · Material incompleto</);
+  assert.doesNotMatch(deMaterial, /gravação|Gravação/);
+  const deGravacao = comOutras("gravacao", [outra("ready", "gravacao")]);
+  assert.match(deGravacao, /<h2>Outras gravações deste POP<\/h2>/);
+  assert.match(deGravacao, /criação · Gravação pronta</);
+  // gravação aberta com uma sessão de material no mesmo POP: o título não chama o material de gravação
+  assert.match(comOutras("gravacao", [outra("ready", "material")]), /<h2>Outras sessões deste POP<\/h2>[\s\S]*Material pronto/);
+}
+
 console.log("painel ok");
 
 // criação que escolheu atualizar a página existente: o erro oferece usar a gravação nela, no lugar do "Tentar de novo"
@@ -125,6 +151,11 @@ assert.match(htmlPainel({ det: { ...escolheuExistente, pagina_existente: null },
   const html = htmlLista(sessoes, "criacao");
   assert.equal((html.match(/<li>/g) || []).length, 2);
   assert.match(html, /class="item sel" data-sessao="edicao"[\s\S]*TI-03[\s\S]*Criar vouchers/);
+  // material interrompido no preparo não aparece como gravação
+  const { situacao } = await import("../ui/lista.js");
+  assert.equal(situacao(r("m", "", { status: "interrupted", origem: "material" })), "Material incompleto");
+  assert.equal(situacao(r("m", "", { status: "processing", origem: "material" })), "Preparando o material");
+  assert.equal(situacao(r("g", "", { status: "interrupted", origem: "gravacao" })), "Gravação interrompida");
 }
 
 // edição pronta (e os ajustes dela) também abre a página na wiki

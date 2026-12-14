@@ -33,7 +33,7 @@ export interface NovoMaterial { titulo: string; tipo: PopTipo; alvo: string | nu
 export interface PopWiki { id: string; codigo: string; nome: string; departamento: string; url: string | null; }
 /** `atualizado_em`: hora da busca em UTC (RFC 3339). */
 export interface ListaPops { pops: PopWiki[]; atualizado_em: string | null; }
-export interface Resumo { id: string; title: string; started_at: string; duration_ms: number | null; status: Status; url: string | null; codigo: string | null; tipo: PopTipo; error: string | null; doc_id: string | null; nome_pop: string | null; }
+export interface Resumo { id: string; title: string; started_at: string; duration_ms: number | null; status: Status; url: string | null; codigo: string | null; tipo: PopTipo; error: string | null; doc_id: string | null; nome_pop: string | null; origem: Origem; }
 /** Um passo montado da gravação (`candidates.json`); `t` em ms desde o início. */
 export type TipoCandidato = "click" | "double_click" | "fill" | "drag" | "key" | "switch";
 export type Marca = "important" | "no_change" | "possible_error" | "noise" | "after_auto_pause";
@@ -43,7 +43,7 @@ export interface Candidato {
   el: Elemento | null; input: { chars: number; password: boolean; text: string } | null;
   keys: string[]; flags: Marca[]; crop: string | null; context_shot: string | null;
 }
-export interface Detalhe extends Resumo { candidatos: number | null; pop: PopResult | null; alvo: string | null; escopo: Escopo | null; o_que_mudou: string | null; pasta: string; pagina_existente: string | null; origem: Origem; material: MaterialInfo | null; }
+export interface Detalhe extends Resumo { candidatos: number | null; pop: PopResult | null; alvo: string | null; escopo: Escopo | null; o_que_mudou: string | null; pasta: string; pagina_existente: string | null; material: MaterialInfo | null; }
 export interface Inicio {
   claude_versao: string | null; claude_erro: string | null;
   /** `null`: ainda não conferiu (o início não espera a conferência). */

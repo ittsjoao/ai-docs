@@ -24,10 +24,12 @@ export interface ContextoPainel {
 }
 
 /** Outras gravações do mesmo POP: a lista mostra o POP uma vez só, e daqui se abre cada uma. */
-function htmlOutras(outras: Resumo[]): string {
+function htmlOutras(d: Detalhe, outras: Resumo[]): string {
   if (!outras.length) return "";
-  const item = (s: Resumo) => `<li><button type="button" class="link-sessao" data-sessao="${esc(s.id)}">${esc(quando(s.started_at))} · ${s.tipo === "editar" ? "atualização" : "criação"} · ${SELO[s.status]}</button></li>`;
-  return `<section class="outras"><h2>Outras gravações deste POP</h2><ul>${outras.map(item).join("")}</ul></section>`;
+  const item = (s: Resumo) => `<li><button type="button" class="link-sessao" data-sessao="${esc(s.id)}">${esc(quando(s.started_at))} · ${s.tipo === "editar" ? "atualização" : "criação"} · ${selo(s)}</button></li>`;
+  // com material no meio, "gravações" não descreve todas
+  const titulo = [d, ...outras].some(doMaterial) ? "Outras sessões deste POP" : "Outras gravações deste POP";
+  return `<section class="outras"><h2>${titulo}</h2><ul>${outras.map(item).join("")}</ul></section>`;
 }
 
 const SELO: Record<Status, string> = {
@@ -45,9 +47,16 @@ const SELO: Record<Status, string> = {
 };
 
 /** Frases que mudam quando o POP vem de arquivo ou texto (sem gravação). */
-const doMaterial = (d: Detalhe) => d.origem === "material";
-const selo = (d: Detalhe) => doMaterial(d) && d.status === "processing" ? "Preparando o material"
-  : doMaterial(d) && d.status === "ready" ? "Material pronto" : SELO[d.status];
+const doMaterial = (s: Resumo) => s.origem === "material";
+const SELO_MATERIAL: Partial<Record<Status, string>> = {
+  processing: "Preparando o material", ready: "Material pronto",
+  // o app fechou no meio do preparo: não há gravação para processar
+  interrupted: "Material incompleto",
+};
+const selo = (s: Resumo) => (doMaterial(s) && SELO_MATERIAL[s.status]) || SELO[s.status];
+
+/** Material que não terminou de ser preparado: só dá para excluir e enviar de novo. */
+const materialIncompleto = (d: Detalhe) => doMaterial(d) && d.status === "interrupted";
 
 /** Gravando, montando ou com a IA trabalhando: sem refazer nem excluir. */
 const OCUPADA: Status[] = ["recording", "processing", "generating"];
@@ -71,6 +80,7 @@ const statusBase = (d: Detalhe) => d.status === "error" ? (d.pop ? FASE_STATUS[d
 
 function htmlAcoes(c: ContextoPainel, travado: boolean): string {
   const d = c.det;
+  if (materialIncompleto(d)) return btn("excluir", "Excluir", "sec");
   const base = statusBase(d);
   const ia = travado ? " disabled" : "";
   const wiki = d.url ? btn("link", `Abrir na wiki ${icone("external-link")}`, "sec", ` data-url="${esc(d.url)}"`) : "";
@@ -136,7 +146,9 @@ function htmlSemTexto(c: ContextoPainel): string {
     case "generating": return "";
     case "awaiting": return nota("A IA tem perguntas antes de escrever o POP.", "Responda para ela continuar. O que você não souber, ela decide quando você clica em Pular.");
     case "stopped":
-    case "interrupted": return nota("Esta gravação ainda não foi processada.", "Processe para montar o registro e depois gere o POP.");
+    case "interrupted": return materialIncompleto(d)
+      ? nota("O material não terminou de ser preparado.", "Exclua e envie de novo.")
+      : nota("Esta gravação ainda não foi processada.", "Processe para montar o registro e depois gere o POP.");
     case "ready": return doMaterial(d)
       ? nota("Material pronto.", "Clique em Gerar POP.")
       : nota("A gravação está pronta.", "Gere o POP para a IA escrever o texto a partir do registro ao lado.");
@@ -245,7 +257,7 @@ export function htmlPainel(c: ContextoPainel): string {
       ${htmlAcoes(c, !!motivo)}
     </div>
     ${motivo ? `<p class="dica trava">${motivo}</p>` : ""}
-    ${erro}${andamento}${recado}${corpo}${htmlOutras(c.outras ?? [])}`;
+    ${erro}${andamento}${recado}${corpo}${htmlOutras(d, c.outras ?? [])}`;
 }
 
 /** Nenhuma gravação ainda. */

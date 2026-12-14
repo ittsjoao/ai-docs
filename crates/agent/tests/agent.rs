@@ -63,10 +63,7 @@ fn gerar_runs_claude_in_the_session_and_reads_result_json() {
     assert_eq!(result.fase, PopFase::Rascunho);
     assert_eq!(
         seen,
-        [
-            "lendo as imagens da gravação",
-            "montando o documento do POP"
-        ],
+        ["lendo as imagens", "montando o documento do POP"],
         "repetições seguidas viram uma"
     );
 

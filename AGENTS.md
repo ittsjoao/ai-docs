@@ -29,7 +29,7 @@ Pops: app Windows (Tauri v2 + Rust) que grava um procedimento (cliques, texto di
 - a lista mostra uma linha por POP: sessoes com o mesmo `doc_id` (o `pop.doc_id` ou o `alvo_id` da edicao) se juntam, a mais recente representa o POP e as outras aparecem em "Outras gravacoes deste POP" no painel
 - `pop_docx.py` desenha tabela Markdown recuada dentro de um passo (sem quebrar a numeracao); antes ela saia como texto com barras e a IA parava em erro
 - o MCP nao informa permissao por usuario; a lista de POPs vem dos `tool_result` do stream-json (nao do texto da IA) e a permissao de edicao so e conferida ao aplicar
-- sessao de material (`session.json` `origem: material`): `material.json` + `material/enviado/` (texto digitado em `texto.md`) + prints em `crops/m###.png`, sem `registro.md`/`shots/`; a skill le PDF com `Read` do arquivo inteiro, nunca com `pages` (exige poppler, ausente), e o app divide PDF acima de 90 paginas ou 25 MB em `partes`
+- sessao de material (`session.json` `origem: material`): `material.json` + `material/enviado/` (texto digitado em `texto.md`) + prints em `crops/m###.png`, sem `registro.md`/`shots/`; a skill le PDF com `Read` do arquivo inteiro, nunca com `pages` (exige poppler, ausente), e o app divide PDF acima de 90 paginas ou 12 MB em `partes`; o `Read` recusa PDF acima de 20 MB e descarta o que passa do limite da requisicao (~15 MB), e o PDF lido antes sai do contexto quando entra outro
 
 <!-- hooks:start — gerenciado por ~/.claude/scripts; edite la, nao aqui -->
 ## Tarefa, branch e commit

@@ -16,9 +16,9 @@ use screenmanual_core::commands::{
 };
 use screenmanual_core::domain::{
     caminho_de_print_valido, nome_seguro, tipo_do_arquivo, Activity, ArquivoMaterial, Atalhos,
-    Candidate, EdicaoPrint, Escopo, MaterialInfo, NovaGravacao, NovoMaterial, Origem, Perguntas,
-    PopFase, PopResult, PopTipo, PopWiki, Respostas, SessionStatus, SkillStatus, TipoMaterial,
-    MAX_BYTES_ARQUIVO,
+    Candidate, EdicaoPrint, Escopo, MaterialInfo, NovaGravacao, NovoMaterial, Perguntas, PopFase,
+    PopResult, PopTipo, PopWiki, Respostas, SessionStatus, SkillStatus, TipoMaterial,
+    MAX_BYTES_ARQUIVO, MAX_NOME,
 };
 use screenmanual_core::ports::{
     AgentOutcome, AreaForaDoPrint, Cancelada, Imaging, PopAgent, PrintIlegivel, Recorder,
@@ -28,6 +28,7 @@ use screenmanual_core::queries::{get_session, list_sessions, SessionSummary};
 use screenmanual_settings::AppConfig;
 use screenmanual_store::{
     conferir_pdf, dividir_pdf, extrair_imagens_pdf, regravar_sem_protecao, salvar_como_print,
+    MAX_PRINTS_POR_ARQUIVO,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -288,7 +289,7 @@ pub struct Inicio {
     pub skill: SkillStatus,
 }
 
-/// `tipo` vem no `resumo` (achatado no JSON).
+/// `tipo` e `origem` vêm no `resumo` (achatado no JSON).
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Detalhe {
     #[serde(flatten)]
@@ -303,7 +304,6 @@ pub struct Detalhe {
     /// Criação que terminou com a pessoa preferindo atualizar uma página que já existe: o nome
     /// dela, para o botão que usa a gravação nessa edição.
     pub pagina_existente: Option<String>,
-    pub origem: Origem,
     /// `material.json` da sessão de material; `None` na gravação ou enquanto ele é montado.
     pub material: Option<MaterialInfo>,
 }
@@ -368,9 +368,18 @@ fn validar_print(rel: &str) -> Result<(), ApiError> {
 
 /// A sessão segue sem os prints do arquivo que não deu para ler.
 const SEM_PRINTS: &str = "Não deu para tirar os prints deste arquivo.";
-/// PDF acima disso vai para a IA em partes (a leitura dela tem limite de páginas e de bytes).
+/// A IA ainda tenta o PDF inteiro, mas a leitura dela pode parar no limite.
+const SEM_DIVISAO: &str =
+    "Não deu para dividir este PDF. A IA pode não conseguir ler o arquivo inteiro.";
+/// Sem o texto extraído, a skill tenta ler o Word ela mesma.
+const WORD_SEM_TEXTO: &str = "Não deu para ler o texto e os prints deste Word.";
+/// Todo .docx é um zip; o resto o Word não abre.
+const WORD_ILEGIVEL: &str =
+    "Não consegui abrir este Word. Salve de novo como .docx ou PDF e envie outra vez.";
+/// PDF acima disso vai para a IA em partes: o `Read` recusa PDF acima de 20 MB e descarta o
+/// que passa do limite da requisição (~15 MB).
 const PARTE_MAX_PAGINAS: u32 = 90;
-const PARTE_MAX_BYTES: u64 = 25 * 1024 * 1024;
+const PARTE_MAX_BYTES: u64 = 12 * 1024 * 1024;
 /// O texto digitado no diálogo; arquivo da pessoa com esse nome ganha ` (2)`.
 const TEXTO_DIGITADO: &str = "texto.md";
 
@@ -429,7 +438,8 @@ fn guardar_envio(envios: &Path, nome: &str, bytes: &[u8]) -> std::io::Result<Str
 }
 
 /// `a.pdf`, `a (2).pdf`, `a (3).pdf`…: o primeiro que ainda não foi usado, sem diferença de
-/// caixa (como no Windows).
+/// caixa (como no Windows). Com o número, o nome antes da extensão segue em `MAX_NOME`
+/// (senão o `nome_seguro` cortaria e o arquivo não abriria mais).
 fn nome_livre(nome: &str, usados: &mut HashSet<String>) -> String {
     let (base, ext) = match nome.rsplit_once('.') {
         Some((base, ext)) => (base, format!(".{ext}")),
@@ -439,9 +449,28 @@ fn nome_livre(nome: &str, usados: &mut HashSet<String>) -> String {
     let mut n = 1;
     while !usados.insert(candidato.to_lowercase()) {
         n += 1;
-        candidato = format!("{base} ({n}){ext}");
+        let sufixo = format!(" ({n})");
+        let base: String = base.chars().take(MAX_NOME - sufixo.len()).collect();
+        candidato = format!("{base}{sufixo}{ext}");
     }
     candidato
+}
+
+/// Roda `f` com o pânico (PDF ou Word malformado) virando erro.
+fn sem_panico<T>(f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
+    catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(anyhow::anyhow!("pânico na leitura")))
+}
+
+/// `falha` do PDF: dividir e tirar os prints dão errado cada um por si; as frases se somam.
+fn falha_do_pdf(dividiu: bool, tirou_prints: bool) -> Option<String> {
+    let frases: Vec<&str> = [
+        (!dividiu).then_some(SEM_DIVISAO),
+        (!tirou_prints).then_some(SEM_PRINTS),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    (!frases.is_empty()).then(|| frases.join(" "))
 }
 
 /// Erro de disco vira frase simples para a UI; o detalhe fica no log.
@@ -723,7 +752,6 @@ impl<D: Deps> App<D> {
             pasta: store.dir(id).display().to_string(),
             pagina_existente: pagina_para_editar(store, id)?
                 .map(|p| p.titulo.unwrap_or_else(|| "a página da wiki".into())),
-            origem: meta.origem,
             material: store.material(id)?,
         })
     }
@@ -1153,6 +1181,9 @@ impl<D: Deps> App<D> {
         if tipo == TipoMaterial::Pdf {
             conferir_pdf(bytes).map_err(recusa)?;
         }
+        if tipo == TipoMaterial::Docx && !bytes.starts_with(b"PK\x03\x04") {
+            return Err(recusa(WORD_ILEGIVEL));
+        }
         guardar_envio(&self.envios(), &nome, bytes).map_err(falha_de_disco(
             "Não consegui guardar o arquivo. Tente de novo.",
         ))
@@ -1292,7 +1323,7 @@ impl<D: Deps> App<D> {
 
     /// Páginas, partes, texto e prints de um arquivo já em `material/enviado/`; `posicao` é a
     /// dele no material (1, 2…) e `n_word` a contagem dos Word até ele. Erro ou pânico (PDF ou
-    /// Word malformado) fica só neste arquivo, como `falha`.
+    /// Word malformado) fica só neste arquivo, como `falha`; no Word sem texto, a frase diz isso.
     fn ler_arquivo(
         &self,
         dir: &Path,
@@ -1312,16 +1343,15 @@ impl<D: Deps> App<D> {
             prints: Vec::new(),
             falha: None,
         };
-        let r = catch_unwind(AssertUnwindSafe(|| {
-            self.extrair(dir, &caminho, posicao, n_word, &mut arq)
-        }));
-        let erro = match r {
-            Ok(Ok(())) => return arq,
-            Ok(Err(e)) => format!("{e:#}"),
-            Err(_) => "pânico na leitura".to_string(),
-        };
-        eprintln!("material {}: {erro}", arq.nome);
-        arq.falha = Some(SEM_PRINTS.into());
+        if let Err(e) = sem_panico(|| self.extrair(dir, &caminho, posicao, n_word, &mut arq)) {
+            eprintln!("material {}: {e:#}", arq.nome);
+            let frase = if arq.tipo == TipoMaterial::Docx && arq.texto.is_none() {
+                WORD_SEM_TEXTO
+            } else {
+                SEM_PRINTS
+            };
+            arq.falha = Some(frase.into());
+        }
         arq
     }
 
@@ -1342,12 +1372,25 @@ impl<D: Deps> App<D> {
                 // pasta própria: uma parte nunca sobrescreve um arquivo enviado de mesmo nome
                 let pasta = format!("partes-{posicao}");
                 let destino = dir.join("material").join(&pasta);
-                arq.partes = dividir_pdf(caminho, &destino, PARTE_MAX_PAGINAS, PARTE_MAX_BYTES)?
+                // uma etapa que falha não impede a outra
+                let partes = sem_panico(|| {
+                    dividir_pdf(caminho, &destino, PARTE_MAX_PAGINAS, PARTE_MAX_BYTES)
+                });
+                let prints = sem_panico(|| extrair_imagens_pdf(caminho, &crops));
+                for e in [partes.as_ref().err(), prints.as_ref().err()]
+                    .into_iter()
+                    .flatten()
+                {
+                    eprintln!("material {}: {e:#}", arq.nome);
+                }
+                arq.falha = falha_do_pdf(partes.is_ok(), prints.is_ok());
+                arq.partes = partes
+                    .unwrap_or_default()
                     .iter()
                     .filter_map(|p| p.file_name())
                     .map(|n| format!("material/{pasta}/{}", n.to_string_lossy()))
                     .collect();
-                arq.prints = extrair_imagens_pdf(caminho, &crops)?;
+                arq.prints = prints.unwrap_or_default();
             }
             TipoMaterial::Docx => {
                 let pasta = format!("docx-{n_word}");
@@ -1358,6 +1401,9 @@ impl<D: Deps> App<D> {
                 arq.texto = Some(format!("material/{pasta}/texto.txt"));
                 let mut vistas = HashSet::new();
                 for imagem in &extraido.imagens {
+                    if arq.prints.len() >= MAX_PRINTS_POR_ARQUIVO {
+                        break;
+                    }
                     // só o nome: a imagem é lida da pasta de saída, nunca de outro lugar
                     let Some(nome) = imagem.file_name() else {
                         continue;
@@ -1366,6 +1412,10 @@ impl<D: Deps> App<D> {
                     if vistas.insert(Sha256::digest(&bytes)) {
                         arq.prints.extend(salvar_como_print(&bytes, &crops)?);
                     }
+                }
+                // só .emf/.wmf (ou nenhuma legível): o texto vale, os prints não
+                if !extraido.imagens.is_empty() && arq.prints.is_empty() {
+                    arq.falha = Some(SEM_PRINTS.into());
                 }
             }
             TipoMaterial::Texto => {}
@@ -1420,5 +1470,21 @@ impl<D: Deps> App<D> {
             self.parar_gravacao(None)?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn falha_do_pdf_soma_as_frases_de_cada_etapa() {
+        assert_eq!(falha_do_pdf(true, true), None);
+        assert_eq!(falha_do_pdf(true, false).as_deref(), Some(SEM_PRINTS));
+        assert_eq!(falha_do_pdf(false, true).as_deref(), Some(SEM_DIVISAO));
+        assert_eq!(
+            falha_do_pdf(false, false),
+            Some(format!("{SEM_DIVISAO} {SEM_PRINTS}"))
+        );
     }
 }

@@ -9,9 +9,9 @@ export const AO_VIVO: Status[] = ["recording", "awaiting"];
 export function situacao(s: Resumo): string {
   switch (s.status) {
     case "recording": return "Gravando agora";
-    case "interrupted": return "Gravação interrompida";
+    case "interrupted": return s.origem === "material" ? "Material incompleto" : "Gravação interrompida";
     case "stopped": return "Gravação parada";
-    case "processing": return "Montando o registro";
+    case "processing": return s.origem === "material" ? "Preparando o material" : "Montando o registro";
     case "ready": return "Pronta para gerar o POP";
     case "generating": return s.tipo === "editar" ? "Atualizando · gerando texto" : "Gerando o texto";
     // a contagem de perguntas não vem na lista: fica a frase sem número

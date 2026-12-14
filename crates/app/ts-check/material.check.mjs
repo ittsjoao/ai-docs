@@ -32,10 +32,11 @@ const um = htmlMaterial(det({ arquivos: [arq({ paginas: 1 })], texto: null }));
 assert.match(um, /1 pág\./);
 assert.doesNotMatch(um, /blockquote|Prints tirados/);
 
-// arquivo sem prints por falha: a frase fica junto do arquivo
-const falhou = htmlMaterial(det({ arquivos: [arq({ nome: "ruim.pdf", falha: "x" })], texto: null }));
-assert.match(falhou, /Não deu para tirar os prints deste arquivo\./);
-assert.doesNotMatch(htmlMaterial(det({ arquivos: [arq()], texto: null })), /Não deu para tirar/);
+// arquivo com falha: a frase que o app gravou fica junto do arquivo
+const falhou = htmlMaterial(det({ arquivos: [arq({ nome: "ruim.docx", tipo: "docx", falha: "Não deu para ler o texto e os prints deste Word." })], texto: null }));
+assert.match(falhou, /<p class="mat-falha">Não deu para ler o texto e os prints deste Word\.<\/p>/);
+assert.match(htmlMaterial(det({ arquivos: [arq({ falha: "<b>" })], texto: null })), /mat-falha">&#60;b&#62;</);
+assert.doesNotMatch(htmlMaterial(det({ arquivos: [arq()], texto: null })), /mat-falha/);
 
 // edição só com texto e nenhum arquivo
 assert.match(htmlMaterial(det({ arquivos: [], texto: "só texto" })), /<blockquote[^>]*>só texto<\/blockquote>/);

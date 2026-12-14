@@ -7,7 +7,7 @@ import { imagemDaFigura } from "./editor-print.js";
 const paginas = (a: ArquivoMaterial) => a.paginas === null ? "" : `<small>${a.paginas} ${a.paginas === 1 ? "pág." : "págs."}</small>`;
 
 function arquivo(a: ArquivoMaterial): string {
-  const falha = a.falha ? `<p class="mat-falha">Não deu para tirar os prints deste arquivo.</p>` : "";
+  const falha = a.falha ? `<p class="mat-falha">${esc(a.falha)}</p>` : "";
   return `<li><button type="button" class="mat-arq" data-acao="abrir-material" data-nome="${esc(a.nome)}" title="Abrir no programa do Windows">`
     + `<span class="mat-nome">${esc(a.nome)}</span>${paginas(a)}</button>${falha}</li>`;
 }
