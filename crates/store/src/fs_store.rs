@@ -45,7 +45,7 @@ impl FsStore {
 }
 
 /// Grava num `.tmp` e renomeia: um crash no meio não deixa JSON pela metade.
-fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)
             .with_context(|| format!("falha ao criar {}", parent.display()))?;
@@ -122,8 +122,9 @@ pub fn session_path(dir: &Path, rel: &str) -> Result<PathBuf> {
     inside(dir, rel)
 }
 
-/// Maior `u###.png` já gravado em `crops/` mais um (1 se não há nenhum).
-fn proximo_numero_editado(crops: &Path) -> Result<u32> {
+/// Maior `<prefixo>###.png` já gravado em `crops/` mais um (1 se não há nenhum): `u` para os
+/// prints editados, `m` para os que vêm do material.
+pub(crate) fn proximo_numero(crops: &Path, prefixo: char) -> Result<u32> {
     let entries = match fs::read_dir(crops) {
         Ok(e) => e,
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(1),
@@ -132,7 +133,7 @@ fn proximo_numero_editado(crops: &Path) -> Result<u32> {
     let maior = entries
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
         .filter_map(|n| {
-            n.strip_prefix('u')?
+            n.strip_prefix(prefixo)?
                 .strip_suffix(".png")?
                 .parse::<u32>()
                 .ok()
@@ -155,10 +156,7 @@ pub fn salvar_print_editado_na_pasta(
         .context(PrintIlegivel)?
         .to_rgba8();
     let nova = editar(&img, edicao)?;
-    let rel = format!(
-        "crops/u{:03}.png",
-        proximo_numero_editado(&dir.join("crops"))?
-    );
+    let rel = format!("crops/u{:03}.png", proximo_numero(&dir.join("crops"), 'u')?);
     let mut png = std::io::Cursor::new(Vec::new());
     nova.write_to(&mut png, image::ImageFormat::Png)?;
     write_atomic(&dir.join(&rel), png.get_ref())?;
