@@ -79,6 +79,18 @@ w.passos[0] = { id: "claude", estado: "falta", detalhe: "Falta entrar na sua con
 w.entrou = "claude";
 assert.match(htmlAssistente(w, { id: "claude", acao: "entrar" }), /<span class="selo vivo">Entrando…<\/span>/);
 assert.match(htmlAssistente(w), FALHOU);
+// o login do Claude termina num código: campo com rótulo
+const CAMPO = /<label for="codigo-login">Código que apareceu no navegador<\/label>/;
+const rodandoClaude = htmlAssistente(w, { id: "claude", acao: "entrar", codigo: "abc" });
+assert.match(rodandoClaude, CAMPO);
+assert.match(rodandoClaude, /se a página mostrar um código, copie e cole abaixo/);
+assert.doesNotMatch(rodandoClaude, /value=/, "o texto digitado fica fora do HTML: digitar não redesenha");
+assert.doesNotMatch(rodandoWiki, CAMPO, "a wiki volta sozinha pelo localhost: sem campo");
+assert.doesNotMatch(htmlAssistente(w), CAMPO, "sem login rodando, sem campo");
+assert.match(htmlAssistente(w, { id: "claude", acao: "entrar", envio: "enviado" }), /role="status">Código enviado\./);
+const recusado = htmlAssistente(w, { id: "claude", acao: "entrar", envio: { erro: "O login já terminou." } });
+assert.match(recusado, /aria-invalid="true"/);
+assert.match(recusado, /role="alert">O login já terminou\./);
 
 // tudo ok: "Começar a usar"
 const t = novoAssistente(false);

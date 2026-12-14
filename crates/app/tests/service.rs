@@ -1142,6 +1142,45 @@ fn fazer_login_avisa_o_endereco() {
     );
 }
 
+/// O código que o login do Claude mostra no navegador chega ao login aberto, sem os espaços.
+#[test]
+fn codigo_colado_chega_ao_login() {
+    let (app, rx) = app("colar-codigo");
+    *app.deps().login_url.lock().unwrap() =
+        Some("https://claude.ai/oauth/authorize?code=true".into());
+    let login = {
+        let app = app.clone();
+        std::thread::spawn(move || app.entrar(PassoId::Claude))
+    };
+    while !eventos(&rx)
+        .iter()
+        .any(|e| matches!(e, Evento::LoginUrl { .. }))
+    {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.colar_codigo("  abc123#def456\n").unwrap();
+    while app.deps().codigos.lock().unwrap().is_empty() {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    app.deps().login_portao.store(true, Ordering::SeqCst);
+    login.join().unwrap().unwrap();
+    assert_eq!(*app.deps().codigos.lock().unwrap(), ["abc123#def456"]);
+    // o login terminou: um código atrasado não vai para lugar nenhum
+    assert_eq!(app.colar_codigo("abc").unwrap_err().kind, "estado_invalido");
+}
+
+#[test]
+fn codigo_vazio_ou_com_controle_e_recusado() {
+    let (app, _rx) = app("codigo-invalido");
+    for codigo in ["", "   ", "abc\rclaude", "a\x1b[0m"] {
+        assert_eq!(
+            app.colar_codigo(codigo).unwrap_err().kind,
+            "estado_invalido",
+            "{codigo:?}"
+        );
+    }
+}
+
 #[test]
 fn salvar_config_com_atalho_invalido_e_recusado() {
     let (app, _rx) = app("atalho-invalido");

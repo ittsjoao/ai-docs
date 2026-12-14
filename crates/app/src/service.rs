@@ -2,7 +2,7 @@
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, TryLockError};
+use std::sync::{mpsc, Arc, Mutex, MutexGuard, TryLockError};
 use std::time::Duration;
 
 use screenmanual_agent::{AmbienteFaltando, LoginRequired, NAO_LISTOU};
@@ -53,8 +53,14 @@ pub trait Deps: Send + Sync + 'static {
     /// Instala ou conecta o que falta no passo (só a pedido da pessoa).
     fn instalar(&self, p: PassoId) -> anyhow::Result<()>;
     /// Abre o navegador no login do passo (`Wiki` ou `Claude`) e espera a pessoa terminar;
-    /// `endereco` recebe a URL do login assim que ela aparece.
-    fn entrar(&self, p: PassoId, endereco: &dyn Fn(&str)) -> anyhow::Result<()>;
+    /// `endereco` recebe a URL do login assim que ela aparece; `codigo` traz o que a pessoa colou
+    /// (o login do Claude mostra um código no navegador e espera por ele no terminal).
+    fn entrar(
+        &self,
+        p: PassoId,
+        endereco: &dyn Fn(&str),
+        codigo: mpsc::Receiver<String>,
+    ) -> anyhow::Result<()>;
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -307,6 +313,8 @@ pub struct App<D: Deps> {
     st: Mutex<Estado<Handle<D>>>,
     /// Um login por vez: o navegador e o retorno em localhost são de um só.
     login: Mutex<()>,
+    /// Para onde vai o código colado, enquanto um login roda.
+    codigo_login: Mutex<Option<mpsc::Sender<String>>>,
     /// Uma busca da lista de POPs por vez.
     busca_pops: Mutex<()>,
 }
@@ -350,6 +358,7 @@ impl<D: Deps> App<D> {
                 busca_pops: None,
             }),
             login: Mutex::new(()),
+            codigo_login: Mutex::new(None),
             busca_pops: Mutex::new(()),
         }
     }
@@ -360,6 +369,10 @@ impl<D: Deps> App<D> {
 
     fn st(&self) -> MutexGuard<'_, Estado<Handle<D>>> {
         self.st.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn codigo_login(&self) -> MutexGuard<'_, Option<mpsc::Sender<String>>> {
+        self.codigo_login.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn progresso(&self, id: &str, texto: &str) {
@@ -453,12 +466,40 @@ impl<D: Deps> App<D> {
                 return Ok(());
             }
         };
-        self.deps.entrar(p, &|url| {
-            (self.emit)(Evento::LoginUrl {
-                passo: p,
-                url: url.into(),
-            })
-        })
+        let (tx, rx) = mpsc::channel();
+        *self.codigo_login() = Some(tx);
+        let r = self.deps.entrar(
+            p,
+            &|url| {
+                (self.emit)(Evento::LoginUrl {
+                    passo: p,
+                    url: url.into(),
+                })
+            },
+            rx,
+        );
+        *self.codigo_login() = None;
+        r
+    }
+
+    /// Manda ao login aberto o código que a pessoa copiou do navegador. Vai para um terminal:
+    /// caractere de controle (Enter, ESC) não passa.
+    pub fn colar_codigo(&self, codigo: &str) -> Result<(), ApiError> {
+        let codigo = codigo.trim();
+        if codigo.is_empty() || codigo.len() > 2048 || codigo.chars().any(char::is_control) {
+            return Err(ApiError::new(
+                "estado_invalido",
+                "Cole o código que apareceu no navegador.",
+            ));
+        }
+        let tx = self.codigo_login().clone();
+        match tx {
+            Some(tx) if tx.send(codigo.into()).is_ok() => Ok(()),
+            _ => Err(ApiError::new(
+                "estado_invalido",
+                "O login já terminou. Clique em Entrar de novo.",
+            )),
+        }
     }
 
     /// Não confere a configuração (`claude mcp get` sem VPN leva segundos): devolve a última

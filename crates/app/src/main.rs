@@ -329,6 +329,7 @@ fn main() {
             commands::abrir_link,
             commands::abrir_pasta,
             commands::fazer_login,
+            commands::colar_codigo_login,
             commands::configuracao,
             commands::executar_passo,
             commands::sair,

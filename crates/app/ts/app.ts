@@ -9,7 +9,7 @@ import {
 } from "./dialogos.js";
 import { abrirEditor, carregarFiguras, comMudanca, ligarEditor, semMudanca, textoAjusteComPrints, textoAjustePrints, type ModoEditor } from "./editor-print.js";
 import {
-  atalhoDoTeclado, atalhosAlterados, atalhosSalvos, decidirSaida, htmlAssistente, htmlConfiguracoes, htmlLinkReserva, novoAssistente, tudoOk,
+  atalhoDoTeclado, atalhosAlterados, atalhosSalvos, decidirSaida, htmlAssistente, htmlCodigoLogin, htmlConfiguracoes, htmlLinkReserva, novoAssistente, tudoOk,
   DICA_CAPTURA, ERRO_ATALHOS_IGUAIS, type RespostaSaida, type ChaveAtalho, type Execucao,
 } from "./configuracao.js";
 import { agruparPorPop, grupoDe, htmlLista } from "./lista.js";
@@ -320,7 +320,7 @@ function trocar(el: HTMLElement, html: string): void {
   const figura = foco?.closest<HTMLElement>("figure[data-passo]");
   const chave = foco && el.contains(foco)
     ? (figura ? `figure[data-passo="${figura.dataset.passo}"] ` : "") +
-      (["data-sessao", "data-passo", "data-acao", "data-print"].map((a) => foco.hasAttribute(a) ? `[${a}="${CSS.escape(foco.getAttribute(a)!)}"]` : "").find(Boolean) ?? "")
+      (["data-sessao", "data-passo", "data-acao", "data-print", "id"].map((a) => foco.hasAttribute(a) ? `[${a}="${CSS.escape(foco.getAttribute(a)!)}"]` : "").find(Boolean) ?? "")
     : undefined;
   el.innerHTML = html;
   desenhado.set(el, html);
@@ -339,13 +339,21 @@ function render(): void {
   el.hidden = !ass;
   if (ass) {
     trocar(el, htmlAssistente(st.ass, instalando));
+    devolverCodigo();
     if (abriu) $("#ass-titulo").focus();
     return;
   }
   renderTrilho();
   renderFaixa();
+  devolverCodigo();
   renderPainel();
   trocar($("#registro"), htmlRegistro(st.tela === "sessao" ? st.det : null, st.tela === "sessao" ? st.registro : [], st.registroRecolhido));
+}
+
+/** O campo do código sai vazio do HTML: um redesenho devolve o que a pessoa já tinha digitado. */
+function devolverCodigo(): void {
+  const campo = document.querySelector<HTMLInputElement>("#codigo-login");
+  if (campo && !campo.value && instalando?.codigo) campo.value = instalando.codigo;
 }
 
 function renderTrilho(): void {
@@ -369,7 +377,10 @@ function renderFaixa(): void {
   if (st.login) avisos.push(`<span>Sua sessão do Claude expirou.${instalando?.url ? ` ${htmlLinkReserva(instalando.url)}` : ""}</span><button type="button" class="btn sec" data-acao="login"${instalando ? ` aria-disabled="true"` : ""}>${instalando?.acao === "entrar" ? "Abrindo o navegador…" : "Fazer login"}</button>`);
   if (st.atualizacao) avisos.push(`<span>A versão ${esc(st.atualizacao)} do Pops está disponível. O Pops fecha, instala e abre de novo.</span><button type="button" class="btn sec" data-acao="instalar-versao"${st.atualizando ? ` aria-disabled="true"` : ""}>${st.atualizando ? "Baixando…" : "Atualizar"}</button>`);
   if (st.aviso) avisos.push(`<span>${esc(st.aviso)}</span><button type="button" class="btn sec icone" data-acao="fechar-aviso" aria-label="Fechar aviso">${icone("x")}</button>`);
-  trocar($("#faixa"), avisos.map((a) => `<p class="aviso">${icone("circle-alert")}${a}</p>`).join(""));
+  // o login do Claude aberto pelo aviso também termina num código que a pessoa cola
+  // com o assistente aberto o campo fica no passo: um só `id="codigo-login"` na página
+  const codigo = st.tela !== "assistente" && st.login && instalando?.id === "claude" && instalando.acao === "entrar" ? htmlCodigoLogin(instalando) : "";
+  trocar($("#faixa"), avisos.map((a) => `<p class="aviso">${icone("circle-alert")}${a}</p>`).join("") + codigo);
 }
 
 function renderPainel(): void {
@@ -817,6 +828,19 @@ document.addEventListener("submit", async (ev) => {
       disparar(id, "ajustar", { id, texto: textoAjusteComPrints(texto, prints) });
       return render();
     }
+    case "codigo-login": {
+      const x = instalando;
+      if (!x) return;
+      // o serviço recusa vazio e caractere de controle, com a frase para a pessoa
+      try {
+        await invoke("colar_codigo_login", { codigo: String(new FormData(f).get("codigo") ?? "") });
+        x.codigo = "";
+        x.envio = "enviado";
+      } catch (e) {
+        x.envio = { erro: mensagem(e) };
+      }
+      return render();
+    }
     case "duvidas": {
       const dlg = $<HTMLDialogElement>("#duvidas");
       const sid = dlg.dataset.id!;
@@ -830,6 +854,13 @@ document.addEventListener("submit", async (ev) => {
       return disparar(sid, "responder", { id: sid, respostas: { respostas } });
     }
   }
+});
+
+// o que a pessoa digita no campo do código fica no estado, fora do HTML: digitar não redesenha,
+// e o `render` devolve o texto ao campo quando outro evento redesenha
+document.addEventListener("input", (ev) => {
+  const t = ev.target as HTMLInputElement;
+  if (t.id === "codigo-login" && instalando) instalando.codigo = t.value;
 });
 
 // ---------- eventos do Rust (canal "app") ----------

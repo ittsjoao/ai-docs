@@ -433,6 +433,12 @@ body.com-assistente > #trilho, body.com-assistente > #principal, body.com-assist
 .passo-nota > svg { color: var(--trilho); margin-top: 2px; }
 .passo-nota.como { border-left: 1px solid var(--trilho); padding: 2px 0 2px 12px; font-size: 13.5px; }
 .passo-falha { color: var(--erro); font-size: 13px; margin-top: 6px; max-width: 62ch; }
+/* código do login do Claude: mono porque é um token copiado, lido caractere a caractere */
+.codigo-login { margin-top: 10px; max-width: 62ch; }
+.codigo-login label { font-size: 13px; font-weight: 600; cursor: pointer; }
+.codigo-campo { display: flex; flex-wrap: wrap; gap: 8px; }
+.codigo-campo input { flex: 1 1 220px; min-width: 0; font-family: var(--dado); }
+#faixa > .codigo-login { margin: 0 0 14px; }
 .ass-fim { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; margin-top: 20px; }
 .ass-status { flex: 1 1 240px; font-size: 13.5px; color: var(--tinta-2); }
 .ass-status.falhou { color: var(--erro); }
