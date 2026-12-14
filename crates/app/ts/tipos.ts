@@ -1,6 +1,7 @@
 // Tipos compartilhados da UI e o global do Tauri.
 export interface TauriGlobal {
-  core: { invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T> };
+  /** Com `Uint8Array` o corpo vai cru (sem JSON) e o resto segue nos `headers`. */
+  core: { invoke<T>(cmd: string, args?: Record<string, unknown> | Uint8Array, opcoes?: { headers: Record<string, string> }): Promise<T> };
   event: { listen<T>(nome: string, cb: (e: { payload: T }) => void): Promise<() => void> };
   window: { getCurrentWindow(): { hide(): Promise<void> } };
 }
@@ -17,6 +18,17 @@ export type Escopo = "inteiro" | "parte";
 export type PopFase = "rascunho" | "publicado" | "edicao-pronta" | "aplicado" | "erro-ambiente" | "erro";
 export interface PopResult { fase: PopFase; doc_id: string | null; url: string | null; codigo: string | null; titulo: string | null; departamento: string | null; pdf: string | null; mensagem: string | null; }
 export interface NovaGravacao { titulo: string; tipo: PopTipo; alvo: string | null; alvo_id: string | null; escopo: Escopo; o_que_mudou: string | null; }
+/** De onde o POP sai: uma gravação da tela ou o material que a pessoa enviou. */
+export type Origem = "gravacao" | "material";
+export type TipoMaterial = "pdf" | "docx" | "texto";
+/** Arquivo do material como ficou na sessão; os caminhos são relativos à pasta dela. */
+export interface ArquivoMaterial {
+  nome: string; tipo: TipoMaterial; bytes: number; paginas: number | null;
+  partes: string[]; texto: string | null; prints: string[]; falha: string | null;
+}
+export interface MaterialInfo { arquivos: ArquivoMaterial[]; texto: string | null; }
+/** Pedido do `material_criar`; na edição `texto` é o "O que muda?". */
+export interface NovoMaterial { titulo: string; tipo: PopTipo; alvo: string | null; alvo_id: string | null; texto: string | null; }
 /** POP publicado na wiki (título `CÓD · Nome`), para escolher qual atualizar. */
 export interface PopWiki { id: string; codigo: string; nome: string; departamento: string; url: string | null; }
 /** `atualizado_em`: hora da busca em UTC (RFC 3339). */
@@ -31,7 +43,7 @@ export interface Candidato {
   el: Elemento | null; input: { chars: number; password: boolean; text: string } | null;
   keys: string[]; flags: Marca[]; crop: string | null; context_shot: string | null;
 }
-export interface Detalhe extends Resumo { candidatos: number | null; pop: PopResult | null; alvo: string | null; escopo: Escopo | null; o_que_mudou: string | null; pasta: string; pagina_existente: string | null; }
+export interface Detalhe extends Resumo { candidatos: number | null; pop: PopResult | null; alvo: string | null; escopo: Escopo | null; o_que_mudou: string | null; pasta: string; pagina_existente: string | null; origem: Origem; material: MaterialInfo | null; }
 export interface Inicio {
   claude_versao: string | null; claude_erro: string | null;
   /** `null`: ainda não conferiu (o início não espera a conferência). */

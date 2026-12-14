@@ -240,7 +240,7 @@ export function htmlPainel(c: ContextoPainel): string {
 
 /** Nenhuma gravação ainda. */
 export const htmlPrimeiroUso = () =>
-  `<p class="primeiro">Grave seu primeiro POP: clique em <strong>Gravar novo POP</strong> e faça o processo como faz no dia a dia.</p>`;
+  `<p class="primeiro">Crie seu primeiro POP: clique em <strong>Novo POP</strong> e faça o processo como faz no dia a dia, ou envie o PDF, Word ou texto que você já tem.</p>`;
 
 /** A lista ou a sessão não carregou. */
 export const htmlFalhaCarga = (msg: string) => `<div class="falha" role="alert">

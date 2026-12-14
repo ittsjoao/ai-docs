@@ -5,7 +5,7 @@ import { esc } from "./texto.js";
 import { ligarEscolhas, sincronizarEscolhas } from "./escolha.js";
 import {
   abrirNova, lerNova, abrirPerguntas, lerRespostas, respostasCompletas, marcarRespondida, abrirAjuste, lerAjuste, perguntar, perguntarSaida, ligarDialogos,
-  escolherPrint,
+  escolherPrint, gravarATela, criarDoMaterial, preparandoMaterial,
 } from "./dialogos.js";
 import { abrirEditor, carregarFiguras, comMudanca, ligarEditor, semMudanca, textoAjusteComPrints, textoAjustePrints, type ModoEditor } from "./editor-print.js";
 import {
@@ -361,7 +361,7 @@ function renderTrilho(): void {
   const gravando = i && i.gravacao !== "parado";
   const titulo = st.sessoes.find((s) => s.id === i?.gravando)?.title ?? "";
   trocar($("#acoes-gravacao"), !gravando
-    ? `<button type="button" class="btn gravar" data-acao="nova">Gravar novo POP</button>
+    ? `<button type="button" class="btn gravar" data-acao="nova">Novo POP</button>
        <button type="button" class="btn atualizar" data-acao="atualizar">Atualizar um POP publicado</button>`
     : `<p class="ao-vivo${i.gravacao === "pausado" ? " pausado" : ""}"><span>${i.gravacao === "pausado" ? "Pausado" : "Gravando"}</span>${esc(titulo)}</p>
        <div class="controles">
@@ -808,6 +808,14 @@ document.addEventListener("submit", async (ev) => {
   const id = st.det?.id ?? "";
   switch (f.dataset.form) {
     case "nova": {
+      // "Preparando…": nem o switch religado começa uma gravação no meio
+      if (preparandoMaterial()) return;
+      if (!gravarATela(f)) {
+        const sid = await criarDoMaterial(f, agoraLocal());
+        if (!sid) return;
+        disparar(sid, "gerar");
+        return selecionar(sid);
+      }
       const nova = lerNova(f);
       if (!nova) return;
       $<HTMLDialogElement>("#nova").close();

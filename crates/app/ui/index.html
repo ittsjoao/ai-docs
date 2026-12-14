@@ -33,7 +33,7 @@
 
     <dialog id="nova" aria-labelledby="nova-cab">
       <form data-form="nova" novalidate>
-        <h2 id="nova-cab">Gravar novo POP</h2>
+        <h2 id="nova-cab">Novo POP</h2>
         <div class="campo-bloco">
           <label for="nova-titulo" class="pergunta">O que você vai documentar?</label>
           <input id="nova-titulo" name="titulo" autocomplete="off" data-falta="Escreva o que você vai documentar." aria-describedby="nova-titulo-erro" />
@@ -54,6 +54,15 @@
             <p class="erro-campo" id="nova-alvo-erro"></p>
             <p class="dica" id="nova-lista-estado" aria-live="polite"></p>
           </div>
+        </div>
+        <div class="campo-bloco">
+          <label class="interruptor">
+            <span class="pergunta">Gravar a tela</span>
+            <input type="checkbox" role="switch" id="nova-gravar" name="gravar" checked aria-describedby="nova-gravar-dica" />
+          </label>
+          <p class="dica" id="nova-gravar-dica">O Pops grava seus cliques e prints até você parar.</p>
+        </div>
+        <div data-so="gravar-editar" hidden>
           <fieldset class="escopo">
             <legend class="pergunta">O que você vai gravar?</legend>
             <label class="opcao"><input type="radio" name="escopo" value="inteiro" checked /><span>O processo inteiro</span></label>
@@ -65,9 +74,28 @@
             <p class="erro-campo" id="nova-mudou-erro"></p>
           </div>
         </div>
+        <div data-so="material" hidden>
+          <div class="campo-bloco" id="nova-bloco-arquivos">
+            <p class="pergunta" id="nova-material-rot">Material que você já tem</p>
+            <p class="dica" id="nova-material-dica">PDF, Word ou texto. Precisa de pelo menos um arquivo ou um texto.</p>
+            <div class="soltar" id="nova-soltar">
+              <input type="file" id="nova-material" name="material" multiple accept=".pdf,.docx,.txt,.md" data-falta="Envie um arquivo ou escreva o procedimento." aria-labelledby="nova-material-rot nova-soltar-rot" aria-describedby="nova-material-dica nova-material-erro" />
+              <label for="nova-material" id="nova-soltar-rot">Arraste os arquivos aqui ou clique para escolher</label>
+            </div>
+            <p class="erro-campo" id="nova-material-erro"></p>
+            <p class="erro-campo" id="nova-material-aviso" role="alert"></p>
+            <ul id="nova-envios" class="envios" aria-labelledby="nova-material-rot"></ul>
+          </div>
+          <div class="campo-bloco" id="nova-bloco-texto">
+            <label for="nova-texto" id="nova-texto-rot" class="pergunta">Ou escreva o procedimento aqui</label>
+            <textarea id="nova-texto" name="texto" rows="4" data-falta="Escreva o que muda no POP." aria-describedby="nova-texto-erro"></textarea>
+            <p class="erro-campo" id="nova-texto-erro"></p>
+          </div>
+        </div>
+        <p class="erro-campo" id="nova-aviso" role="alert"></p>
         <menu>
           <button type="button" class="btn sec" data-acao="fechar-dialogo">Cancelar</button>
-          <button class="btn pri">Começar a gravar</button>
+          <button class="btn pri" id="nova-enviar">Começar a gravar</button>
         </menu>
       </form>
     </dialog>
