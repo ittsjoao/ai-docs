@@ -4493,6 +4493,7 @@ version = "0.2.6"
 dependencies = [
  "anyhow",
  "image",
+ "lopdf",
  "open",
  "portable-pty",
  "screenmanual-agent",
@@ -4502,6 +4503,7 @@ dependencies = [
  "screenmanual-store",
  "serde",
  "serde_json",
+ "sha2 0.10.9",
  "tauri",
  "tauri-build",
  "tauri-plugin-global-shortcut",

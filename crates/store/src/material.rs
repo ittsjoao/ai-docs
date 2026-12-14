@@ -79,9 +79,15 @@ fn paginas_por_parte(paginas: u32, tamanho: u64, max_paginas: u32, max_bytes: u6
     (paginas > por_parte).then_some(por_parte)
 }
 
-/// Divide o PDF em `<stem>-parte-1.pdf`, `-parte-2.pdf`… ao lado do original quando passa de
-/// `max_paginas` ou de `max_bytes`; devolve vazio quando não precisa dividir.
-pub fn dividir_pdf(pdf: &Path, max_paginas: u32, max_bytes: u64) -> Result<Vec<PathBuf>> {
+/// Divide o PDF em `<stem>-parte-1.pdf`, `-parte-2.pdf`… dentro de `destino` (criada só quando
+/// divide) quando passa de `max_paginas` ou de `max_bytes`; devolve vazio quando não precisa
+/// dividir. Pasta própria: as partes nunca sobrescrevem um arquivo ao lado do original.
+pub fn dividir_pdf(
+    pdf: &Path,
+    destino: &Path,
+    max_paginas: u32,
+    max_bytes: u64,
+) -> Result<Vec<PathBuf>> {
     let tamanho = fs::metadata(pdf)
         .with_context(|| format!("falha ao ler {}", pdf.display()))?
         .len();
@@ -94,7 +100,6 @@ pub fn dividir_pdf(pdf: &Path, max_paginas: u32, max_bytes: u64) -> Result<Vec<P
         .file_stem()
         .ok_or_else(|| anyhow!("PDF sem nome: {}", pdf.display()))?
         .to_string_lossy();
-    let pasta = pdf.parent().unwrap_or(Path::new("."));
     let mut partes = Vec::new();
     for (i, inicio) in (1..=paginas).step_by(por_parte as usize).enumerate() {
         let fim = inicio.saturating_add(por_parte - 1).min(paginas);
@@ -108,9 +113,9 @@ pub fn dividir_pdf(pdf: &Path, max_paginas: u32, max_bytes: u64) -> Result<Vec<P
         parte
             .save_to(&mut bytes)
             .with_context(|| format!("falha ao montar a parte {} de {}", i + 1, pdf.display()))?;
-        let destino = pasta.join(format!("{stem}-parte-{}.pdf", i + 1));
-        write_atomic(&destino, &bytes)?;
-        partes.push(destino);
+        let arquivo = destino.join(format!("{stem}-parte-{}.pdf", i + 1));
+        write_atomic(&arquivo, &bytes)?;
+        partes.push(arquivo);
     }
     Ok(partes)
 }
@@ -482,7 +487,8 @@ mod tests {
         let dir = temp_dir("dividir");
         let pdf = dir.join("manual.pdf");
         fs::write(&pdf, pdf_vazio(200)).unwrap();
-        let partes = dividir_pdf(&pdf, 90, 25 * 1024 * 1024).unwrap();
+        let destino = dir.join("partes-1");
+        let partes = dividir_pdf(&pdf, &destino, 90, 25 * 1024 * 1024).unwrap();
         let nomes: Vec<_> = partes
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
@@ -495,7 +501,7 @@ mod tests {
                 "manual-parte-3.pdf"
             ]
         );
-        assert!(partes.iter().all(|p| p.parent() == Some(dir.as_path())));
+        assert!(partes.iter().all(|p| p.parent() == Some(destino.as_path())));
         let paginas: Vec<_> = partes.iter().map(|p| contar_paginas(p)).collect();
         assert_eq!(paginas, [90, 90, 20]);
         assert_eq!(contar_paginas(&pdf), 200, "o original fica intacto");
@@ -507,7 +513,14 @@ mod tests {
         let dir = temp_dir("dividir-pequeno");
         let pdf = dir.join("curto.pdf");
         fs::write(&pdf, pdf_vazio(10)).unwrap();
-        assert!(dividir_pdf(&pdf, 90, 25 * 1024 * 1024).unwrap().is_empty());
+        let destino = dir.join("partes-1");
+        assert!(dividir_pdf(&pdf, &destino, 90, 25 * 1024 * 1024)
+            .unwrap()
+            .is_empty());
+        assert!(
+            !destino.exists(),
+            "sem divisão, a pasta das partes nem é criada"
+        );
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -519,7 +532,7 @@ mod tests {
         fs::write(&pdf, pdf_vazio(10)).unwrap();
         let tamanho = fs::metadata(&pdf).unwrap().len();
         // 10 * (tamanho / 3) / tamanho = 3 páginas por parte
-        let partes = dividir_pdf(&pdf, 90, tamanho / 3).unwrap();
+        let partes = dividir_pdf(&pdf, &dir.join("partes"), 90, tamanho / 3).unwrap();
         let paginas: Vec<_> = partes.iter().map(|p| contar_paginas(p)).collect();
         assert_eq!(paginas, [3, 3, 3, 1]);
         fs::remove_dir_all(dir).unwrap();
@@ -530,7 +543,9 @@ mod tests {
         let dir = temp_dir("dividir-uma");
         let pdf = dir.join("uma.pdf");
         fs::write(&pdf, pdf_vazio(1)).unwrap();
-        assert!(dividir_pdf(&pdf, 90, 10).unwrap().is_empty());
+        assert!(dividir_pdf(&pdf, &dir.join("partes"), 90, 10)
+            .unwrap()
+            .is_empty());
         fs::remove_dir_all(dir).unwrap();
     }
 

@@ -49,8 +49,29 @@ pub fn nome_seguro(nome: &str) -> String {
         "arquivo".to_string()
     } else if limpo.starts_with('.') {
         format!("arquivo{limpo}")
+    } else if reservado_no_windows(limpo) {
+        format!("_{limpo}")
     } else {
         limpo.to_string()
+    }
+}
+
+/// `CON.pdf`, `nul.txt`, `COM1`…: o Windows abre o dispositivo em vez de um arquivo.
+fn reservado_no_windows(nome: &str) -> bool {
+    let raiz = nome
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_uppercase();
+    match raiz.as_str() {
+        "CON" | "PRN" | "AUX" | "NUL" => true,
+        _ => {
+            let numero = raiz
+                .strip_prefix("COM")
+                .or_else(|| raiz.strip_prefix("LPT"));
+            matches!(numero, Some(d) if d.len() == 1 && ("1"..="9").contains(&d))
+        }
     }
 }
 
@@ -146,6 +167,18 @@ mod tests {
         assert_eq!(nome_seguro("  .pdf "), "arquivo.pdf");
         assert_eq!(nome_seguro(""), "arquivo");
         assert_eq!(nome_seguro("Emissão.pdf"), "Emissão.pdf");
+    }
+
+    #[test]
+    fn nome_seguro_desvia_dos_nomes_reservados_do_windows() {
+        assert_eq!(nome_seguro("CON.pdf"), "_CON.pdf");
+        assert_eq!(nome_seguro("nul.txt"), "_nul.txt");
+        assert_eq!(nome_seguro("Com1.tar.md"), "_Com1.tar.md");
+        assert_eq!(nome_seguro("LPT9 .docx"), "_LPT9 .docx");
+        assert_eq!(nome_seguro("aux"), "_aux");
+        assert_eq!(nome_seguro("COM0.pdf"), "COM0.pdf");
+        assert_eq!(nome_seguro("CONSOLE.pdf"), "CONSOLE.pdf");
+        assert_eq!(nome_seguro("LPT10.pdf"), "LPT10.pdf");
     }
 
     fn novo(tipo: PopTipo, alvo: Option<&str>, texto: Option<&str>) -> NovoMaterial {
