@@ -91,6 +91,17 @@ assert.equal(recadoDoFim(fim("ajustar", null)), null);
 assert.equal(recadoDoFim(fim("ajustar", "   ")), null);
 assert.equal(recadoDoFim(fim("gerar")), null);
 
+// sessão de material: nenhuma frase fala em gravação
+const doMat = (status, extra = {}) => { const c = { ...ctx(status), texto: null }; return htmlPainel({ ...c, det: { ...c.det, origem: "material", ...extra } }); };
+const pronto = doMat("ready");
+assert.match(pronto, /Material pronto\.<\/p><p>Clique em Gerar POP\./);
+assert.match(pronto, /<span class="selo">Material pronto<\/span>/);
+assert.match(doMat("generating"), /A IA está lendo o material\./);
+assert.match(doMat("processing"), /Preparando o material\./);
+assert.match(doMat("error", { pagina_existente: "NFS-e" }), /Atualizar “NFS-e” com este material/);
+for (const s of ["ready", "generating", "processing"]) assert.doesNotMatch(doMat(s), /gravação|Gravação/, s);
+assert.match(htmlPainel({ ...ctx("ready"), texto: null }), /A gravação está pronta\./, "gravação segue igual");
+
 console.log("painel ok");
 
 // criação que escolheu atualizar a página existente: o erro oferece usar a gravação nela, no lugar do "Tentar de novo"

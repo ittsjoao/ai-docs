@@ -48,7 +48,7 @@ export function retNaImagem(a: Ponto, b: Ponto, largura: number, altura: number,
 let figurasDe = "";
 const figuras = new Map<string, Promise<string | null>>();
 
-function imagemDaFigura(id: string, rel: string): Promise<string | null> {
+export function imagemDaFigura(id: string, rel: string): Promise<string | null> {
   const guardada = figuras.get(rel);
   if (guardada) return guardada;
   const p: Promise<string | null> = __TAURI__.core.invoke<ArrayBuffer>("print", { id, rel }).then((b) => urlDoPrint(b, rel), () => {

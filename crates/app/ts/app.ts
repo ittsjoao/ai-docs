@@ -15,6 +15,7 @@ import {
 import { agruparPorPop, grupoDe, htmlLista } from "./lista.js";
 import { htmlPainel, htmlPrimeiroUso, htmlFalhaCarga, recadoDoFim, rotuloPop } from "./painel.js";
 import { htmlRegistro, abrirPrint, ligarPrint } from "./registro.js";
+import { htmlMaterial, carregarMiniaturas } from "./material.js";
 
 const invoke = __TAURI__.core.invoke;
 
@@ -347,7 +348,13 @@ function render(): void {
   renderFaixa();
   devolverCodigo();
   renderPainel();
-  trocar($("#registro"), htmlRegistro(st.tela === "sessao" ? st.det : null, st.tela === "sessao" ? st.registro : [], st.registroRecolhido));
+  const sessao = st.tela === "sessao" ? st.det : null;
+  if (sessao?.origem === "material") {
+    trocar($("#registro"), htmlMaterial(sessao, st.registroRecolhido));
+    carregarMiniaturas(sessao.id, $("#registro"));
+  } else {
+    trocar($("#registro"), htmlRegistro(sessao, sessao ? st.registro : [], st.registroRecolhido));
+  }
 }
 
 /** O campo do código sai vazio do HTML: um redesenho devolve o que a pessoa já tinha digitado. */
@@ -642,6 +649,9 @@ document.addEventListener("click", async (ev) => {
   const linha = alvo.closest<HTMLElement>("#registro [data-print]");
   if (linha && st.det) return abrirPrint(st.det.id, st.registro[Number(linha.dataset.print)]);
 
+  const mini = alvo.closest<HTMLElement>("#registro [data-print-material]");
+  if (mini && st.det) return abrirPrint(st.det.id, mini.dataset.printMaterial!, `Print de ${esc(mini.dataset.nome ?? "")}`);
+
   const b = alvo.closest<HTMLElement>("[data-acao]");
   if (!b || (b as HTMLButtonElement).disabled || ocupadoNoAssistente(b)) return;
   const d = st.det;
@@ -650,6 +660,7 @@ document.addEventListener("click", async (ev) => {
     case "nova": return abrirNovaGravacao("criar");
     case "atualizar": return abrirNovaGravacao("editar");
     case "atualizar-este": return d && abrirNovaGravacao("editar", rotuloPop(d), d.pop?.doc_id);
+    case "abrir-material": return d && tentar(() => invoke("abrir_material", { id, nome: b.dataset.nome }));
     case "registro":
       st.registroRecolhido = !st.registroRecolhido;
       guardarRegistroRecolhido(st.registroRecolhido);
@@ -710,11 +721,11 @@ document.addEventListener("click", async (ev) => {
       return;
     case "refazer":
       fecharMenu();
-      if (await perguntar("Isto descarta o texto do POP e a IA escreve de novo a partir da gravação. Continuar?", "Refazer do zero", true)) disparar(id, "refazer");
+      if (await perguntar(`Isto descarta o texto do POP e a IA escreve de novo a partir d${d?.origem === "material" ? "o material" : "a gravação"}. Continuar?`, "Refazer do zero", true)) disparar(id, "refazer");
       return;
     case "excluir":
       fecharMenu();
-      if (!(await perguntar("A gravação será apagada deste computador. O rascunho na wiki continua lá, visível só para você.", "Excluir", true))) return;
+      if (!(await perguntar(`${d?.origem === "material" ? "O material enviado será apagado" : "A gravação será apagada"} deste computador. O rascunho na wiki continua lá, visível só para você.`, "Excluir", true))) return;
       return tentar(async () => {
         await invoke("excluir", { id });
         if (st.sel === id) st.sel = null;

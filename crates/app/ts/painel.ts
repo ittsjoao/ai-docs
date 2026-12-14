@@ -44,6 +44,11 @@ const SELO: Record<Status, string> = {
   error: "Não deu certo",
 };
 
+/** Frases que mudam quando o POP vem de arquivo ou texto (sem gravação). */
+const doMaterial = (d: Detalhe) => d.origem === "material";
+const selo = (d: Detalhe) => doMaterial(d) && d.status === "processing" ? "Preparando o material"
+  : doMaterial(d) && d.status === "ready" ? "Material pronto" : SELO[d.status];
+
 /** Gravando, montando ou com a IA trabalhando: sem refazer nem excluir. */
 const OCUPADA: Status[] = ["recording", "processing", "generating"];
 
@@ -109,7 +114,10 @@ function motivoTrava(c: ContextoPainel): string {
 }
 
 function htmlAndamento(c: ContextoPainel): string {
-  const padrao = c.det.status === "processing" ? "Montando o registro da gravação." : "A IA está lendo a gravação.";
+  const material = doMaterial(c.det);
+  const padrao = c.det.status === "processing"
+    ? material ? "Preparando o material." : "Montando o registro da gravação."
+    : material ? "A IA está lendo o material." : "A IA está lendo a gravação.";
   return `<div class="andamento" role="status">
     <div class="fita" aria-hidden="true"></div>
     <p id="progresso">${esc(c.progresso || padrao)}</p>
@@ -129,7 +137,9 @@ function htmlSemTexto(c: ContextoPainel): string {
     case "awaiting": return nota("A IA tem perguntas antes de escrever o POP.", "Responda para ela continuar. O que você não souber, ela decide quando você clica em Pular.");
     case "stopped":
     case "interrupted": return nota("Esta gravação ainda não foi processada.", "Processe para montar o registro e depois gere o POP.");
-    case "ready": return nota("A gravação está pronta.", "Gere o POP para a IA escrever o texto a partir do registro ao lado.");
+    case "ready": return doMaterial(d)
+      ? nota("Material pronto.", "Clique em Gerar POP.")
+      : nota("A gravação está pronta.", "Gere o POP para a IA escrever o texto a partir do registro ao lado.");
     case "error": return "";
     default: return nota("O texto deste POP não está neste computador.", d.url ? "Abra na wiki para ler a versão de lá." : "");
   }
@@ -215,7 +225,7 @@ export function htmlPainel(c: ContextoPainel): string {
       <p><strong>Não deu certo.</strong> ${esc(d.error || "A última ação parou no meio.")}</p>
       ${d.pagina_existente
         // a pessoa escolheu atualizar a página que já existe: a mesma gravação serve para isso
-        ? btn("converter-edicao", `Atualizar “${esc(d.pagina_existente)}” com esta gravação`, "pri")
+        ? btn("converter-edicao", `Atualizar “${esc(d.pagina_existente)}” ${doMaterial(d) ? "com este material" : "com esta gravação"}`, "pri")
         : c.podeRepetir ? btn("repetir", "Tentar de novo", "pri") : ""}
     </div>` : "";
   const andamento = d.status === "processing" || d.status === "generating" ? htmlAndamento(c) : "";
@@ -231,7 +241,7 @@ export function htmlPainel(c: ContextoPainel): string {
   return `${placa.length ? `<p class="placa">${placa.map((p) => `<span>${esc(p)}</span>`).join("")}</p>` : ""}
     <h1>${titulo}</h1>
     <div class="estado">
-      <span class="selo${vivo}">${SELO[d.status]}</span>
+      <span class="selo${vivo}">${selo(d)}</span>
       ${htmlAcoes(c, !!motivo)}
     </div>
     ${motivo ? `<p class="dica trava">${motivo}</p>` : ""}
