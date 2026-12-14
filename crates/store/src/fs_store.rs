@@ -5,8 +5,8 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
 use screenmanual_core::domain::{
-    caminho_de_print_valido, Candidate, EdicaoPrint, Event, Perguntas, PopResult, Respostas,
-    SessionFacts, SessionMeta,
+    caminho_de_print_valido, Candidate, EdicaoPrint, Event, MaterialInfo, Perguntas, PopResult,
+    Respostas, SessionFacts, SessionMeta,
 };
 use screenmanual_core::ports::{PrintIlegivel, SessionStore};
 use serde::de::DeserializeOwned;
@@ -27,6 +27,7 @@ const ERROR: &str = "error.txt";
 const PERGUNTAS: &str = "perguntas.json";
 const RESPOSTAS: &str = "respostas.json";
 const ESTADO: &str = "estado.json";
+const MATERIAL: &str = "material.json";
 
 /// Pasta de sessões em disco (spec §3). Cada sessão é uma subpasta com `session.json`.
 pub struct FsStore {
@@ -330,6 +331,14 @@ impl SessionStore for FsStore {
         Ok(())
     }
 
+    fn material(&self, id: &str) -> Result<Option<MaterialInfo>> {
+        read_json(&self.file(id, MATERIAL))
+    }
+
+    fn save_material(&self, id: &str, m: &MaterialInfo) -> Result<()> {
+        write_json(&self.file(id, MATERIAL), m)
+    }
+
     fn clear_ia(&self, id: &str) -> Result<()> {
         for f in [POP_MD, PERGUNTAS, RESPOSTAS, CONVERSA, AJUSTES, RESULT, POP] {
             remove_if_exists(&self.file(id, f), |p| fs::remove_file(p))?;
@@ -361,7 +370,7 @@ impl SessionStore for FsStore {
                 .map(|b| String::from_utf8_lossy(&b).into_owned()),
             perguntas_pendentes: self.file(id, PERGUNTAS).is_file()
                 && !self.file(id, RESPOSTAS).is_file(),
-            material: false,
+            material: self.file(id, MATERIAL).is_file(),
         })
     }
 
@@ -377,7 +386,9 @@ impl SessionStore for FsStore {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use screenmanual_core::domain::{PopFase, PopTipo, RetPrint, SCHEMA_VERSION};
+    use screenmanual_core::domain::{
+        derive_status, PopFase, PopTipo, RetPrint, SessionStatus, SCHEMA_VERSION,
+    };
     use std::path::PathBuf;
     use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -754,6 +765,59 @@ mod tests {
         )
         .unwrap();
         assert_eq!(ajuste["texto"], "linha\ncom quebra");
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    fn material_exemplo() -> MaterialInfo {
+        use screenmanual_core::domain::{ArquivoMaterial, TipoMaterial};
+        MaterialInfo {
+            arquivos: vec![ArquivoMaterial {
+                nome: "guia.pdf".into(),
+                tipo: TipoMaterial::Pdf,
+                bytes: 10,
+                paginas: Some(2),
+                partes: vec![],
+                texto: None,
+                prints: vec!["crops/m001.png".into()],
+                falha: None,
+            }],
+            texto: Some("anotacao".into()),
+        }
+    }
+
+    #[test]
+    fn material_salva_le_e_aparece_nos_facts() {
+        let root = temp_root("material");
+        let store = FsStore::new(&root);
+        store.create(&meta("s")).unwrap();
+        assert_eq!(store.material("s").unwrap(), None);
+        assert!(!store.facts("s").unwrap().material);
+        store.save_material("s", &material_exemplo()).unwrap();
+        assert_eq!(store.material("s").unwrap(), Some(material_exemplo()));
+        let facts = store.facts("s").unwrap();
+        assert!(facts.material);
+        assert_eq!(derive_status(&facts, None), SessionStatus::Ready);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn clear_ia_mantem_o_material_e_delete_apaga() {
+        let root = temp_root("material-clear");
+        let store = FsStore::new(&root);
+        store.create(&meta("s")).unwrap();
+        store.save_material("s", &material_exemplo()).unwrap();
+        fs::create_dir_all(root.join("s/material/enviado")).unwrap();
+        fs::write(root.join("s/material/enviado/texto.md"), "x").unwrap();
+        fs::create_dir_all(root.join("s/crops")).unwrap();
+        fs::write(root.join("s/crops/m001.png"), "x").unwrap();
+        fs::write(root.join("s/pop.md"), "x").unwrap();
+        store.clear_ia("s").unwrap();
+        assert!(!root.join("s/pop.md").exists());
+        assert!(root.join("s/material.json").is_file());
+        assert!(root.join("s/material/enviado/texto.md").is_file());
+        assert!(root.join("s/crops/m001.png").is_file());
+        store.delete("s").unwrap();
+        assert!(!root.join("s").exists());
         fs::remove_dir_all(root).unwrap();
     }
 

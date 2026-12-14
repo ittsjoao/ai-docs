@@ -22,6 +22,7 @@ pub struct Sess {
     pub error: Option<String>,
     pub perguntas: Option<Perguntas>,
     pub respostas: Option<Respostas>,
+    pub material: Option<MaterialInfo>,
 }
 
 #[derive(Default)]
@@ -130,6 +131,13 @@ impl SessionStore for FakeStore {
         });
         Ok(())
     }
+    fn material(&self, id: &str) -> Result<Option<MaterialInfo>> {
+        Ok(self.get(id).material)
+    }
+    fn save_material(&self, id: &str, m: &MaterialInfo) -> Result<()> {
+        self.edit(id, |s| s.material = Some(m.clone()));
+        Ok(())
+    }
     fn clear_ia(&self, id: &str) -> Result<()> {
         self.edit(id, |s| {
             s.pop = None;
@@ -161,10 +169,11 @@ impl SessionStore for FakeStore {
             pop: s.pop,
             error: s.error,
             perguntas_pendentes: s.perguntas.is_some() && s.respostas.is_none(),
-            material: s
-                .meta
-                .as_ref()
-                .is_some_and(|m| m.origem == Origem::Material),
+            // criar_sessao_material só grava o meta; o material.json vem depois, do app
+            material: s.material.is_some()
+                || s.meta
+                    .as_ref()
+                    .is_some_and(|m| m.origem == Origem::Material),
         })
     }
     fn set_error(&self, id: &str, message: Option<&str>) -> Result<()> {
