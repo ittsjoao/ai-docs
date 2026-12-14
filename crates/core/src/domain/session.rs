@@ -2,6 +2,15 @@ use serde::{Deserialize, Serialize};
 
 use super::{Escopo, PopTipo};
 
+/// De onde veio o conteúdo do POP: de uma gravação ou de material enviado.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origem {
+    #[default]
+    Gravacao,
+    Material,
+}
+
 pub const SCHEMA_VERSION: u32 = 1;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -24,6 +33,8 @@ pub struct SessionMeta {
     pub escopo: Option<Escopo>,
     #[serde(default)]
     pub o_que_mudou: Option<String>,
+    #[serde(default)]
+    pub origem: Origem,
 }
 
 pub fn slug(s: &str) -> String {
@@ -73,6 +84,7 @@ mod tests {
         assert_eq!(m.alvo, None);
         assert_eq!(m.alvo_id, None);
         assert_eq!(m.escopo, None);
+        assert_eq!(m.origem, Origem::Gravacao);
     }
 
     #[test]

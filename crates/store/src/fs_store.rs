@@ -361,6 +361,7 @@ impl SessionStore for FsStore {
                 .map(|b| String::from_utf8_lossy(&b).into_owned()),
             perguntas_pendentes: self.file(id, PERGUNTAS).is_file()
                 && !self.file(id, RESPOSTAS).is_file(),
+            material: false,
         })
     }
 
@@ -400,6 +401,7 @@ mod tests {
             alvo_id: None,
             escopo: None,
             o_que_mudou: None,
+            origem: Default::default(),
         }
     }
 

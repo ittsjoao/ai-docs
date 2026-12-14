@@ -147,6 +147,7 @@ mod tests {
             alvo_id: None,
             escopo: None,
             o_que_mudou: None,
+            origem: Default::default(),
         }
     }
 

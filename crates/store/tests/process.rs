@@ -25,6 +25,7 @@ fn processes_a_recorded_session_folder() {
             alvo_id: None,
             escopo: None,
             o_que_mudou: None,
+            origem: Default::default(),
         })
         .unwrap();
     let dir = store.dir("s1");

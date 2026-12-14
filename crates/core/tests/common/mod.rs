@@ -161,6 +161,10 @@ impl SessionStore for FakeStore {
             pop: s.pop,
             error: s.error,
             perguntas_pendentes: s.perguntas.is_some() && s.respostas.is_none(),
+            material: s
+                .meta
+                .as_ref()
+                .is_some_and(|m| m.origem == Origem::Material),
         })
     }
     fn set_error(&self, id: &str, message: Option<&str>) -> Result<()> {
@@ -321,6 +325,7 @@ pub fn meta(id: &str, title: &str, started_at: &str) -> SessionMeta {
         alvo_id: None,
         escopo: None,
         o_que_mudou: None,
+        origem: Default::default(),
     }
 }
 
