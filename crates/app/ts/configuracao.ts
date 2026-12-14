@@ -16,8 +16,14 @@ export interface Assistente {
   deConfig: boolean;
 }
 
-/** O passo cujo botão a pessoa clicou, enquanto o `executar_passo` roda; `url`: o login aberto. */
-export interface Execucao { id: PassoId; acao: AcaoPasso; url?: string; }
+/**
+ * O passo cujo botão a pessoa clicou, enquanto o `executar_passo` roda; `url`: o login aberto.
+ * `codigo`: o que está no campo do código do login do Claude; `envio`: o resultado do último envio.
+ */
+export interface Execucao {
+  id: PassoId; acao: AcaoPasso; url?: string;
+  codigo?: string; envio?: "enviado" | { erro: string };
+}
 
 export const novoAssistente = (deConfig: boolean): Assistente =>
   ({ passos: null, conferindo: false, entrou: null, erro: null, deConfig });
@@ -39,7 +45,25 @@ const BOTAO: Record<AcaoPasso, string> = { instalar: "Instalar", conectar: "Cone
 const RODANDO: Record<AcaoPasso, string> = { instalar: "Instalando…", conectar: "Conectando…", entrar: "Entrando…" };
 
 const ENTRANDO = "O navegador abriu na página de login. Entre com seu usuário; o Pops confere sozinho quando você terminar.";
+/** A página de login do Claude termina num código que a CLI espera: a pessoa cola no Pops. */
+const ENTRANDO_CLAUDE = "O navegador abriu na página de login. Entre com sua conta; se a página mostrar um código, copie e cole abaixo.";
 const LINK_RESERVA = "Se o navegador não abriu, clique aqui.";
+
+/**
+ * Campo do código que a página de login do Claude mostra; o envio vai para o `colar_codigo_login`.
+ * Sai sem `value`: o texto digitado fica em `x.codigo` e o app o devolve ao campo.
+ */
+export function htmlCodigoLogin(x: Execucao): string {
+  const erro = typeof x.envio === "object" ? x.envio.erro : "";
+  const resultado = erro
+    ? `<p class="erro-campo" role="alert">${esc(erro)}</p>`
+    : x.envio === "enviado" ? `<p class="passo-nota" role="status">Código enviado. Aguarde o Pops conferir o login.</p>` : "";
+  return `<form class="campo-bloco codigo-login" data-form="codigo-login">
+    <label for="codigo-login">Código que apareceu no navegador</label>
+    <div class="codigo-campo"><input id="codigo-login" name="codigo" autocomplete="off" spellcheck="false"${erro ? ` aria-invalid="true"` : ""}><button type="submit" class="btn sec">Enviar código</button></div>
+    ${resultado}
+  </form>`;
+}
 
 /** O login terminou e o passo continua em falta. */
 const LOGIN_FALHOU = "Não deu para concluir o login. Clique em Entrar de novo.";
@@ -71,8 +95,9 @@ function htmlPasso(a: Assistente, x: Execucao | null, id: PassoId, n: number): s
       case "falta":
         texto = p.detalhe;
         if (rodando === "entrar") {
-          extra.push(`<p class="passo-nota como">${ENTRANDO}</p>`);
+          extra.push(`<p class="passo-nota como">${id === "claude" ? ENTRANDO_CLAUDE : ENTRANDO}</p>`);
           if (x?.url) extra.push(`<p class="passo-nota">${htmlLinkReserva(x.url)}</p>`);
+          if (id === "claude" && x) extra.push(htmlCodigoLogin(x));
         }
         acao = rodando
           ? `<span class="selo vivo">${RODANDO[rodando]}</span>`

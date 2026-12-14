@@ -1,7 +1,7 @@
 #![allow(dead_code)]
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::Result;
@@ -50,6 +50,8 @@ pub struct FakeDeps {
     /// Com endereço, `entrar` o avisa e espera `login_portao` abrir (a pessoa no navegador).
     pub login_url: Mutex<Option<String>>,
     pub login_portao: Arc<AtomicBool>,
+    /// Códigos que chegaram ao login enquanto ele esperava o portão.
+    pub codigos: Mutex<Vec<String>>,
     /// O que a próxima busca da lista de POPs devolve (`Err`: a busca falha com essa mensagem).
     pub pops: Mutex<std::result::Result<Vec<PopWiki>, String>>,
     /// Quantas buscas da lista de POPs rodaram.
@@ -88,6 +90,7 @@ impl FakeDeps {
             conferidos: Mutex::default(),
             login_url: Mutex::default(),
             login_portao: Arc::default(),
+            codigos: Mutex::default(),
             pops: Mutex::new(Ok(vec![pop_wiki("FIS-25", "DASN-Mei")])),
             buscas: Mutex::default(),
             segurar_busca: AtomicBool::default(),
@@ -176,12 +179,18 @@ impl Deps for FakeDeps {
         self.passos.lock().unwrap().remove(&p);
         Ok(())
     }
-    fn entrar(&self, p: PassoId, endereco: &dyn Fn(&str)) -> Result<()> {
+    fn entrar(
+        &self,
+        p: PassoId,
+        endereco: &dyn Fn(&str),
+        codigo: mpsc::Receiver<String>,
+    ) -> Result<()> {
         self.logins.lock().unwrap().push(p);
         let url = self.login_url.lock().unwrap().clone();
         if let Some(url) = url {
             endereco(&url);
             while !self.login_portao.load(SeqCst) {
+                self.codigos.lock().unwrap().extend(codigo.try_iter());
                 std::thread::sleep(Duration::from_millis(5));
             }
         }

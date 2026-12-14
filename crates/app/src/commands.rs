@@ -189,6 +189,12 @@ pub async fn fazer_login(st: St<'_>) -> Result<(), ApiError> {
     bloq(&st, |a| a.entrar(PassoId::Claude).map_err(falha)).await
 }
 
+/// O código que o login do Claude mostrou no navegador, para o login aberto.
+#[tauri::command]
+pub fn colar_codigo_login(st: St<'_>, codigo: String) -> Result<(), ApiError> {
+    st.colar_codigo(&codigo)
+}
+
 #[tauri::command]
 pub async fn configuracao(st: St<'_>) -> Result<Vec<Passo>, ApiError> {
     bloq(&st, |a| Ok(a.configuracao())).await

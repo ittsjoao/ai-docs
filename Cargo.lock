@@ -4252,7 +4252,7 @@ dependencies = [
 
 [[package]]
 name = "screenmanual-app"
-version = "0.2.5"
+version = "0.2.6"
 dependencies = [
  "anyhow",
  "image",

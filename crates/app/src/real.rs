@@ -42,12 +42,15 @@ fn matar_arvore(pid: u32) {
 }
 
 /// Roda `exe` num pseudo-terminal (ConPTY), sem janela, até sair ou passar `limite` (aí mata a
-/// árvore). `ao_ler` recebe a saída lida até ali a cada pedaço novo, até devolver `true`.
+/// árvore). `ao_ler` recebe a saída lida até ali a cada pedaço novo, até devolver `true`; cada
+/// texto de `entrada` é digitado no terminal, seguido de Enter. Quando o programa sai, `entrada`
+/// é solta: quem manda depois fica sabendo que ninguém mais lê.
 /// `Err`: o terminal não abriu e nada rodou.
 fn rodar_no_pty(
     exe: &Path,
     args: &[&str],
     limite: Duration,
+    entrada: mpsc::Receiver<String>,
     mut ao_ler: impl FnMut(&str) -> bool,
 ) -> Result<()> {
     const ESPERA: Duration = Duration::from_millis(100);
@@ -75,6 +78,7 @@ fn rodar_no_pty(
         }
     });
     let mut saida = Vec::new();
+    let mut entrada = Some(entrada);
     let mut satisfeito = false;
     let mut saiu = false;
     let fim = Instant::now() + limite;
@@ -96,10 +100,19 @@ fn rodar_no_pty(
         }
         // depois do fim, lê o que ainda vem até a saída silenciar
         if saiu {
+            entrada = None;
             if r.is_err() {
                 break;
             }
             continue;
+        }
+        for texto in entrada.iter().flat_map(|e| e.try_iter()) {
+            // o Enter num pedaço à parte: junto do texto, o campo da CLI o toma como colagem
+            let _ = escritor.write_all(texto.as_bytes());
+            let _ = escritor.flush();
+            std::thread::sleep(ESPERA);
+            let _ = escritor.write_all(b"\r");
+            let _ = escritor.flush();
         }
         match filho.try_wait() {
             Ok(Some(s)) => {
@@ -561,7 +574,12 @@ impl Deps for RealDeps {
             PassoId::Libreoffice => winget("TheDocumentFoundation.LibreOffice"),
         }
     }
-    fn entrar(&self, p: PassoId, endereco: &dyn Fn(&str)) -> Result<()> {
+    fn entrar(
+        &self,
+        p: PassoId,
+        endereco: &dyn Fn(&str),
+        codigo: mpsc::Receiver<String>,
+    ) -> Result<()> {
         let exe = self.claude_exe().ok_or_else(|| anyhow!(SEM_CLAUDE))?;
         let (args, prefixo): (&[&str], &str) = match p {
             PassoId::Wiki => (&["mcp", "login", MCP_NOME], WIKI_URL),
@@ -569,8 +587,9 @@ impl Deps for RealDeps {
             outro => bail!("{outro:?} não tem login"),
         };
         // o `claude` só faz login com terminal: um terminal invisível, e quem abre o navegador
-        // é o Pops (pela CLI ele às vezes não abre)
-        let invisivel = rodar_no_pty(&exe, args, ENTRAR, |saida| {
+        // é o Pops (pela CLI ele às vezes não abre). A URL que ela mostra é a do código: a página
+        // dá um código que a pessoa cola no Pops e vai para o terminal pelo `codigo`
+        let invisivel = rodar_no_pty(&exe, args, ENTRAR, codigo, |saida| {
             let Some(url) = url_de_autorizacao(saida, prefixo) else {
                 return false;
             };
@@ -599,10 +618,12 @@ mod tests {
     fn pty_le_a_url_sem_janela() {
         let url = "https://wiki.auster.local/oauth/authorize?x=1";
         let mut lida = None;
+        let (_tx, sem_entrada) = mpsc::channel();
         rodar_no_pty(
             Path::new("cmd.exe"),
             &["/c", "echo", url],
             Duration::from_secs(20),
+            sem_entrada,
             |saida| {
                 lida = url_de_autorizacao(saida, WIKI_URL);
                 lida.is_some()
@@ -610,5 +631,36 @@ mod tests {
         )
         .unwrap();
         assert_eq!(lida.as_deref(), Some(url));
+    }
+
+    /// O código colado chega ao programa que espera no terminal, como o `claude auth login`.
+    #[test]
+    #[ignore]
+    fn pty_digita_o_codigo() {
+        let (tx, entrada) = mpsc::channel();
+        let mut pediu = false;
+        let mut lido = false;
+        rodar_no_pty(
+            Path::new("powershell.exe"),
+            &[
+                "-NoProfile",
+                "-Command",
+                "$c = Read-Host 'Paste code here'; Write-Output \"lido=[$c]\"",
+            ],
+            Duration::from_secs(30),
+            entrada,
+            |saida| {
+                if !pediu && saida.contains("Paste code here") {
+                    pediu = true;
+                    tx.send("abc123#def456".into()).unwrap();
+                }
+                lido = saida.contains("lido=[abc123#def456]");
+                lido
+            },
+        )
+        .unwrap();
+        assert!(lido);
+        // o programa saiu: um código atrasado é recusado, não some calado
+        assert!(tx.send("tarde".into()).is_err());
     }
 }
