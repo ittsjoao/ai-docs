@@ -2,7 +2,9 @@
 use screenmanual_app::{
     validar_id, ApiError, App, Deps, Detalhe, EstadoGravacao, Inicio, ListaPops, Passo, PassoId,
 };
-use screenmanual_core::domain::{Candidate, EdicaoPrint, NovaGravacao, Perguntas, Respostas};
+use screenmanual_core::domain::{
+    Candidate, EdicaoPrint, NovaGravacao, NovoMaterial, Perguntas, Respostas,
+};
 use screenmanual_core::ports::{AgentOutcome, SessionStore};
 use screenmanual_core::queries::SessionSummary;
 use screenmanual_settings::AppConfig;
@@ -183,6 +185,75 @@ pub fn abrir_pasta(app: AppHandle, st: St<'_>, id: String) -> Result<(), ApiErro
         .map_err(falha)
 }
 
+/// Desfaz o `encodeURIComponent` do nome enviado pela UI (no cabeçalho só cabe ASCII).
+fn decodificar_nome(bruto: &str) -> Result<String, ApiError> {
+    let invalido = || ApiError::new("estado_invalido", "nome do arquivo inválido");
+    let b = bruto.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut i = 0;
+    while i < b.len() {
+        if b[i] == b'%' {
+            let par = bruto.get(i + 1..i + 3).ok_or_else(invalido)?;
+            out.push(u8::from_str_radix(par, 16).map_err(|_| invalido())?);
+            i += 3;
+        } else {
+            out.push(b[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| invalido())
+}
+
+/// Corpo cru (sem base64): o nome vai no cabeçalho `x-nome`, em `encodeURIComponent`.
+#[tauri::command]
+pub async fn material_enviar(
+    request: tauri::ipc::Request<'_>,
+    st: St<'_>,
+) -> Result<String, ApiError> {
+    let nome = request
+        .headers()
+        .get("x-nome")
+        .and_then(|v| v.to_str().ok())
+        .ok_or_else(|| ApiError::new("estado_invalido", "nome do arquivo ausente"))?;
+    let nome = decodificar_nome(nome)?;
+    let tauri::ipc::InvokeBody::Raw(bytes) = request.body() else {
+        return Err(ApiError::new("estado_invalido", "arquivo não recebido"));
+    };
+    // `request` empresta o corpo; uma cópia só, direto para a thread de bloqueio.
+    let bytes = bytes.clone();
+    bloq(&st, move |a| a.material_enviar(&nome, &bytes)).await
+}
+
+#[tauri::command]
+pub async fn material_descartar(st: St<'_>, envios: Vec<String>) -> Result<(), ApiError> {
+    bloq(&st, move |a| a.material_descartar(&envios)).await
+}
+
+#[tauri::command]
+pub async fn material_criar(
+    st: St<'_>,
+    nova: NovoMaterial,
+    quando: String,
+    envios: Vec<String>,
+) -> Result<String, ApiError> {
+    bloq(&st, move |a| a.material_criar(&nova, &quando, &envios)).await
+}
+
+/// Abre um arquivo do material no programa padrão; o nome é conferido contra o `material.json`.
+#[tauri::command]
+pub fn abrir_material(
+    app: AppHandle,
+    st: St<'_>,
+    id: String,
+    nome: String,
+) -> Result<(), ApiError> {
+    validar_id(&id)?;
+    let caminho = st.arquivo_material(&id, &nome)?;
+    app.opener()
+        .open_path(caminho.display().to_string(), None::<&str>)
+        .map_err(falha)
+}
+
 /// Abre o login do Claude no navegador (spec §7.2); bloqueia até a pessoa terminar.
 #[tauri::command]
 pub async fn fazer_login(st: St<'_>) -> Result<(), ApiError> {
@@ -257,4 +328,26 @@ pub async fn atualizar(st: St<'_>) -> Result<(), ApiError> {
         ));
     }
     atualizacao::instalar().await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::decodificar_nome;
+
+    #[test]
+    fn decodifica_nome_com_acento_e_espaco() {
+        assert_eq!(
+            decodificar_nome("Emiss%C3%A3o%20NF.pdf").unwrap(),
+            "Emissão NF.pdf"
+        );
+        assert_eq!(decodificar_nome("a.txt").unwrap(), "a.txt");
+    }
+
+    #[test]
+    fn recusa_percent_malformado() {
+        assert!(decodificar_nome("a%zz.pdf").is_err());
+        assert!(decodificar_nome("a%E").is_err());
+        assert!(decodificar_nome("a%").is_err());
+        assert!(decodificar_nome("%C3.pdf").is_err());
+    }
 }
