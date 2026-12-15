@@ -169,11 +169,8 @@ impl SessionStore for FakeStore {
             pop: s.pop,
             error: s.error,
             perguntas_pendentes: s.perguntas.is_some() && s.respostas.is_none(),
-            // criar_sessao_material só grava o meta; o material.json vem depois, do app
-            material: s.material.is_some()
-                || s.meta
-                    .as_ref()
-                    .is_some_and(|m| m.origem == Origem::Material),
+            // como o FsStore: só o material.json salvo conta
+            material: s.material.is_some(),
         })
     }
     fn set_error(&self, id: &str, message: Option<&str>) -> Result<()> {

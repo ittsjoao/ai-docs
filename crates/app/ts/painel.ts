@@ -4,6 +4,7 @@ import { icone } from "./icones.js";
 import { esc, quando } from "./texto.js";
 import { markdownPop, camposPop, figuraPadrao, type Figura } from "./markdown.js";
 import { AO_VIVO } from "./lista.js";
+import { textosDe } from "./textos.js";
 
 export interface ContextoPainel {
   det: Detalhe;
@@ -27,36 +28,13 @@ export interface ContextoPainel {
 function htmlOutras(d: Detalhe, outras: Resumo[]): string {
   if (!outras.length) return "";
   const item = (s: Resumo) => `<li><button type="button" class="link-sessao" data-sessao="${esc(s.id)}">${esc(quando(s.started_at))} · ${s.tipo === "editar" ? "atualização" : "criação"} · ${selo(s)}</button></li>`;
-  // com material no meio, "gravações" não descreve todas
-  const titulo = [d, ...outras].some(doMaterial) ? "Outras sessões deste POP" : "Outras gravações deste POP";
-  return `<section class="outras"><h2>${titulo}</h2><ul>${outras.map(item).join("")}</ul></section>`;
+  return `<section class="outras"><h2>${textosDe(d.origem).outras}</h2><ul>${outras.map(item).join("")}</ul></section>`;
 }
 
-const SELO: Record<Status, string> = {
-  recording: "Gravando",
-  interrupted: "Gravação interrompida",
-  stopped: "Gravação parada",
-  processing: "Montando o registro",
-  ready: "Gravação pronta",
-  generating: "A IA está escrevendo",
-  awaiting: "Perguntas esperando você",
-  draft: "Rascunho · só você vê",
-  edit_ready: "Alterações prontas · ainda não aplicadas",
-  published: "Publicado na wiki",
-  error: "Não deu certo",
-};
-
-/** Frases que mudam quando o POP vem de arquivo ou texto (sem gravação). */
-const doMaterial = (s: Resumo) => s.origem === "material";
-const SELO_MATERIAL: Partial<Record<Status, string>> = {
-  processing: "Preparando o material", ready: "Material pronto",
-  // o app fechou no meio do preparo: não há gravação para processar
-  interrupted: "Material incompleto",
-};
-const selo = (s: Resumo) => (doMaterial(s) && SELO_MATERIAL[s.status]) || SELO[s.status];
+const selo = (s: Resumo) => textosDe(s.origem).selo[s.status];
 
 /** Material que não terminou de ser preparado: só dá para excluir e enviar de novo. */
-const materialIncompleto = (d: Detalhe) => doMaterial(d) && d.status === "interrupted";
+const materialIncompleto = (d: Detalhe) => d.origem === "material" && d.status === "interrupted";
 
 /** Gravando, montando ou com a IA trabalhando: sem refazer nem excluir. */
 const OCUPADA: Status[] = ["recording", "processing", "generating"];
@@ -74,6 +52,12 @@ export function rotuloPop(d: Detalhe): string {
 
 const btn = (acao: string, rotulo: string, classe: "pri" | "sec", extra = "") =>
   `<button type="button" class="btn ${classe}" data-acao="${acao}"${extra}>${rotulo}</button>`;
+
+export const temRascunho = (d: Detalhe): boolean => d.pop?.fase === "rascunho" || d.pop?.fase === "edicao-pronta";
+
+/** "Tentar de novo" sem a última ação guardada: processa a gravação sem passos, gera sobre o rascunho ou recomeça a IA. */
+export const acaoDoRepetir = (d: Detalhe): "processar" | "gerar" | "refazer" =>
+  d.precisa_processar ? "processar" : temRascunho(d) ? "gerar" : "refazer";
 
 /** Status cujas ações valem: com erro, o da última fase boa do POP. */
 const statusBase = (d: Detalhe) => d.status === "error" ? (d.pop ? FASE_STATUS[d.pop.fase] : undefined) : d.status;
@@ -124,10 +108,8 @@ function motivoTrava(c: ContextoPainel): string {
 }
 
 function htmlAndamento(c: ContextoPainel): string {
-  const material = doMaterial(c.det);
-  const padrao = c.det.status === "processing"
-    ? material ? "Preparando o material." : "Montando o registro da gravação."
-    : material ? "A IA está lendo o material." : "A IA está lendo a gravação.";
+  const { andamento } = textosDe(c.det.origem);
+  const padrao = c.det.status === "processing" ? andamento.processing : andamento.generating;
   return `<div class="andamento" role="status">
     <div class="fita" aria-hidden="true"></div>
     <p id="progresso">${esc(c.progresso || padrao)}</p>
@@ -138,6 +120,7 @@ function htmlAndamento(c: ContextoPainel): string {
 /** Corpo quando ainda não há texto do POP. */
 function htmlSemTexto(c: ContextoPainel): string {
   const d = c.det;
+  const t = textosDe(d.origem);
   const nota = (titulo: string, texto: string) => `<div class="nota"><p class="nota-titulo">${titulo}</p><p>${texto}</p></div>`;
   switch (d.status) {
     case "recording": return nota("Faça o processo como faz no dia a dia.",
@@ -146,12 +129,8 @@ function htmlSemTexto(c: ContextoPainel): string {
     case "generating": return "";
     case "awaiting": return nota("A IA tem perguntas antes de escrever o POP.", "Responda para ela continuar. O que você não souber, ela decide quando você clica em Pular.");
     case "stopped":
-    case "interrupted": return materialIncompleto(d)
-      ? nota("O material não terminou de ser preparado.", "Exclua e envie de novo.")
-      : nota("Esta gravação ainda não foi processada.", "Processe para montar o registro e depois gere o POP.");
-    case "ready": return doMaterial(d)
-      ? nota("Material pronto.", "Clique em Gerar POP.")
-      : nota("A gravação está pronta.", "Gere o POP para a IA escrever o texto a partir do registro ao lado.");
+    case "interrupted": return nota(...t.semPassos);
+    case "ready": return nota(...t.pronta);
     case "error": return "";
     default: return nota("O texto deste POP não está neste computador.", d.url ? "Abra na wiki para ler a versão de lá." : "");
   }
@@ -237,7 +216,7 @@ export function htmlPainel(c: ContextoPainel): string {
       <p><strong>Não deu certo.</strong> ${esc(d.error || "A última ação parou no meio.")}</p>
       ${d.pagina_existente
         // a pessoa escolheu atualizar a página que já existe: a mesma gravação serve para isso
-        ? btn("converter-edicao", `Atualizar “${esc(d.pagina_existente)}” ${doMaterial(d) ? "com este material" : "com esta gravação"}`, "pri")
+        ? btn("converter-edicao", `Atualizar “${esc(d.pagina_existente)}” ${textosDe(d.origem).atualizarCom}`, "pri")
         : c.podeRepetir ? btn("repetir", "Tentar de novo", "pri") : ""}
     </div>` : "";
   const andamento = d.status === "processing" || d.status === "generating" ? htmlAndamento(c) : "";

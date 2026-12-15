@@ -6,7 +6,7 @@ use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{mpsc, Arc, Mutex, MutexGuard, TryLockError};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use screenmanual_agent::{AmbienteFaltando, LoginRequired, NAO_LISTOU};
 use screenmanual_core::commands::{
@@ -16,8 +16,8 @@ use screenmanual_core::commands::{
 };
 use screenmanual_core::domain::{
     caminho_de_print_valido, nome_seguro, tipo_do_arquivo, Activity, ArquivoMaterial, Atalhos,
-    Candidate, EdicaoPrint, Escopo, MaterialInfo, NovaGravacao, NovoMaterial, Perguntas, PopFase,
-    PopResult, PopTipo, PopWiki, Respostas, SessionStatus, SkillStatus, TipoMaterial,
+    Candidate, EdicaoPrint, Escopo, MaterialInfo, NovaGravacao, NovoMaterial, Origem, Perguntas,
+    PopFase, PopResult, PopTipo, PopWiki, Respostas, SessionStatus, SkillStatus, TipoMaterial,
     MAX_BYTES_ARQUIVO, MAX_NOME,
 };
 use screenmanual_core::ports::{
@@ -27,8 +27,8 @@ use screenmanual_core::ports::{
 use screenmanual_core::queries::{get_session, list_sessions, SessionSummary};
 use screenmanual_settings::AppConfig;
 use screenmanual_store::{
-    conferir_pdf, dividir_pdf, extrair_imagens_pdf, regravar_sem_protecao, salvar_como_print,
-    MAX_PRINTS_POR_ARQUIVO,
+    abrir_pdf, conferir_pdf, dividir_pdf, extrair_imagens_pdf, regravar_sem_protecao,
+    salvar_como_print, MAX_PRINTS_POR_ARQUIVO,
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -306,6 +306,8 @@ pub struct Detalhe {
     pub pagina_existente: Option<String>,
     /// `material.json` da sessão de material; `None` na gravação ou enquanto ele é montado.
     pub material: Option<MaterialInfo>,
+    /// Gravação ainda sem os passos montados: o "Tentar de novo" processa antes de gerar.
+    pub precisa_processar: bool,
 }
 
 type Handle<D> = <<D as Deps>::Recorder as Recorder>::Handle;
@@ -366,6 +368,10 @@ fn validar_print(rel: &str) -> Result<(), ApiError> {
     }
 }
 
+/// Gravar e criar de material pedem a configuração inicial completa.
+const SEM_CONFIGURACAO: &str = "Termine a configuração inicial antes de gravar.";
+/// O PDF com senha de dono não foi regravado sem ela; a IA pode não conseguir ler o original.
+const SEM_REGRAVAR: &str = "Não deu para preparar este PDF para a IA.";
 /// A sessão segue sem os prints do arquivo que não deu para ler.
 const SEM_PRINTS: &str = "Não deu para tirar os prints deste arquivo.";
 /// A IA ainda tenta o PDF inteiro, mas a leitura dela pode parar no limite.
@@ -410,30 +416,45 @@ fn remover_pasta(pasta: &Path) -> std::io::Result<()> {
     }
 }
 
-/// Cria `envios/<envio>/` com um envio que nenhuma pasta usa.
+/// Cria `envios/<envio>/` com um envio novo: o pid (largura fixa) e um contador do processo. Os
+/// envios de outro processo o `App::new` apaga.
 fn nova_pasta_de_envio(envios: &Path) -> std::io::Result<(String, PathBuf)> {
     static SEQUENCIA: AtomicU64 = AtomicU64::new(0);
     fs::create_dir_all(envios)?;
-    loop {
-        let nanos = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_nanos() as u64);
-        let envio = format!("{nanos:x}{:x}", SEQUENCIA.fetch_add(1, Ordering::Relaxed));
-        let pasta = envios.join(&envio);
-        match fs::create_dir(&pasta) {
-            Err(e) if e.kind() == ErrorKind::AlreadyExists => continue,
-            r => return r.map(|()| (envio, pasta)),
-        }
+    let n = SEQUENCIA.fetch_add(1, Ordering::Relaxed);
+    let envio = format!("{:08x}{n:x}", std::process::id());
+    let pasta = envios.join(&envio);
+    fs::create_dir(&pasta)?;
+    Ok((envio, pasta))
+}
+
+/// Marca o arquivo da pessoa como vindo da internet (Mark-of-the-Web, zona 3): o Windows abre
+/// com os mesmos cuidados de um arquivo baixado (Word em modo protegido, aviso antes de rodar).
+/// Falha fica só no log.
+#[cfg(windows)]
+fn marcar_da_internet(arquivo: &Path) {
+    let mut zona = arquivo.as_os_str().to_owned();
+    zona.push(":Zone.Identifier");
+    if let Err(e) = fs::write(&zona, "[ZoneTransfer]\r\nZoneId=3\r\n") {
+        eprintln!(
+            "marca da internet não gravada em {}: {e}",
+            arquivo.display()
+        );
     }
 }
+
+#[cfg(not(windows))]
+fn marcar_da_internet(_arquivo: &Path) {}
 
 /// Grava o arquivo numa pasta de envio nova e devolve o envio.
 fn guardar_envio(envios: &Path, nome: &str, bytes: &[u8]) -> std::io::Result<String> {
     let (envio, pasta) = nova_pasta_de_envio(envios)?;
-    if let Err(e) = fs::write(pasta.join(nome), bytes) {
+    let arquivo = pasta.join(nome);
+    if let Err(e) = fs::write(&arquivo, bytes) {
         let _ = remover_pasta(&pasta);
         return Err(e);
     }
+    marcar_da_internet(&arquivo);
     Ok(envio)
 }
 
@@ -461,9 +482,11 @@ fn sem_panico<T>(f: impl FnOnce() -> anyhow::Result<T>) -> anyhow::Result<T> {
     catch_unwind(AssertUnwindSafe(f)).unwrap_or_else(|_| Err(anyhow::anyhow!("pânico na leitura")))
 }
 
-/// `falha` do PDF: dividir e tirar os prints dão errado cada um por si; as frases se somam.
-fn falha_do_pdf(dividiu: bool, tirou_prints: bool) -> Option<String> {
+/// `falha` do PDF: regravar, dividir e tirar os prints dão errado cada um por si; as frases se
+/// somam.
+fn falha_do_pdf(regravou: bool, dividiu: bool, tirou_prints: bool) -> Option<String> {
     let frases: Vec<&str> = [
+        (!regravou).then_some(SEM_REGRAVAR),
         (!dividiu).then_some(SEM_DIVISAO),
         (!tirou_prints).then_some(SEM_PRINTS),
     ]
@@ -479,19 +502,6 @@ fn falha_de_disco<E: std::fmt::Display>(frase: &'static str) -> impl Fn(E) -> Ap
         eprintln!("{frase} ({e:#})");
         ApiError::new("outro", frase)
     }
-}
-
-/// `material/partes-<k>/<nome>` em (`partes-<k>`, `<nome>`); `None` para qualquer outra forma.
-fn parte_do_material(rel: &str) -> Option<(&str, &str)> {
-    let mut partes = rel.split('/');
-    let (Some("material"), Some(pasta), Some(nome), None) =
-        (partes.next(), partes.next(), partes.next(), partes.next())
-    else {
-        return None;
-    };
-    let k = pasta.strip_prefix("partes-")?;
-    let ok = !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()) && nome_seguro(nome) == nome;
-    ok.then_some((pasta, nome))
 }
 
 /// Um envio conferido, pronto para ir para a sessão.
@@ -742,6 +752,7 @@ impl<D: Deps> App<D> {
         } else {
             None
         };
+        let precisa_processar = meta.origem == Origem::Gravacao && candidatos.is_none();
         Ok(Detalhe {
             resumo,
             candidatos,
@@ -753,6 +764,7 @@ impl<D: Deps> App<D> {
             pagina_existente: pagina_para_editar(store, id)?
                 .map(|p| p.titulo.unwrap_or_else(|| "a página da wiki".into())),
             material: store.material(id)?,
+            precisa_processar,
         })
     }
 
@@ -815,10 +827,7 @@ impl<D: Deps> App<D> {
         nova.validar()
             .map_err(|m| ApiError::new("estado_invalido", m))?;
         if !self.configurado() {
-            return Err(ApiError::new(
-                "configuracao",
-                "Termine a configuração inicial antes de gravar.",
-            ));
+            return Err(ApiError::new("configuracao", SEM_CONFIGURACAO));
         }
         let cfg = self.config()?;
         let mut st = self.st();
@@ -974,6 +983,13 @@ impl<D: Deps> App<D> {
     /// Monta candidatos, crops e o registro.
     pub fn processar(&self, id: &str) -> Result<usize, ApiError> {
         validar_id(id)?;
+        // o material sai pronto para gerar: não há gravação para montar
+        if self.deps.store().meta(id)?.origem == Origem::Material {
+            return Err(ApiError::new(
+                "estado_invalido",
+                "Esta sessão não tem gravação para processar.",
+            ));
+        }
         self.ocupar(id, Activity::Processing)?;
         let r = self.processar_dentro(id);
         self.liberar(id, Acao::Processar, r.as_ref().err(), None);
@@ -1244,26 +1260,35 @@ impl<D: Deps> App<D> {
 
     /// Cria a sessão de material com os envios e o texto: move os arquivos para
     /// `material/enviado/`, tira páginas, partes, texto e prints de cada um e grava o
-    /// `material.json`. Não roda a IA: a UI chama `gerar` em seguida.
+    /// `material.json`. Não roda a IA: a UI chama `gerar` em seguida. Se falhar no meio, os
+    /// arquivos voltam para os envios, e o "Tente de novo" da UI manda os mesmos.
     pub fn material_criar(
         &self,
         nova: &NovoMaterial,
         quando: &str,
         envios: &[String],
     ) -> Result<String, ApiError> {
-        nova.validar(envios.len())
-            .map_err(|m| ApiError::new("estado_invalido", m))?;
+        if !self.configurado() {
+            return Err(ApiError::new("configuracao", SEM_CONFIGURACAO));
+        }
         let recebidos = self.recebidos(envios)?;
         let store = self.deps.store();
+        // o pedido é conferido aqui (título, texto, número de arquivos)
         let id = criar_sessao_material(store, nova, recebidos.len(), quando)?;
         // o mutex fica livre durante a leitura dos arquivos; a Activity segura a sessão
         self.ocupar(&id, Activity::Processing)?;
+        let mut movidos = Vec::new();
         let r = self
-            .montar_material(&id, nova, recebidos)
+            .montar_material(&id, nova, recebidos, &mut movidos)
             .map_err(falha_de_disco(
                 "Não consegui preparar o material. Tente de novo.",
             ));
         if r.is_err() {
+            for (envio, na_sessao) in &movidos {
+                if let Err(e) = fs::rename(na_sessao, envio) {
+                    eprintln!("{} não voltou para o envio: {e}", envio.display());
+                }
+            }
             if let Err(e) = store.delete(&id) {
                 eprintln!("sessão de material incompleta não apagada: {e:#}");
             }
@@ -1277,60 +1302,49 @@ impl<D: Deps> App<D> {
         r.map(|()| id)
     }
 
+    /// `movidos` recebe (envio, na sessão) de cada arquivo já movido, para desfazer se falhar.
     fn montar_material(
         &self,
         id: &str,
         nova: &NovoMaterial,
         recebidos: Vec<Recebido>,
+        movidos: &mut Vec<(PathBuf, PathBuf)>,
     ) -> anyhow::Result<()> {
         let store = self.deps.store();
         let dir = store.dir(id);
         let enviado = dir.join("material").join("enviado");
         fs::create_dir_all(&enviado)?;
         let mut usados = HashSet::from([TEXTO_DIGITADO.to_string()]);
-        let mut movidos = Vec::new();
+        let mut nomes = Vec::new();
         for r in recebidos {
             let nome = nome_livre(&r.nome, &mut usados);
-            fs::rename(&r.caminho, enviado.join(&nome))?;
-            movidos.push((nome, r.tipo));
+            let na_sessao = enviado.join(&nome);
+            fs::rename(&r.caminho, &na_sessao)?;
+            movidos.push((r.caminho, na_sessao));
+            nomes.push((nome, r.tipo));
         }
-        let texto = match nova.tipo {
-            // na edição o texto é o "O que muda?", já no session.json
-            PopTipo::Editar => None,
-            PopTipo::Criar => nova
-                .texto
-                .as_deref()
-                .map(str::trim)
-                .filter(|t| !t.is_empty())
-                .map(str::to_owned),
-        };
+        // na edição o texto é o "O que muda?", já no session.json
+        let texto = nova.texto_util(PopTipo::Criar).map(str::to_owned);
         if let Some(t) = &texto {
             fs::write(enviado.join(TEXTO_DIGITADO), t)?;
         }
-        let mut n_word = 0;
-        let arquivos = movidos
+        let arquivos = nomes
             .into_iter()
             .enumerate()
-            .map(|(i, (nome, tipo))| {
-                if tipo == TipoMaterial::Docx {
-                    n_word += 1;
-                }
-                self.ler_arquivo(&dir, nome, tipo, i + 1, n_word)
-            })
+            .map(|(i, (nome, tipo))| self.ler_arquivo(&dir, nome, tipo, i + 1))
             .collect();
         store.save_material(id, &MaterialInfo { arquivos, texto })
     }
 
     /// Páginas, partes, texto e prints de um arquivo já em `material/enviado/`; `posicao` é a
-    /// dele no material (1, 2…) e `n_word` a contagem dos Word até ele. Erro ou pânico (PDF ou
-    /// Word malformado) fica só neste arquivo, como `falha`; no Word sem texto, a frase diz isso.
+    /// dele no material (1, 2…) e dá nome às pastas dele. Erro ou pânico (PDF ou Word malformado)
+    /// fica só neste arquivo, como `falha`; no Word sem texto, a frase diz isso.
     fn ler_arquivo(
         &self,
         dir: &Path,
         nome: String,
         tipo: TipoMaterial,
         posicao: usize,
-        n_word: usize,
     ) -> ArquivoMaterial {
         let caminho = dir.join("material").join("enviado").join(&nome);
         let mut arq = ArquivoMaterial {
@@ -1343,7 +1357,7 @@ impl<D: Deps> App<D> {
             prints: Vec::new(),
             falha: None,
         };
-        if let Err(e) = sem_panico(|| self.extrair(dir, &caminho, posicao, n_word, &mut arq)) {
+        if let Err(e) = sem_panico(|| self.extrair(dir, &caminho, posicao, &mut arq)) {
             eprintln!("material {}: {e:#}", arq.nome);
             let frase = if arq.tipo == TipoMaterial::Docx && arq.texto.is_none() {
                 WORD_SEM_TEXTO
@@ -1360,30 +1374,39 @@ impl<D: Deps> App<D> {
         dir: &Path,
         caminho: &Path,
         posicao: usize,
-        n_word: usize,
         arq: &mut ArquivoMaterial,
     ) -> anyhow::Result<()> {
         let crops = dir.join("crops");
         match arq.tipo {
             TipoMaterial::Pdf => {
-                arq.paginas = Some(conferir_pdf(&fs::read(caminho)?).map_err(anyhow::Error::msg)?);
-                // a IA não lê PDF com /Encrypt, nem o que só tem senha de dono
-                regravar_sem_protecao(caminho)?;
+                // lido uma vez para tudo; o envio já conferiu que abre
+                let mut doc = abrir_pdf(caminho)?;
+                arq.paginas = Some(u32::try_from(doc.get_pages().len()).unwrap_or(u32::MAX));
+                // a IA não lê PDF com /Encrypt, nem o que só tem senha de dono. Uma etapa que falha
+                // não impede as outras: o documento na memória já está decifrado
+                let regravou = sem_panico(|| regravar_sem_protecao(&mut doc, caminho));
+                if matches!(regravou, Ok(true)) {
+                    // o arquivo regravado é outro: a marca do envio ficou no antigo
+                    marcar_da_internet(caminho);
+                }
                 // pasta própria: uma parte nunca sobrescreve um arquivo enviado de mesmo nome
                 let pasta = format!("partes-{posicao}");
                 let destino = dir.join("material").join(&pasta);
-                // uma etapa que falha não impede a outra
+                let prints = sem_panico(|| extrair_imagens_pdf(&doc, &crops));
                 let partes = sem_panico(|| {
-                    dividir_pdf(caminho, &destino, PARTE_MAX_PAGINAS, PARTE_MAX_BYTES)
+                    dividir_pdf(doc, caminho, &destino, PARTE_MAX_PAGINAS, PARTE_MAX_BYTES)
                 });
-                let prints = sem_panico(|| extrair_imagens_pdf(caminho, &crops));
-                for e in [partes.as_ref().err(), prints.as_ref().err()]
-                    .into_iter()
-                    .flatten()
+                for e in [
+                    regravou.as_ref().err(),
+                    partes.as_ref().err(),
+                    prints.as_ref().err(),
+                ]
+                .into_iter()
+                .flatten()
                 {
                     eprintln!("material {}: {e:#}", arq.nome);
                 }
-                arq.falha = falha_do_pdf(partes.is_ok(), prints.is_ok());
+                arq.falha = falha_do_pdf(regravou.is_ok(), partes.is_ok(), prints.is_ok());
                 arq.partes = partes
                     .unwrap_or_default()
                     .iter()
@@ -1393,7 +1416,7 @@ impl<D: Deps> App<D> {
                 arq.prints = prints.unwrap_or_default();
             }
             TipoMaterial::Docx => {
-                let pasta = format!("docx-{n_word}");
+                let pasta = format!("docx-{posicao}");
                 let saida = dir.join("material").join(&pasta);
                 fs::create_dir_all(&saida)?;
                 let extraido = self.deps.extrair_docx(caminho, &saida)?;
@@ -1423,25 +1446,17 @@ impl<D: Deps> App<D> {
         Ok(())
     }
 
-    /// Caminho de um arquivo do material para abrir no programa padrão: só o que o
-    /// `material.json` lista, nunca um caminho vindo da UI. `nome` é o nome de um arquivo enviado
-    /// (em `material/enviado/`) ou, exatamente, uma das `partes` (`material/partes-<k>/<nome>`).
+    /// Caminho de um arquivo enviado (`material/enviado/<nome>`) para abrir no programa padrão:
+    /// só um nome que o `material.json` lista, nunca um caminho vindo da UI.
     pub fn arquivo_material(&self, id: &str, nome: &str) -> Result<PathBuf, ApiError> {
         validar_id(id)?;
         let fora = || ApiError::new("estado_invalido", "arquivo inválido");
         let store = self.deps.store();
         let material = store.material(id)?.ok_or_else(fora)?;
-        let material_dir = store.dir(id).join("material");
-        if material.arquivos.iter().any(|a| a.nome == nome) && nome_seguro(nome) == nome {
-            return Ok(material_dir.join("enviado").join(nome));
-        }
-        let listada = material
-            .arquivos
-            .iter()
-            .any(|a| a.partes.iter().any(|p| p == nome));
-        match parte_do_material(nome) {
-            Some((pasta, arquivo)) if listada => Ok(material_dir.join(pasta).join(arquivo)),
-            _ => Err(fora()),
+        if nome_seguro(nome) == nome && material.arquivos.iter().any(|a| a.nome == nome) {
+            Ok(store.dir(id).join("material").join("enviado").join(nome))
+        } else {
+            Err(fora())
         }
     }
 
@@ -1479,12 +1494,23 @@ mod tests {
 
     #[test]
     fn falha_do_pdf_soma_as_frases_de_cada_etapa() {
-        assert_eq!(falha_do_pdf(true, true), None);
-        assert_eq!(falha_do_pdf(true, false).as_deref(), Some(SEM_PRINTS));
-        assert_eq!(falha_do_pdf(false, true).as_deref(), Some(SEM_DIVISAO));
+        assert_eq!(falha_do_pdf(true, true, true), None);
+        assert_eq!(falha_do_pdf(true, true, false).as_deref(), Some(SEM_PRINTS));
         assert_eq!(
-            falha_do_pdf(false, false),
+            falha_do_pdf(true, false, true).as_deref(),
+            Some(SEM_DIVISAO)
+        );
+        assert_eq!(
+            falha_do_pdf(false, true, true).as_deref(),
+            Some(SEM_REGRAVAR)
+        );
+        assert_eq!(
+            falha_do_pdf(true, false, false),
             Some(format!("{SEM_DIVISAO} {SEM_PRINTS}"))
+        );
+        assert_eq!(
+            falha_do_pdf(false, false, false),
+            Some(format!("{SEM_REGRAVAR} {SEM_DIVISAO} {SEM_PRINTS}"))
         );
     }
 }

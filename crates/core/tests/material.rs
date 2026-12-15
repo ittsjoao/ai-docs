@@ -30,9 +30,29 @@ fn cria_sessao_de_material_pronta_para_gerar() {
     assert_eq!(m.duration_ms, None);
     // texto de criação não vira "o que mudou"
     assert_eq!(m.o_que_mudou, None);
-    // gerar não exige gravação processada
+    // gerar não exige gravação processada, só o material.json que o app grava depois
+    store
+        .save_material(
+            &id,
+            &MaterialInfo {
+                arquivos: vec![],
+                texto: Some("passos".into()),
+            },
+        )
+        .unwrap();
     let agent = FakeAgent::ok();
     assert!(gerar_pop(&store, &agent, &id, &mut |_: &str| {}).is_ok());
+}
+
+#[test]
+fn sessao_de_material_sem_material_json_nao_gera() {
+    let store = FakeStore::default();
+    let id =
+        criar_sessao_material(&store, &novo(PopTipo::Criar, Some("passos")), 0, QUANDO).unwrap();
+    let agent = FakeAgent::ok();
+    let e = gerar_pop(&store, &agent, &id, &mut |_: &str| {}).unwrap_err();
+    assert!(matches!(e, CommandError::InvalidState(_)), "{e}");
+    assert!(agent.acoes.lock().unwrap().is_empty(), "a IA nem roda");
 }
 
 #[test]

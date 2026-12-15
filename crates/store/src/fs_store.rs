@@ -4,6 +4,8 @@ use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
+use image::codecs::png::{CompressionType, FilterType as PngFilter, PngEncoder};
+use image::DynamicImage;
 use screenmanual_core::domain::{
     caminho_de_print_valido, Candidate, EdicaoPrint, Event, MaterialInfo, Perguntas, PopResult,
     Respostas, SessionFacts, SessionMeta,
@@ -53,6 +55,18 @@ pub(crate) fn write_atomic(path: &Path, bytes: &[u8]) -> Result<()> {
     let tmp = path.with_extension("tmp");
     fs::write(&tmp, bytes).with_context(|| format!("falha ao gravar {}", tmp.display()))?;
     fs::rename(&tmp, path).with_context(|| format!("falha ao gravar {}", path.display()))
+}
+
+/// Grava `img` como PNG pelo mesmo caminho atômico, com compressão rápida (o print é lido logo
+/// e só fica na pasta da sessão).
+pub(crate) fn gravar_png(path: &Path, img: &DynamicImage) -> Result<()> {
+    let mut png = Vec::new();
+    img.write_with_encoder(PngEncoder::new_with_quality(
+        &mut png,
+        CompressionType::Fast,
+        PngFilter::Adaptive,
+    ))?;
+    write_atomic(path, &png)
 }
 
 fn write_json<T: Serialize + ?Sized>(path: &Path, value: &T) -> Result<()> {
@@ -157,9 +171,7 @@ pub fn salvar_print_editado_na_pasta(
         .to_rgba8();
     let nova = editar(&img, edicao)?;
     let rel = format!("crops/u{:03}.png", proximo_numero(&dir.join("crops"), 'u')?);
-    let mut png = std::io::Cursor::new(Vec::new());
-    nova.write_to(&mut png, image::ImageFormat::Png)?;
-    write_atomic(&dir.join(&rel), png.get_ref())?;
+    gravar_png(&dir.join(&rel), &DynamicImage::ImageRgba8(nova))?;
     Ok(rel)
 }
 

@@ -1,4 +1,4 @@
-import { figuraEditavel, htmlMudancas, printsEditaveis, htmlPainel, rotuloPop, recadoDoFim } from "../ui/painel.js";
+import { figuraEditavel, htmlMudancas, printsEditaveis, htmlPainel, rotuloPop, recadoDoFim, acaoDoRepetir } from "../ui/painel.js";
 import assert from "node:assert/strict";
 
 // barra de edição: só na primeira figura do passo; figura sem passo fica sem barra
@@ -124,8 +124,31 @@ assert.match(interrompida, /Gravação interrompida/);
   const deGravacao = comOutras("gravacao", [outra("ready", "gravacao")]);
   assert.match(deGravacao, /<h2>Outras gravações deste POP<\/h2>/);
   assert.match(deGravacao, /criação · Gravação pronta</);
-  // gravação aberta com uma sessão de material no mesmo POP: o título não chama o material de gravação
-  assert.match(comOutras("gravacao", [outra("ready", "material")]), /<h2>Outras sessões deste POP<\/h2>[\s\S]*Material pronto/);
+  // o título segue a sessão aberta; cada item segue a origem dele
+  assert.match(comOutras("gravacao", [outra("ready", "material")]), /<h2>Outras gravações deste POP<\/h2>[\s\S]*criação · Material pronto</);
+  assert.match(comOutras("material", [outra("ready", "gravacao")]), /<h2>Outras sessões deste POP<\/h2>[\s\S]*criação · Gravação pronta</);
+}
+
+// "Tentar de novo" sem a última ação: só a gravação sem passos é processada; o material nunca
+{
+  const d = (extra) => ({ ...det("error"), candidatos: null, precisa_processar: false, ...extra });
+  assert.equal(acaoDoRepetir(d({ precisa_processar: true })), "processar");
+  assert.equal(acaoDoRepetir(d({ origem: "material" })), "refazer", "material sem candidatos não processa");
+  assert.equal(acaoDoRepetir(d({ origem: "material", pop: { fase: "rascunho" } })), "gerar");
+  assert.equal(acaoDoRepetir(d({ pop: { fase: "edicao-pronta" } })), "gerar");
+  assert.equal(acaoDoRepetir(d({ pop: { fase: "publicado" } })), "refazer");
+}
+
+// sessão de material: refazer e excluir falam do material; a gravação segue igual
+{
+  const { textosDe } = await import("../ui/textos.js");
+  assert.match(textosDe("material").refazer, /a partir do material\. Continuar\?$/);
+  assert.match(textosDe("material").excluir, /^O material enviado será apagado deste computador\./);
+  assert.match(textosDe("gravacao").refazer, /a partir da gravação\. Continuar\?$/);
+  assert.match(textosDe(undefined).excluir, /^A gravação será apagada deste computador\./);
+  for (const t of [textosDe("material"), textosDe("gravacao")]) {
+    assert.doesNotMatch(JSON.stringify(t), /—/, "sem travessão");
+  }
 }
 
 console.log("painel ok");

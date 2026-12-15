@@ -14,10 +14,6 @@ pub fn criar_sessao_material<S: SessionStore>(
     nova.validar(arquivos)
         .map_err(|m| CommandError::Unknown(anyhow::anyhow!(m)))?;
     let id = id_livre(store, started_at, &nova.titulo)?;
-    let o_que_mudou = match nova.tipo {
-        PopTipo::Editar => nova.texto.as_deref().map(|t| t.trim().to_string()),
-        PopTipo::Criar => None,
-    };
     store.create(&SessionMeta {
         schema_version: SCHEMA_VERSION,
         id: id.clone(),
@@ -28,7 +24,7 @@ pub fn criar_sessao_material<S: SessionStore>(
         alvo: nova.alvo.clone(),
         alvo_id: nova.alvo_id.clone(),
         escopo: None,
-        o_que_mudou,
+        o_que_mudou: nova.texto_util(PopTipo::Editar).map(str::to_owned),
         origem: Origem::Material,
     })?;
     Ok(id)

@@ -48,7 +48,7 @@ export function retNaImagem(a: Ponto, b: Ponto, largura: number, altura: number,
 let figurasDe = "";
 const figuras = new Map<string, Promise<string | null>>();
 
-export function imagemDaFigura(id: string, rel: string): Promise<string | null> {
+function imagemDaFigura(id: string, rel: string): Promise<string | null> {
   const guardada = figuras.get(rel);
   if (guardada) return guardada;
   const p: Promise<string | null> = __TAURI__.core.invoke<ArrayBuffer>("print", { id, rel }).then((b) => urlDoPrint(b, rel), () => {
@@ -60,28 +60,45 @@ export function imagemDaFigura(id: string, rel: string): Promise<string | null> 
   return p;
 }
 
-/** Troca o texto de espera de cada figura (`markdownPop`) pela imagem; o painel redesenha toda hora, então guarda as já abertas. */
-export function carregarFiguras(id: string, raiz: HTMLElement): void {
+/** Onde ficam as imagens a carregar e o que fazer sem a imagem. */
+export interface Imagens {
+  seletor: string;
+  /** Caminho do print (`crops/…` ou `shots/…`) no elemento. */
+  rel: (el: HTMLElement) => string;
+  semImagem: (espera: Element) => void;
+  /** Texto alternativo; sem ele, o texto de espera. */
+  alt?: string;
+}
+
+/**
+ * Troca o texto de espera (`.print-carregando`) de cada elemento pela imagem do print; o painel
+ * redesenha toda hora, então guarda as já abertas. Trocar de sessão libera.
+ */
+export function carregarImagens(id: string, raiz: HTMLElement, o: Imagens): void {
   if (figurasDe !== id) {
     figuras.forEach((p) => p.then((u) => u && URL.revokeObjectURL(u)));
     figuras.clear();
     figurasDe = id;
   }
-  raiz.querySelectorAll<HTMLElement>("figure.print-pop[data-print]").forEach(async (fig) => {
-    const espera = fig.querySelector(".print-carregando");
+  raiz.querySelectorAll<HTMLElement>(o.seletor).forEach(async (el) => {
+    const espera = el.querySelector(".print-carregando");
     if (!espera) return;
-    const url = await imagemDaFigura(id, fig.dataset.print!);
+    const url = await imagemDaFigura(id, o.rel(el));
     if (!espera.isConnected || figurasDe !== id) return;
-    if (!url) {
-      espera.replaceWith(Object.assign(document.createElement("p"), { className: "print-msg", textContent: "Não consegui abrir esse print." }));
-      return;
-    }
+    if (!url) return o.semImagem(espera);
     const img = document.createElement("img");
-    img.alt = espera.textContent ?? "";
+    img.alt = o.alt ?? espera.textContent ?? "";
     img.src = url;
     espera.replaceWith(img);
   });
 }
+
+/** As figuras do POP (`markdownPop`). */
+export const carregarFiguras = (id: string, raiz: HTMLElement) => carregarImagens(id, raiz, {
+  seletor: "figure.print-pop[data-print]",
+  rel: (fig) => fig.dataset.print!,
+  semImagem: (espera) => espera.replaceWith(Object.assign(document.createElement("p"), { className: "print-msg", textContent: "Não consegui abrir esse print." })),
+});
 
 // ---------- editor ----------
 

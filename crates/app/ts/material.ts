@@ -2,7 +2,7 @@
 import type { ArquivoMaterial, Detalhe } from "./tipos.js";
 import { esc } from "./texto.js";
 import { icone } from "./icones.js";
-import { imagemDaFigura } from "./editor-print.js";
+import { carregarImagens } from "./editor-print.js";
 
 const paginas = (a: ArquivoMaterial) => a.paginas === null ? "" : `<small>${a.paginas} ${a.paginas === 1 ? "pág." : "págs."}</small>`;
 
@@ -28,10 +28,13 @@ export function htmlMaterial(d: Detalhe | null, recolhido = false): string {
     <button type="button" class="btn sec icone" data-acao="registro" aria-expanded="true" aria-label="Recolher material enviado" title="Recolher material enviado">${icone("panel-right-close")}</button></div></header>`;
   const m = d?.material;
   if (!m) return `${topo}<p class="reg-vazio">Preparando o material…</p>`;
-  if (!m.arquivos.length && !m.texto) return `${topo}<p class="reg-vazio">Nenhum arquivo ou texto foi enviado.</p>`;
+  // na atualização o texto digitado é o "O que muda?", que fica na sessão e não no material
+  const oQueMuda = m.texto ? null : d?.o_que_mudou;
+  if (!m.arquivos.length && !m.texto && !oQueMuda) return `${topo}<p class="reg-vazio">Nenhum arquivo ou texto foi enviado.</p>`;
 
   const arquivos = m.arquivos.length ? `<ul class="mat-arqs">${m.arquivos.map(arquivo).join("")}</ul>` : "";
-  const texto = m.texto ? `<blockquote class="mat-texto">${esc(m.texto)}</blockquote>` : "";
+  const texto = m.texto ? `<blockquote class="mat-texto">${esc(m.texto)}</blockquote>`
+    : oQueMuda ? `<h3 class="mat-sub">O que muda</h3><blockquote class="mat-texto">${esc(oQueMuda)}</blockquote>` : "";
   const prints = m.arquivos.flatMap((a) => a.prints.map((rel) => [rel, a.nome] as const));
   const miniaturas = prints.length
     ? `<h3 class="mat-sub">Prints tirados dos arquivos</h3><ul class="mat-prints">${prints.map(([rel, nome], i) => miniatura(rel, nome, i + 1)).join("")}</ul>`
@@ -39,17 +42,10 @@ export function htmlMaterial(d: Detalhe | null, recolhido = false): string {
   return `${topo}<div class="mat">${arquivos}${texto}${miniaturas}</div>`;
 }
 
-/** Troca o número de espera de cada miniatura pela imagem do print. */
-export function carregarMiniaturas(id: string, raiz: HTMLElement): void {
-  raiz.querySelectorAll<HTMLElement>("[data-print-material]").forEach(async (b) => {
-    const espera = b.querySelector(".print-carregando");
-    if (!espera) return;
-    const url = await imagemDaFigura(id, b.dataset.printMaterial!);
-    if (!espera.isConnected) return;
-    if (!url) { espera.textContent = "Sem imagem"; return; }
-    const img = document.createElement("img");
-    img.alt = "";
-    img.src = url;
-    espera.replaceWith(img);
-  });
-}
+/** Troca o número de espera de cada miniatura pela imagem do print (o botão já tem o nome). */
+export const carregarMiniaturas = (id: string, raiz: HTMLElement) => carregarImagens(id, raiz, {
+  seletor: "[data-print-material]",
+  rel: (b) => b.dataset.printMaterial!,
+  semImagem: (espera) => { espera.textContent = "Sem imagem"; },
+  alt: "",
+});

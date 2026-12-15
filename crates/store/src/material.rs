@@ -2,6 +2,7 @@
 //! embutidas como prints `crops/m###.png`.
 use std::collections::HashSet;
 use std::fs;
+use std::ops::RangeInclusive;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
@@ -11,7 +12,7 @@ use image::{DynamicImage, GrayImage, RgbImage};
 use lopdf::{Dictionary, Document, Object, ObjectId, Stream};
 use sha2::{Digest, Sha256};
 
-use crate::fs_store::{proximo_numero, write_atomic};
+use crate::fs_store::{gravar_png, proximo_numero, write_atomic};
 
 /// Imagem menor que isso (ícone, marcador) não vira print.
 pub const LARGURA_MIN: u32 = 120;
@@ -50,15 +51,15 @@ pub fn conferir_pdf(bytes: &[u8]) -> Result<u32, &'static str> {
     }
 }
 
-fn abrir(pdf: &Path) -> Result<Document> {
+/// Abre o PDF do material; o mesmo `Document` serve para regravar, dividir e tirar os prints.
+pub fn abrir_pdf(pdf: &Path) -> Result<Document> {
     let bytes = fs::read(pdf).with_context(|| format!("falha ao ler {}", pdf.display()))?;
     carregar(&bytes).ok_or_else(|| anyhow!("{PDF_ILEGIVEL} ({})", pdf.display()))
 }
 
-/// PDF com senha só de dono é regravado decifrado no mesmo lugar (a leitura da IA não lida com
+/// PDF com senha só de dono é regravado decifrado em `pdf` (a leitura da IA não lida com
 /// `/Encrypt`); devolve `true` quando regravou, `false` quando já estava sem proteção.
-pub fn regravar_sem_protecao(pdf: &Path) -> Result<bool> {
-    let mut doc = abrir(pdf)?;
+pub fn regravar_sem_protecao(doc: &mut Document, pdf: &Path) -> Result<bool> {
     if !doc.was_encrypted() {
         return Ok(false);
     }
@@ -86,10 +87,13 @@ fn paginas_por_parte(paginas: u32, tamanho: u64, max_paginas: u32, max_bytes: u6
     (paginas > por_parte).then_some(por_parte)
 }
 
-/// Divide o PDF em `<stem>-parte-1.pdf`, `-parte-2.pdf`… dentro de `destino` (criada só quando
-/// divide) quando passa de `max_paginas` ou de `max_bytes`; devolve vazio quando não precisa
-/// dividir. Pasta própria: as partes nunca sobrescrevem um arquivo ao lado do original.
+/// Divide `doc` (o PDF em `pdf`) em `<stem>-parte-1.pdf`, `-parte-2.pdf`… dentro de `destino`
+/// (criada só quando divide) quando passa de `max_paginas` ou de `max_bytes`; devolve vazio
+/// quando não precisa dividir. Parte que ainda passa de `max_bytes` (páginas de pesos desiguais)
+/// é dividida ao meio até caber ou ficar com uma página. Pasta própria: as partes nunca
+/// sobrescrevem um arquivo ao lado do original.
 pub fn dividir_pdf(
+    doc: Document,
     pdf: &Path,
     destino: &Path,
     max_paginas: u32,
@@ -98,7 +102,6 @@ pub fn dividir_pdf(
     let tamanho = fs::metadata(pdf)
         .with_context(|| format!("falha ao ler {}", pdf.display()))?
         .len();
-    let doc = abrir(pdf)?;
     let paginas = u32::try_from(doc.get_pages().len()).unwrap_or(u32::MAX);
     let Some(por_parte) = paginas_por_parte(paginas, tamanho, max_paginas, max_bytes) else {
         return Ok(Vec::new());
@@ -107,31 +110,66 @@ pub fn dividir_pdf(
         .file_stem()
         .ok_or_else(|| anyhow!("PDF sem nome: {}", pdf.display()))?
         .to_string_lossy();
+    let saida = Saida {
+        destino,
+        stem: &stem,
+        max_bytes,
+    };
+    let inicios: Vec<u32> = (1..=paginas).step_by(por_parte as usize).collect();
     let mut partes = Vec::new();
-    for (i, inicio) in (1..=paginas).step_by(por_parte as usize).enumerate() {
+    let Some((&ultima, outras)) = inicios.split_last() else {
+        return Ok(partes);
+    };
+    for &inicio in outras {
         let fim = inicio.saturating_add(por_parte - 1).min(paginas);
-        let fora: Vec<u32> = (1..=paginas)
-            .filter(|p| !(inicio..=fim).contains(p))
-            .collect();
-        let mut parte = doc.clone();
-        parte.delete_pages(&fora);
-        parte.prune_objects();
+        saida.gravar(so_paginas(doc.clone(), inicio..=fim), &mut partes)?;
+    }
+    // a última parte usa o próprio documento, sem clonar
+    saida.gravar(so_paginas(doc, ultima..=paginas), &mut partes)?;
+    Ok(partes)
+}
+
+/// Onde e como as partes de um PDF são gravadas.
+struct Saida<'a> {
+    destino: &'a Path,
+    stem: &'a str,
+    max_bytes: u64,
+}
+
+impl Saida<'_> {
+    /// Grava `doc` como a próxima parte; se passar de `max_bytes` com mais de uma página, grava
+    /// as duas metades no lugar dele.
+    fn gravar(&self, mut doc: Document, partes: &mut Vec<PathBuf>) -> Result<()> {
+        let n = partes.len() + 1;
         let mut bytes = Vec::new();
-        parte
-            .save_to(&mut bytes)
-            .with_context(|| format!("falha ao montar a parte {} de {}", i + 1, pdf.display()))?;
-        let arquivo = destino.join(format!("{stem}-parte-{}.pdf", i + 1));
+        doc.save_to(&mut bytes)
+            .with_context(|| format!("falha ao montar a parte {n} de {}", self.stem))?;
+        let paginas = u32::try_from(doc.get_pages().len()).unwrap_or(u32::MAX);
+        if bytes.len() as u64 > self.max_bytes && paginas > 1 {
+            let meio = paginas / 2;
+            self.gravar(so_paginas(doc.clone(), 1..=meio), partes)?;
+            return self.gravar(so_paginas(doc, meio + 1..=paginas), partes);
+        }
+        let arquivo = self.destino.join(format!("{}-parte-{n}.pdf", self.stem));
         write_atomic(&arquivo, &bytes)?;
         partes.push(arquivo);
+        Ok(())
     }
-    Ok(partes)
+}
+
+/// `doc` só com as páginas da faixa (numeradas de 1).
+fn so_paginas(mut doc: Document, faixa: RangeInclusive<u32>) -> Document {
+    let total = u32::try_from(doc.get_pages().len()).unwrap_or(u32::MAX);
+    let fora: Vec<u32> = (1..=total).filter(|p| !faixa.contains(p)).collect();
+    doc.delete_pages(&fora);
+    doc.prune_objects();
+    doc
 }
 
 /// Imagens embutidas no PDF, em ordem de página, gravadas como `crops/m###.png`, até
 /// `MAX_PRINTS_POR_ARQUIVO`. Imagem repetida (mesmo stream) entra uma vez; a página escaneada
 /// inteira e o filtro ou cor que não sabemos ler ficam de fora.
-pub fn extrair_imagens_pdf(pdf: &Path, crops: &Path) -> Result<Vec<String>> {
-    let doc = abrir(pdf)?;
+pub fn extrair_imagens_pdf(doc: &Document, crops: &Path) -> Result<Vec<String>> {
     let mut vistas = HashSet::new();
     let mut prints = Vec::new();
     for page_id in doc.get_pages().into_values() {
@@ -139,14 +177,14 @@ pub fn extrair_imagens_pdf(pdf: &Path, crops: &Path) -> Result<Vec<String>> {
             continue;
         };
         let mut streams = Vec::new();
-        imagens_da_pagina(&doc, pagina, &mut streams);
-        let tamanho = tamanho_da_pagina(&doc, pagina);
+        imagens_da_pagina(doc, pagina, &mut streams);
+        let tamanho = tamanho_da_pagina(doc, pagina);
         for stream in streams {
             if prints.len() >= MAX_PRINTS_POR_ARQUIVO {
                 return Ok(prints);
             }
             let dimensoes =
-                inteiro(&doc, &stream.dict, b"Width").zip(inteiro(&doc, &stream.dict, b"Height"));
+                inteiro(doc, &stream.dict, b"Width").zip(inteiro(doc, &stream.dict, b"Height"));
             if let (Some(img), Some(pag)) = (dimensoes, tamanho) {
                 if e_a_pagina(img, pag) {
                     continue;
@@ -155,12 +193,9 @@ pub fn extrair_imagens_pdf(pdf: &Path, crops: &Path) -> Result<Vec<String>> {
             if !vistas.insert(Sha256::digest(&stream.content)) {
                 continue;
             }
-            let salvo = match decodificar(&doc, stream) {
-                Some(Imagem::Jpeg(bytes)) => salvar_como_print(bytes, crops)?,
-                Some(Imagem::Pixels(img)) => gravar_se_grande(&img, crops)?,
-                None => None,
-            };
-            prints.extend(salvo);
+            if let Some(img) = decodificar(doc, stream) {
+                prints.extend(gravar_se_grande(&img, crops)?);
+            }
         }
     }
     Ok(prints)
@@ -182,8 +217,8 @@ fn herdado<'a>(doc: &'a Document, pagina: &'a Dictionary, chave: &[u8]) -> Optio
     }
 }
 
-/// Largura em pontos e proporção (largura/altura) da página como ela aparece: `/Rotate` 90 ou
-/// 270 troca os lados do `/MediaBox`.
+/// Largura e altura do `/MediaBox` em pontos (sem o `/Rotate`: `e_a_pagina` aceita os dois
+/// sentidos).
 fn tamanho_da_pagina(doc: &Document, pagina: &Dictionary) -> Option<(f64, f64)> {
     let caixa = herdado(doc, pagina, b"MediaBox")?.as_array().ok()?;
     let n: Vec<f64> = caixa
@@ -193,19 +228,19 @@ fn tamanho_da_pagina(doc: &Document, pagina: &Dictionary) -> Option<(f64, f64)> 
     let [x0, y0, x1, y1] = n.as_slice() else {
         return None;
     };
-    let (mut largura, mut altura) = ((x1 - x0).abs(), (y1 - y0).abs());
-    let giro = herdado(doc, pagina, b"Rotate").and_then(|r| r.as_i64().ok());
-    if matches!(giro.map(|g| g.rem_euclid(360)), Some(90 | 270)) {
-        (largura, altura) = (altura, largura);
-    }
-    (largura > 0.0 && altura > 0.0).then_some((largura, largura / altura))
+    let (largura, altura) = ((x1 - x0).abs(), (y1 - y0).abs());
+    (largura > 0.0 && altura > 0.0).then_some((largura, altura))
 }
 
-/// Imagem que é a página escaneada: a proporção da página (até 3% de diferença) e pelo menos
-/// ~100 dpi na largura. A IA lê essa página pela imagem que o `Read` do PDF já mostra.
-fn e_a_pagina((largura, altura): (u32, u32), (pontos, proporcao): (f64, f64)) -> bool {
+/// Imagem que é a página escaneada, em pé ou deitada: a proporção da página (até 3% de diferença)
+/// e pelo menos ~100 dpi no lado que corresponde. A IA lê essa página pela imagem que o `Read`
+/// do PDF já mostra.
+fn e_a_pagina((largura, altura): (u32, u32), (pag_l, pag_a): (f64, f64)) -> bool {
     let da_imagem = f64::from(largura) / f64::from(altura.max(1));
-    (da_imagem / proporcao - 1.0).abs() <= 0.03 && f64::from(largura) >= pontos * 100.0 / 72.0
+    let cobre = |l: f64, a: f64| {
+        (da_imagem / (l / a) - 1.0).abs() <= 0.03 && f64::from(largura) >= l * 100.0 / 72.0
+    };
+    cobre(pag_l, pag_a) || cobre(pag_a, pag_l)
 }
 
 /// Os XObjects de imagem da página (com os `/Resources` herdados da árvore de páginas).
@@ -245,21 +280,16 @@ fn imagens_dos_recursos<'a>(
     }
 }
 
-enum Imagem<'a> {
-    Jpeg(&'a [u8]),
-    Pixels(DynamicImage),
-}
-
-/// `DCTDecode` vai como JPEG; `FlateDecode` (ou sem filtro) de 8 bits em RGB ou cinza vira
+/// `DCTDecode` é lido como JPEG; `FlateDecode` (ou sem filtro) de 8 bits em RGB ou cinza vira
 /// pixels. O resto (JBIG2, JPX, CCITT, indexada, CMYK, máscara de 1 bit…) é ignorado.
-fn decodificar<'a>(doc: &Document, stream: &'a Stream) -> Option<Imagem<'a>> {
+fn decodificar(doc: &Document, stream: &Stream) -> Option<DynamicImage> {
     let dict = &stream.dict;
     let filtros = match dict.get(b"Filter") {
         Err(_) => Vec::new(),
         Ok(_) => stream.filters().ok()?,
     };
     match filtros.as_slice() {
-        [b"DCTDecode" | b"DCT"] => return Some(Imagem::Jpeg(&stream.content)),
+        [b"DCTDecode" | b"DCT"] => return image::load_from_memory(&stream.content).ok(),
         [] | [b"FlateDecode" | b"Fl"] => {}
         _ => return None,
     }
@@ -285,12 +315,11 @@ fn decodificar<'a>(doc: &Document, stream: &'a Stream) -> Option<Imagem<'a>> {
         return None;
     }
     pixels.truncate(esperado);
-    let img = if canais == 3 {
-        DynamicImage::ImageRgb8(RgbImage::from_raw(largura, altura, pixels)?)
+    if canais == 3 {
+        RgbImage::from_raw(largura, altura, pixels).map(DynamicImage::ImageRgb8)
     } else {
-        DynamicImage::ImageLuma8(GrayImage::from_raw(largura, altura, pixels)?)
-    };
-    Some(Imagem::Pixels(img))
+        GrayImage::from_raw(largura, altura, pixels).map(DynamicImage::ImageLuma8)
+    }
 }
 
 fn inteiro(doc: &Document, dict: &Dictionary, chave: &[u8]) -> Option<u32> {
@@ -339,15 +368,13 @@ fn gravar_se_grande(img: &DynamicImage, crops: &Path) -> Result<Option<String>> 
     }
     let reduzida;
     let img = if img.width().max(img.height()) > LADO_MAX {
-        reduzida = img.resize(LADO_MAX, LADO_MAX, FilterType::Lanczos3);
+        reduzida = img.resize(LADO_MAX, LADO_MAX, FilterType::Triangle);
         &reduzida
     } else {
         img
     };
     let nome = format!("m{:03}.png", proximo_numero(crops, 'm')?);
-    let mut png = std::io::Cursor::new(Vec::new());
-    img.write_to(&mut png, image::ImageFormat::Png)?;
-    write_atomic(&crops.join(&nome), png.get_ref())?;
+    gravar_png(&crops.join(&nome), img)?;
     Ok(Some(format!("crops/{nome}")))
 }
 
@@ -445,6 +472,24 @@ mod tests {
         stream
     }
 
+    // as funções públicas recebem o `Document` aberto uma vez; os testes partem do arquivo
+    fn dividir(
+        pdf: &Path,
+        destino: &Path,
+        max_paginas: u32,
+        max_bytes: u64,
+    ) -> Result<Vec<PathBuf>> {
+        dividir_pdf(abrir_pdf(pdf)?, pdf, destino, max_paginas, max_bytes)
+    }
+
+    fn extrair(pdf: &Path, crops: &Path) -> Result<Vec<String>> {
+        extrair_imagens_pdf(&abrir_pdf(pdf)?, crops)
+    }
+
+    fn regravar(pdf: &Path) -> Result<bool> {
+        regravar_sem_protecao(&mut abrir_pdf(pdf)?, pdf)
+    }
+
     fn contar_paginas(pdf: &Path) -> usize {
         Document::load(pdf).unwrap().get_pages().len()
     }
@@ -521,7 +566,7 @@ mod tests {
         assert_eq!(conferir_pdf(&bytes), Ok(2));
         fs::write(&pdf, &bytes).unwrap();
 
-        assert!(regravar_sem_protecao(&pdf).unwrap());
+        assert!(regravar(&pdf).unwrap());
         let regravado = fs::read(&pdf).unwrap();
         assert!(!regravado.windows(8).any(|w| w == b"/Encrypt"));
         let doc = Document::load_mem(&regravado).unwrap();
@@ -537,7 +582,7 @@ mod tests {
         let pdf = dir.join("comum.pdf");
         let bytes = pdf_vazio(3);
         fs::write(&pdf, &bytes).unwrap();
-        assert!(!regravar_sem_protecao(&pdf).unwrap());
+        assert!(!regravar(&pdf).unwrap());
         assert_eq!(fs::read(&pdf).unwrap(), bytes);
         fs::remove_dir_all(dir).unwrap();
     }
@@ -548,7 +593,7 @@ mod tests {
         let pdf = dir.join("manual.pdf");
         fs::write(&pdf, pdf_vazio(200)).unwrap();
         let destino = dir.join("partes-1");
-        let partes = dividir_pdf(&pdf, &destino, 90, 12 * 1024 * 1024).unwrap();
+        let partes = dividir(&pdf, &destino, 90, 12 * 1024 * 1024).unwrap();
         let nomes: Vec<_> = partes
             .iter()
             .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
@@ -574,7 +619,7 @@ mod tests {
         let pdf = dir.join("curto.pdf");
         fs::write(&pdf, pdf_vazio(10)).unwrap();
         let destino = dir.join("partes-1");
-        assert!(dividir_pdf(&pdf, &destino, 90, 12 * 1024 * 1024)
+        assert!(dividir(&pdf, &destino, 90, 12 * 1024 * 1024)
             .unwrap()
             .is_empty());
         assert!(
@@ -589,10 +634,10 @@ mod tests {
     fn material_dividir_pdf_pesado_divide_pelo_tamanho() {
         let dir = temp_dir("dividir-pesado");
         let pdf = dir.join("pesado.pdf");
-        fs::write(&pdf, pdf_vazio(10)).unwrap();
+        fs::write(&pdf, pdf_com_pesos(&[30_000; 10])).unwrap();
         let tamanho = fs::metadata(&pdf).unwrap().len();
-        // 10 * (tamanho / 3) / tamanho = 3 páginas por parte
-        let partes = dividir_pdf(&pdf, &dir.join("partes"), 90, tamanho / 3).unwrap();
+        // 10 * (tamanho / 3) / tamanho = 3 páginas por parte, e cada parte cabe no teto
+        let partes = dividir(&pdf, &dir.join("partes"), 90, tamanho / 3).unwrap();
         let paginas: Vec<_> = partes.iter().map(|p| contar_paginas(p)).collect();
         assert_eq!(paginas, [3, 3, 3, 1]);
         fs::remove_dir_all(dir).unwrap();
@@ -603,10 +648,74 @@ mod tests {
         let dir = temp_dir("dividir-uma");
         let pdf = dir.join("uma.pdf");
         fs::write(&pdf, pdf_vazio(1)).unwrap();
-        assert!(dividir_pdf(&pdf, &dir.join("partes"), 90, 10)
+        assert!(dividir(&pdf, &dir.join("partes"), 90, 10)
             .unwrap()
             .is_empty());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// PDF com uma página por item; a página leva uma imagem com esse tanto de bytes de ruído
+    /// (0: página vazia).
+    fn pdf_com_pesos(pesos: &[usize]) -> Vec<u8> {
+        let mut x: u32 = 7;
+        let mut ruido = |bytes: usize| -> Vec<u8> {
+            (0..bytes)
+                .map(|_| {
+                    x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+                    (x >> 24) as u8
+                })
+                .collect()
+        };
+        let paginas = pesos
+            .iter()
+            .map(|&bytes| {
+                if bytes == 0 {
+                    return Vec::new();
+                }
+                let dict = dictionary! {
+                    "Type" => "XObject", "Subtype" => "Image", "Width" => bytes as i64,
+                    "Height" => 1, "ColorSpace" => "DeviceGray", "BitsPerComponent" => 8,
+                };
+                vec![Stream::new(dict, ruido(bytes)).with_compression(false)]
+            })
+            .collect();
+        bytes_de(montar_pdf(paginas))
+    }
+
+    #[test]
+    fn material_dividir_pdf_parte_pesada_e_dividida_ao_meio() {
+        for (pesada, esperado) in [(1, [1, 1, 2]), (4, [2, 1, 1])] {
+            let dir = temp_dir("dividir-desigual");
+            let pdf = dir.join("desigual.pdf");
+            let mut pesos = [0; 4];
+            pesos[pesada - 1] = 300_000;
+            fs::write(&pdf, pdf_com_pesos(&pesos)).unwrap();
+            // ~301 KB com teto de 200 KB: duas páginas por parte, e a parte com a pesada passa
+            let partes = dividir(&pdf, &dir.join("partes"), 90, 200_000).unwrap();
+            let nomes: Vec<_> = partes
+                .iter()
+                .map(|p| p.file_name().unwrap().to_string_lossy().into_owned())
+                .collect();
+            assert_eq!(
+                nomes,
+                [
+                    "desigual-parte-1.pdf",
+                    "desigual-parte-2.pdf",
+                    "desigual-parte-3.pdf"
+                ],
+                "pesada na {pesada}"
+            );
+            let paginas: Vec<_> = partes.iter().map(|p| contar_paginas(p)).collect();
+            assert_eq!(paginas, esperado, "pesada na {pesada}");
+            // só a parte de uma página, que não dá para dividir mais, passa do teto
+            let grandes: Vec<_> = partes
+                .iter()
+                .filter(|p| fs::metadata(p).unwrap().len() > 200_000)
+                .map(|p| contar_paginas(p))
+                .collect();
+            assert_eq!(grandes, [1]);
+            fs::remove_dir_all(dir).unwrap();
+        }
     }
 
     #[test]
@@ -630,7 +739,7 @@ mod tests {
             vec![imagem_dct(200, 150)],
         ]);
         fs::write(&pdf, bytes_de(doc)).unwrap();
-        let prints = extrair_imagens_pdf(&pdf, &crops).unwrap();
+        let prints = extrair(&pdf, &crops).unwrap();
         assert_eq!(prints, ["crops/m001.png", "crops/m002.png"]);
         let m1 = image::open(crops.join("m001.png")).unwrap();
         assert_eq!((m1.width(), m1.height()), (200, 150));
@@ -669,10 +778,7 @@ mod tests {
             dictionary! { "XObject" => dictionary! { "F" => form } },
         );
         fs::write(&pdf, bytes_de(doc)).unwrap();
-        assert_eq!(
-            extrair_imagens_pdf(&pdf, &crops).unwrap(),
-            ["crops/m001.png"]
-        );
+        assert_eq!(extrair(&pdf, &crops).unwrap(), ["crops/m001.png"]);
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -694,38 +800,41 @@ mod tests {
         // A4 a 200 dpi ocupa a página inteira; a 300×200 é um print de verdade
         let doc = montar_pdf(vec![vec![imagem_dct(1654, 2339), imagem_dct(300, 200)]]);
         fs::write(&pdf, bytes_de(doc)).unwrap();
-        assert_eq!(
-            extrair_imagens_pdf(&pdf, &crops).unwrap(),
-            ["crops/m001.png"]
-        );
+        assert_eq!(extrair(&pdf, &crops).unwrap(), ["crops/m001.png"]);
         let m1 = image::open(crops.join("m001.png")).unwrap();
         assert_eq!((m1.width(), m1.height()), (300, 200));
         fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn material_extrair_imagens_pdf_pagina_girada_troca_os_lados() {
+    fn material_extrair_imagens_pdf_pagina_escaneada_vale_em_qualquer_orientacao() {
         let dir = temp_dir("girada");
         let pdf = dir.join("girada.pdf");
         let crops = dir.join("crops");
-        let mut doc = montar_pdf(vec![vec![imagem_dct(300, 600)], vec![imagem_dct(310, 620)]]);
-        for n in [1, 2] {
-            mudar_pagina(
-                &mut doc,
-                n,
-                "MediaBox",
-                vec![0.into(), 0.into(), 200.into(), 100.into()].into(),
-            );
-        }
-        // girada, a página 1 fica em pé (100×200 pt): a imagem em pé é ela escaneada
+        // A4 escaneado a 300 dpi numa página girada; prints de tela em A4 retrato e paisagem
+        let mut doc = montar_pdf(vec![
+            vec![imagem_dct(2480, 3508)],
+            vec![imagem_dct(1920, 1080)],
+            vec![imagem_dct(1921, 1080)],
+        ]);
         mudar_pagina(&mut doc, 1, "Rotate", 90.into());
+        let paisagem = vec![0.into(), 0.into(), 842.into(), 595.into()];
+        mudar_pagina(&mut doc, 3, "MediaBox", paisagem.into());
         fs::write(&pdf, bytes_de(doc)).unwrap();
         assert_eq!(
-            extrair_imagens_pdf(&pdf, &crops).unwrap(),
-            ["crops/m001.png"]
+            extrair(&pdf, &crops).unwrap(),
+            ["crops/m001.png", "crops/m002.png"]
         );
         let m1 = image::open(crops.join("m001.png")).unwrap();
-        assert_eq!((m1.width(), m1.height()), (310, 620));
+        assert_eq!((m1.width(), m1.height()), (1600, 900));
+        // a mesma regra nos dois sentidos, sem olhar o /Rotate
+        assert!(e_a_pagina((2480, 3508), (595.0, 842.0)));
+        assert!(e_a_pagina((3508, 2480), (595.0, 842.0)));
+        assert!(!e_a_pagina((1920, 1080), (595.0, 842.0)));
+        assert!(!e_a_pagina((1920, 1080), (842.0, 595.0)));
+        // proporção certa, mas abaixo de 100 dpi no lado correspondente
+        assert!(!e_a_pagina((700, 990), (595.0, 842.0)));
+        assert!(!e_a_pagina((990, 700), (595.0, 842.0)));
         fs::remove_dir_all(dir).unwrap();
     }
 
@@ -736,7 +845,7 @@ mod tests {
         let crops = dir.join("crops");
         let imagens = (0..61).map(|i| imagem_flate_rgb(120 + i, 80)).collect();
         fs::write(&pdf, bytes_de(montar_pdf(vec![imagens]))).unwrap();
-        let prints = extrair_imagens_pdf(&pdf, &crops).unwrap();
+        let prints = extrair(&pdf, &crops).unwrap();
         assert_eq!(prints.len(), MAX_PRINTS_POR_ARQUIVO);
         assert_eq!(fs::read_dir(&crops).unwrap().count(), 60);
         fs::remove_dir_all(dir).unwrap();

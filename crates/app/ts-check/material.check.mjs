@@ -42,6 +42,18 @@ assert.doesNotMatch(htmlMaterial(det({ arquivos: [arq()], texto: null })), /mat-
 assert.match(htmlMaterial(det({ arquivos: [], texto: "só texto" })), /<blockquote[^>]*>só texto<\/blockquote>/);
 assert.match(htmlMaterial(det({ arquivos: [], texto: null })), /Nenhum arquivo ou texto foi enviado\./);
 
+// atualização: o "O que muda" fica no lugar do texto, com o rótulo, e não diz que nada foi enviado
+{
+  const editar = (material) => ({ ...det(material), tipo: "editar", o_que_mudou: "O prazo <passou> para 10 dias." });
+  const sem = htmlMaterial(editar({ arquivos: [], texto: null }));
+  assert.match(sem, /<h3 class="mat-sub">O que muda<\/h3><blockquote class="mat-texto">O prazo &#60;passou&#62; para 10 dias\.<\/blockquote>/);
+  assert.doesNotMatch(sem, /Nenhum arquivo ou texto foi enviado/);
+  const com = htmlMaterial(editar({ arquivos: [arq({ nome: "nova regra.pdf" })], texto: null }));
+  assert.match(com, /nova regra\.pdf[\s\S]*<h3 class="mat-sub">O que muda<\/h3>/);
+  // criação guarda o texto digitado no material: o "O que muda" não aparece
+  assert.doesNotMatch(htmlMaterial({ ...det({ arquivos: [], texto: "passos" }), o_que_mudou: null }), /O que muda/);
+}
+
 // recolhido: só o botão que reabre e o nome do painel, como o registro
 const rec = htmlMaterial(det(null), true);
 assert.match(rec, /<button type="button"[^>]*data-acao="registro" aria-expanded="false" aria-label="Abrir material enviado"/);

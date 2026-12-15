@@ -70,11 +70,10 @@ let urlAberta: string | null = null;
 /** Só a resposta do último print pedido entra no diálogo (cliques rápidos chegam fora de ordem). */
 let pedidoAtual = 0;
 
-/** Abre o print do passo do registro, ou o do material pelo caminho (`legendaHtml` já escapada). */
-export function abrirPrint(id: string, alvo: Candidato | string, legendaHtml = ""): Promise<void> {
-  if (typeof alvo === "string") return abrirImagem(id, alvo, legendaHtml);
-  const rel = print(alvo);
-  return rel ? abrirImagem(id, rel, descricao(alvo), hora(alvo.t)) : Promise.resolve();
+/** Abre o print do passo do registro. */
+export function abrirPrint(id: string, c: Candidato): Promise<void> {
+  const rel = print(c);
+  return rel ? abrirImagem(id, rel, descricao(c), hora(c.t)) : Promise.resolve();
 }
 
 /**

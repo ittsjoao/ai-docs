@@ -32,30 +32,41 @@ pub fn tipo_do_arquivo(nome: &str) -> Result<TipoMaterial, &'static str> {
     }
 }
 
-/// Nome que cabe em qualquer pasta: sem caminho, sem caracteres proibidos no Windows.
+/// Nome que cabe em qualquer pasta: sem caminho, sem caracteres proibidos no Windows. Aplicado de
+/// novo, não muda (o app confere os nomes gravados assim).
 pub fn nome_seguro(nome: &str) -> String {
     let base = nome.rsplit(['/', '\\']).next().unwrap_or("");
     let limpo: String = base
         .chars()
         .map(|c| {
-            if c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+            // `$` e a crase: o nome vai entre aspas num comando do PowerShell da skill
+            if c.is_control() || matches!(c, ':' | '*' | '?' | '"' | '<' | '>' | '|' | '$' | '`') {
                 '_'
             } else {
                 c
             }
         })
         .collect();
-    let limpo = cortar(&limpo);
-    let limpo = limpo.trim().trim_end_matches('.').trim();
-    // sem nome antes da extensão (".pdf"), o arquivo vira "arquivo.pdf"
-    if limpo.is_empty() {
+    // o prefixo olha o nome já cortado; o corte de novo cobre o que o prefixo acrescentou
+    let cortado = cortar(aparar(&limpo));
+    aparar(&cortar(&prefixar(aparar(&cortado)))).to_string()
+}
+
+/// Sem espaço nas pontas nem ponto no fim (o Windows tira os dois).
+fn aparar(nome: &str) -> &str {
+    nome.trim().trim_end_matches('.').trim()
+}
+
+/// Sem nome antes da extensão (".pdf") vira "arquivo.pdf"; nome reservado ganha `_` na frente.
+fn prefixar(nome: &str) -> String {
+    if nome.is_empty() {
         "arquivo".to_string()
-    } else if limpo.starts_with('.') {
-        format!("arquivo{limpo}")
-    } else if reservado_no_windows(limpo) {
-        format!("_{limpo}")
+    } else if nome.starts_with('.') {
+        format!("arquivo{nome}")
+    } else if reservado_no_windows(nome) {
+        format!("_{nome}")
     } else {
-        limpo.to_string()
+        nome.to_string()
     }
 }
 
@@ -124,6 +135,19 @@ pub struct NovoMaterial {
 }
 
 impl NovoMaterial {
+    /// O texto digitado, aparado, quando o pedido é do tipo `para`: na criação ele é o
+    /// procedimento (`material/enviado/texto.md`), na edição o "O que muda?" (`o_que_mudou`).
+    /// Em branco é `None`.
+    pub fn texto_util(&self, para: PopTipo) -> Option<&str> {
+        if self.tipo != para {
+            return None;
+        }
+        self.texto
+            .as_deref()
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+    }
+
     /// Recusa o pedido antes de criar a sessão; a mensagem é para a pessoa.
     pub fn validar(&self, arquivos: usize) -> Result<(), &'static str> {
         if self.titulo.trim().is_empty() {
@@ -208,6 +232,42 @@ mod tests {
         assert_eq!(nome_seguro(&no_limite), no_limite);
     }
 
+    /// Caracteres antes da extensão (a parte que `MAX_NOME` limita).
+    fn raiz(nome: &str) -> usize {
+        nome.rsplit_once('.')
+            .map_or(nome, |(r, _)| r)
+            .chars()
+            .count()
+    }
+
+    #[test]
+    fn nome_seguro_aplicado_de_novo_nao_muda() {
+        let x = |n: usize| "x".repeat(n);
+        let entradas = [
+            format!(".{}.pdf", x(150)),
+            format!("CON.{}.pdf", x(150)),
+            format!("CON{}abc", " ".repeat(98)),
+            format!("{}.pdf", "ção ".repeat(40)),
+            format!("{}.docx", "é".repeat(130)),
+            format!("{} .pdf", x(MAX_NOME)),
+            "$(calc).docx".into(),
+            "a`b`.txt".into(),
+            "..".into(),
+            " . ".into(),
+        ];
+        for e in entradas {
+            let uma = nome_seguro(&e);
+            assert_eq!(nome_seguro(&uma), uma, "{e:?}");
+            assert!(raiz(&uma) <= MAX_NOME, "{uma:?}");
+            assert!(!uma.contains(['$', '`']), "{uma:?}");
+        }
+        assert_eq!(nome_seguro("$(calc).docx"), "_(calc).docx");
+        assert_eq!(
+            nome_seguro(&format!(".{}.pdf", x(150))),
+            format!("arquivo.{}.pdf", x(MAX_NOME - 8))
+        );
+    }
+
     fn novo(tipo: PopTipo, alvo: Option<&str>, texto: Option<&str>) -> NovoMaterial {
         NovoMaterial {
             titulo: "Emitir NFS-e".into(),
@@ -216,6 +276,31 @@ mod tests {
             alvo_id: None,
             texto: texto.map(Into::into),
         }
+    }
+
+    #[test]
+    fn texto_util_vai_para_o_tipo_do_pedido() {
+        let criar = novo(
+            PopTipo::Criar,
+            None,
+            Some(
+                "  1. Abra.
+",
+            ),
+        );
+        assert_eq!(criar.texto_util(PopTipo::Criar), Some("1. Abra."));
+        assert_eq!(criar.texto_util(PopTipo::Editar), None);
+        let editar = novo(PopTipo::Editar, Some("doc"), Some(" mudou "));
+        assert_eq!(editar.texto_util(PopTipo::Editar), Some("mudou"));
+        assert_eq!(editar.texto_util(PopTipo::Criar), None);
+        assert_eq!(
+            novo(PopTipo::Criar, None, Some("   ")).texto_util(PopTipo::Criar),
+            None
+        );
+        assert_eq!(
+            novo(PopTipo::Criar, None, None).texto_util(PopTipo::Criar),
+            None
+        );
     }
 
     #[test]
