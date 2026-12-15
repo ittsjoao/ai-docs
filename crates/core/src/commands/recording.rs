@@ -1,6 +1,23 @@
 use super::{CommandError, CommandResult};
-use crate::domain::{session_id, CaptureConfig, NovaGravacao, SessionMeta, SCHEMA_VERSION};
-use crate::ports::{Recorder, RecordingHandle, SessionStore};
+use crate::domain::{session_id, CaptureConfig, NovaGravacao, Origem, SessionMeta, SCHEMA_VERSION};
+use crate::ports::{PortResult, Recorder, RecordingHandle, SessionStore};
+
+/// Id da sessão; se já existe um igual (mesmo minuto e título), ganha sufixo `-2`, `-3`...
+pub(super) fn id_livre<S: SessionStore>(
+    store: &S,
+    started_at: &str,
+    titulo: &str,
+) -> PortResult<String> {
+    let base = session_id(started_at, titulo);
+    let existing = store.list_ids()?;
+    let mut id = base.clone();
+    let mut n = 2;
+    while existing.contains(&id) {
+        id = format!("{base}-{n}");
+        n += 1;
+    }
+    Ok(id)
+}
 
 pub fn start_recording<S: SessionStore, R: Recorder>(
     store: &S,
@@ -11,14 +28,7 @@ pub fn start_recording<S: SessionStore, R: Recorder>(
 ) -> CommandResult<(String, R::Handle)> {
     nova.validar()
         .map_err(|m| CommandError::Unknown(anyhow::anyhow!(m)))?;
-    let base = session_id(started_at, &nova.titulo);
-    let existing = store.list_ids()?;
-    let mut id = base.clone();
-    let mut n = 2;
-    while existing.contains(&id) {
-        id = format!("{base}-{n}");
-        n += 1;
-    }
+    let id = id_livre(store, started_at, &nova.titulo)?;
     store.create(&SessionMeta {
         schema_version: SCHEMA_VERSION,
         id: id.clone(),
@@ -30,6 +40,7 @@ pub fn start_recording<S: SessionStore, R: Recorder>(
         alvo_id: nova.alvo_id.clone(),
         escopo: Some(nova.escopo),
         o_que_mudou: nova.o_que_mudou.clone(),
+        origem: Origem::Gravacao,
     })?;
     let handle = recorder.start(&store.dir(&id), cfg)?;
     Ok((id, handle))

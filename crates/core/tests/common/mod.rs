@@ -22,6 +22,7 @@ pub struct Sess {
     pub error: Option<String>,
     pub perguntas: Option<Perguntas>,
     pub respostas: Option<Respostas>,
+    pub material: Option<MaterialInfo>,
 }
 
 #[derive(Default)]
@@ -130,6 +131,13 @@ impl SessionStore for FakeStore {
         });
         Ok(())
     }
+    fn material(&self, id: &str) -> Result<Option<MaterialInfo>> {
+        Ok(self.get(id).material)
+    }
+    fn save_material(&self, id: &str, m: &MaterialInfo) -> Result<()> {
+        self.edit(id, |s| s.material = Some(m.clone()));
+        Ok(())
+    }
     fn clear_ia(&self, id: &str) -> Result<()> {
         self.edit(id, |s| {
             s.pop = None;
@@ -161,6 +169,8 @@ impl SessionStore for FakeStore {
             pop: s.pop,
             error: s.error,
             perguntas_pendentes: s.perguntas.is_some() && s.respostas.is_none(),
+            // como o FsStore: só o material.json salvo conta
+            material: s.material.is_some(),
         })
     }
     fn set_error(&self, id: &str, message: Option<&str>) -> Result<()> {
@@ -321,6 +331,7 @@ pub fn meta(id: &str, title: &str, started_at: &str) -> SessionMeta {
         alvo_id: None,
         escopo: None,
         o_que_mudou: None,
+        origem: Default::default(),
     }
 }
 

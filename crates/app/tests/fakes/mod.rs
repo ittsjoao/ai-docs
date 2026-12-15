@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use screenmanual_agent::{AmbienteFaltando, LoginRequired};
-use screenmanual_app::{AcaoPasso, Deps, EstadoPasso, PassoId};
+use screenmanual_app::{AcaoPasso, Deps, DocxExtraido, EstadoPasso, PassoId};
 use screenmanual_core::domain::{
     CaptureConfig, CropSpec, Perguntas, PopAcao, PopWiki, SkillStatus,
 };
@@ -27,6 +27,22 @@ pub enum Plano {
     /// Pergunta no `run` e em cada `continuar` até `n` rodadas respondidas; depois, rascunho.
     Rodadas(usize),
 }
+
+/// O que o `extrair_docx` falso faz.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Docx {
+    /// Texto fixo e uma imagem PNG 200×150.
+    Ok,
+    Falha,
+    Panico,
+    /// O texto e só uma imagem `.emf` (o Word guarda assim; não dá para ler).
+    SoEmf,
+    /// O texto e 61 imagens PNG diferentes.
+    Muitas,
+}
+
+/// O texto que o `extrair_docx` falso tira de qualquer Word.
+pub const TEXTO_DOCX: &str = "1. Abra o sistema.";
 
 pub struct FakeDeps {
     pub store: FsStore,
@@ -59,6 +75,7 @@ pub struct FakeDeps {
     /// Com `true`, a busca espera `pops_portao` abrir (ou o cancelar).
     pub segurar_busca: AtomicBool,
     pub pops_portao: AtomicBool,
+    pub docx: Mutex<Docx>,
 }
 
 /// Um POP da wiki para os testes.
@@ -95,6 +112,7 @@ impl FakeDeps {
             buscas: Mutex::default(),
             segurar_busca: AtomicBool::default(),
             pops_portao: AtomicBool::default(),
+            docx: Mutex::new(Docx::Ok),
         }
     }
 
@@ -204,6 +222,32 @@ impl Deps for FakeDeps {
             )
         });
         Ok(())
+    }
+    fn extrair_docx(&self, _docx: &Path, saida: &Path) -> Result<DocxExtraido> {
+        let pngs = match *self.docx.lock().unwrap() {
+            Docx::Falha => anyhow::bail!("extrair_docx.py saiu com 1"),
+            Docx::Panico => panic!("leitor do Word quebrou"),
+            Docx::SoEmf => 0,
+            Docx::Ok => 1,
+            Docx::Muitas => 61,
+        };
+        std::fs::create_dir_all(saida)?;
+        let mut imagens = Vec::new();
+        if pngs == 0 {
+            let emf = saida.join("image1.emf");
+            std::fs::write(&emf, "metafile do Windows")?;
+            imagens.push(emf);
+        }
+        for i in 1..=pngs {
+            let imagem = saida.join(format!("image{i}.png"));
+            image::RgbImage::from_fn(200, 150, |x, y| image::Rgb([x as u8, y as u8, i]))
+                .save(&imagem)?;
+            imagens.push(imagem);
+        }
+        Ok(DocxExtraido {
+            texto: TEXTO_DOCX.into(),
+            imagens,
+        })
     }
 }
 

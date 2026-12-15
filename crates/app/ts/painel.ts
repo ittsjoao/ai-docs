@@ -4,6 +4,7 @@ import { icone } from "./icones.js";
 import { esc, quando } from "./texto.js";
 import { markdownPop, camposPop, figuraPadrao, type Figura } from "./markdown.js";
 import { AO_VIVO } from "./lista.js";
+import { textosDe } from "./textos.js";
 
 export interface ContextoPainel {
   det: Detalhe;
@@ -24,25 +25,16 @@ export interface ContextoPainel {
 }
 
 /** Outras gravações do mesmo POP: a lista mostra o POP uma vez só, e daqui se abre cada uma. */
-function htmlOutras(outras: Resumo[]): string {
+function htmlOutras(d: Detalhe, outras: Resumo[]): string {
   if (!outras.length) return "";
-  const item = (s: Resumo) => `<li><button type="button" class="link-sessao" data-sessao="${esc(s.id)}">${esc(quando(s.started_at))} · ${s.tipo === "editar" ? "atualização" : "criação"} · ${SELO[s.status]}</button></li>`;
-  return `<section class="outras"><h2>Outras gravações deste POP</h2><ul>${outras.map(item).join("")}</ul></section>`;
+  const item = (s: Resumo) => `<li><button type="button" class="link-sessao" data-sessao="${esc(s.id)}">${esc(quando(s.started_at))} · ${s.tipo === "editar" ? "atualização" : "criação"} · ${selo(s)}</button></li>`;
+  return `<section class="outras"><h2>${textosDe(d.origem).outras}</h2><ul>${outras.map(item).join("")}</ul></section>`;
 }
 
-const SELO: Record<Status, string> = {
-  recording: "Gravando",
-  interrupted: "Gravação interrompida",
-  stopped: "Gravação parada",
-  processing: "Montando o registro",
-  ready: "Gravação pronta",
-  generating: "A IA está escrevendo",
-  awaiting: "Perguntas esperando você",
-  draft: "Rascunho · só você vê",
-  edit_ready: "Alterações prontas · ainda não aplicadas",
-  published: "Publicado na wiki",
-  error: "Não deu certo",
-};
+const selo = (s: Resumo) => textosDe(s.origem).selo[s.status];
+
+/** Material que não terminou de ser preparado: só dá para excluir e enviar de novo. */
+const materialIncompleto = (d: Detalhe) => d.origem === "material" && d.status === "interrupted";
 
 /** Gravando, montando ou com a IA trabalhando: sem refazer nem excluir. */
 const OCUPADA: Status[] = ["recording", "processing", "generating"];
@@ -61,11 +53,18 @@ export function rotuloPop(d: Detalhe): string {
 const btn = (acao: string, rotulo: string, classe: "pri" | "sec", extra = "") =>
   `<button type="button" class="btn ${classe}" data-acao="${acao}"${extra}>${rotulo}</button>`;
 
+export const temRascunho = (d: Detalhe): boolean => d.pop?.fase === "rascunho" || d.pop?.fase === "edicao-pronta";
+
+/** "Tentar de novo" sem a última ação guardada: processa a gravação sem passos, gera sobre o rascunho ou recomeça a IA. */
+export const acaoDoRepetir = (d: Detalhe): "processar" | "gerar" | "refazer" =>
+  d.precisa_processar ? "processar" : temRascunho(d) ? "gerar" : "refazer";
+
 /** Status cujas ações valem: com erro, o da última fase boa do POP. */
 const statusBase = (d: Detalhe) => d.status === "error" ? (d.pop ? FASE_STATUS[d.pop.fase] : undefined) : d.status;
 
 function htmlAcoes(c: ContextoPainel, travado: boolean): string {
   const d = c.det;
+  if (materialIncompleto(d)) return btn("excluir", "Excluir", "sec");
   const base = statusBase(d);
   const ia = travado ? " disabled" : "";
   const wiki = d.url ? btn("link", `Abrir na wiki ${icone("external-link")}`, "sec", ` data-url="${esc(d.url)}"`) : "";
@@ -109,7 +108,8 @@ function motivoTrava(c: ContextoPainel): string {
 }
 
 function htmlAndamento(c: ContextoPainel): string {
-  const padrao = c.det.status === "processing" ? "Montando o registro da gravação." : "A IA está lendo a gravação.";
+  const { andamento } = textosDe(c.det.origem);
+  const padrao = c.det.status === "processing" ? andamento.processing : andamento.generating;
   return `<div class="andamento" role="status">
     <div class="fita" aria-hidden="true"></div>
     <p id="progresso">${esc(c.progresso || padrao)}</p>
@@ -120,6 +120,7 @@ function htmlAndamento(c: ContextoPainel): string {
 /** Corpo quando ainda não há texto do POP. */
 function htmlSemTexto(c: ContextoPainel): string {
   const d = c.det;
+  const t = textosDe(d.origem);
   const nota = (titulo: string, texto: string) => `<div class="nota"><p class="nota-titulo">${titulo}</p><p>${texto}</p></div>`;
   switch (d.status) {
     case "recording": return nota("Faça o processo como faz no dia a dia.",
@@ -128,8 +129,8 @@ function htmlSemTexto(c: ContextoPainel): string {
     case "generating": return "";
     case "awaiting": return nota("A IA tem perguntas antes de escrever o POP.", "Responda para ela continuar. O que você não souber, ela decide quando você clica em Pular.");
     case "stopped":
-    case "interrupted": return nota("Esta gravação ainda não foi processada.", "Processe para montar o registro e depois gere o POP.");
-    case "ready": return nota("A gravação está pronta.", "Gere o POP para a IA escrever o texto a partir do registro ao lado.");
+    case "interrupted": return nota(...t.semPassos);
+    case "ready": return nota(...t.pronta);
     case "error": return "";
     default: return nota("O texto deste POP não está neste computador.", d.url ? "Abra na wiki para ler a versão de lá." : "");
   }
@@ -215,7 +216,7 @@ export function htmlPainel(c: ContextoPainel): string {
       <p><strong>Não deu certo.</strong> ${esc(d.error || "A última ação parou no meio.")}</p>
       ${d.pagina_existente
         // a pessoa escolheu atualizar a página que já existe: a mesma gravação serve para isso
-        ? btn("converter-edicao", `Atualizar “${esc(d.pagina_existente)}” com esta gravação`, "pri")
+        ? btn("converter-edicao", `Atualizar “${esc(d.pagina_existente)}” ${textosDe(d.origem).atualizarCom}`, "pri")
         : c.podeRepetir ? btn("repetir", "Tentar de novo", "pri") : ""}
     </div>` : "";
   const andamento = d.status === "processing" || d.status === "generating" ? htmlAndamento(c) : "";
@@ -231,16 +232,16 @@ export function htmlPainel(c: ContextoPainel): string {
   return `${placa.length ? `<p class="placa">${placa.map((p) => `<span>${esc(p)}</span>`).join("")}</p>` : ""}
     <h1>${titulo}</h1>
     <div class="estado">
-      <span class="selo${vivo}">${SELO[d.status]}</span>
+      <span class="selo${vivo}">${selo(d)}</span>
       ${htmlAcoes(c, !!motivo)}
     </div>
     ${motivo ? `<p class="dica trava">${motivo}</p>` : ""}
-    ${erro}${andamento}${recado}${corpo}${htmlOutras(c.outras ?? [])}`;
+    ${erro}${andamento}${recado}${corpo}${htmlOutras(d, c.outras ?? [])}`;
 }
 
 /** Nenhuma gravação ainda. */
 export const htmlPrimeiroUso = () =>
-  `<p class="primeiro">Grave seu primeiro POP: clique em <strong>Gravar novo POP</strong> e faça o processo como faz no dia a dia.</p>`;
+  `<p class="primeiro">Crie seu primeiro POP: clique em <strong>Novo POP</strong> e faça o processo como faz no dia a dia, ou envie o PDF, Word ou texto que você já tem.</p>`;
 
 /** A lista ou a sessão não carregou. */
 export const htmlFalhaCarga = (msg: string) => `<div class="falha" role="alert">

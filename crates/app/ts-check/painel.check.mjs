@@ -1,4 +1,4 @@
-import { figuraEditavel, htmlMudancas, printsEditaveis, htmlPainel, rotuloPop, recadoDoFim } from "../ui/painel.js";
+import { figuraEditavel, htmlMudancas, printsEditaveis, htmlPainel, rotuloPop, recadoDoFim, acaoDoRepetir } from "../ui/painel.js";
 import assert from "node:assert/strict";
 
 // barra de edição: só na primeira figura do passo; figura sem passo fica sem barra
@@ -91,6 +91,66 @@ assert.equal(recadoDoFim(fim("ajustar", null)), null);
 assert.equal(recadoDoFim(fim("ajustar", "   ")), null);
 assert.equal(recadoDoFim(fim("gerar")), null);
 
+// sessão de material: nenhuma frase fala em gravação
+const doMat = (status, extra = {}) => { const c = { ...ctx(status), texto: null }; return htmlPainel({ ...c, det: { ...c.det, origem: "material", ...extra } }); };
+const pronto = doMat("ready");
+assert.match(pronto, /Material pronto\.<\/p><p>Clique em Gerar POP\./);
+assert.match(pronto, /<span class="selo">Material pronto<\/span>/);
+assert.match(doMat("generating"), /A IA está lendo o material\./);
+assert.match(doMat("processing"), /Preparando o material\./);
+assert.match(doMat("error", { pagina_existente: "NFS-e" }), /Atualizar “NFS-e” com este material/);
+for (const s of ["ready", "generating", "processing"]) assert.doesNotMatch(doMat(s), /gravação|Gravação/, s);
+assert.match(htmlPainel({ ...ctx("ready"), texto: null }), /A gravação está pronta\./, "gravação segue igual");
+
+// material que não terminou de ser preparado (app fechado no meio): só Excluir, nada de processar
+const incompleto = doMat("interrupted");
+assert.match(incompleto, /<span class="selo">Material incompleto<\/span>/);
+assert.match(incompleto, /O material não terminou de ser preparado\.<\/p><p>Exclua e envie de novo\./);
+assert.match(incompleto, /data-acao="excluir">Excluir</);
+assert.doesNotMatch(incompleto, /data-acao="processar"|data-acao="menu"|data-acao="refazer"|gravação|Gravação/);
+const interrompida = htmlPainel({ ...ctx("interrupted"), texto: null });
+assert.match(interrompida, /data-acao="processar"/, "gravação interrompida segue igual");
+assert.match(interrompida, /Gravação interrompida/);
+
+// outras sessões do mesmo POP: a de material usa os rótulos do material
+{
+  const outra = (status, origem) => ({ ...det(status), id: "o1", origem });
+  const comOutras = (origem, outras) => htmlPainel({ ...ctx("draft"), det: { ...det("draft"), origem }, outras });
+  const deMaterial = comOutras("material", [outra("ready", "material"), outra("interrupted", "material")]);
+  assert.match(deMaterial, /<h2>Outras sessões deste POP<\/h2>/);
+  assert.match(deMaterial, /criação · Material pronto</);
+  assert.match(deMaterial, /criação · Material incompleto</);
+  assert.doesNotMatch(deMaterial, /gravação|Gravação/);
+  const deGravacao = comOutras("gravacao", [outra("ready", "gravacao")]);
+  assert.match(deGravacao, /<h2>Outras gravações deste POP<\/h2>/);
+  assert.match(deGravacao, /criação · Gravação pronta</);
+  // o título segue a sessão aberta; cada item segue a origem dele
+  assert.match(comOutras("gravacao", [outra("ready", "material")]), /<h2>Outras gravações deste POP<\/h2>[\s\S]*criação · Material pronto</);
+  assert.match(comOutras("material", [outra("ready", "gravacao")]), /<h2>Outras sessões deste POP<\/h2>[\s\S]*criação · Gravação pronta</);
+}
+
+// "Tentar de novo" sem a última ação: só a gravação sem passos é processada; o material nunca
+{
+  const d = (extra) => ({ ...det("error"), candidatos: null, precisa_processar: false, ...extra });
+  assert.equal(acaoDoRepetir(d({ precisa_processar: true })), "processar");
+  assert.equal(acaoDoRepetir(d({ origem: "material" })), "refazer", "material sem candidatos não processa");
+  assert.equal(acaoDoRepetir(d({ origem: "material", pop: { fase: "rascunho" } })), "gerar");
+  assert.equal(acaoDoRepetir(d({ pop: { fase: "edicao-pronta" } })), "gerar");
+  assert.equal(acaoDoRepetir(d({ pop: { fase: "publicado" } })), "refazer");
+}
+
+// sessão de material: refazer e excluir falam do material; a gravação segue igual
+{
+  const { textosDe } = await import("../ui/textos.js");
+  assert.match(textosDe("material").refazer, /a partir do material\. Continuar\?$/);
+  assert.match(textosDe("material").excluir, /^O material enviado será apagado deste computador\./);
+  assert.match(textosDe("gravacao").refazer, /a partir da gravação\. Continuar\?$/);
+  assert.match(textosDe(undefined).excluir, /^A gravação será apagada deste computador\./);
+  for (const t of [textosDe("material"), textosDe("gravacao")]) {
+    assert.doesNotMatch(JSON.stringify(t), /—/, "sem travessão");
+  }
+}
+
 console.log("painel ok");
 
 // criação que escolheu atualizar a página existente: o erro oferece usar a gravação nela, no lugar do "Tentar de novo"
@@ -114,6 +174,11 @@ assert.match(htmlPainel({ det: { ...escolheuExistente, pagina_existente: null },
   const html = htmlLista(sessoes, "criacao");
   assert.equal((html.match(/<li>/g) || []).length, 2);
   assert.match(html, /class="item sel" data-sessao="edicao"[\s\S]*TI-03[\s\S]*Criar vouchers/);
+  // material interrompido no preparo não aparece como gravação
+  const { situacao } = await import("../ui/lista.js");
+  assert.equal(situacao(r("m", "", { status: "interrupted", origem: "material" })), "Material incompleto");
+  assert.equal(situacao(r("m", "", { status: "processing", origem: "material" })), "Preparando o material");
+  assert.equal(situacao(r("g", "", { status: "interrupted", origem: "gravacao" })), "Gravação interrompida");
 }
 
 // edição pronta (e os ajustes dela) também abre a página na wiki

@@ -328,7 +328,8 @@ fn describe(tool: &str, input: &Value) -> Option<String> {
         .map(|p| p.rsplit(['/', '\\']).next().unwrap_or(p));
     let texto = match tool {
         "Read" => match file? {
-            f if f.ends_with(".png") => "lendo as imagens da gravação",
+            // prints da gravação ou do material
+            f if f.ends_with(".png") => "lendo as imagens",
             "registro.md" | "candidates.json" => "lendo o registro da gravação",
             "respostas.json" | "conversa.jsonl" => "lendo as suas respostas",
             "ajustes.jsonl" => "lendo o ajuste pedido",
@@ -1003,7 +1004,12 @@ mod tests {
         let p = |s: &str| vec![StreamEvent::Progress(s.into())];
         assert_eq!(
             parse_line(&tool("Read", r#"{"file_path":"C:\\s\\crops\\c001.png"}"#)),
-            p("lendo as imagens da gravação")
+            p("lendo as imagens")
+        );
+        // a sessão de material também lê prints: a frase não fala em gravação
+        assert_eq!(
+            parse_line(&tool("Read", r#"{"file_path":"C:\\s\\crops\\m001.png"}"#)),
+            p("lendo as imagens")
         );
         assert_eq!(
             parse_line(&tool("Read", r#"{"file_path":"C:\\s\\candidates.json"}"#)),

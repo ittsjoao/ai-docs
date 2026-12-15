@@ -5,7 +5,7 @@ import { esc } from "./texto.js";
 import { ligarEscolhas, sincronizarEscolhas } from "./escolha.js";
 import {
   abrirNova, lerNova, abrirPerguntas, lerRespostas, respostasCompletas, marcarRespondida, abrirAjuste, lerAjuste, perguntar, perguntarSaida, ligarDialogos,
-  escolherPrint,
+  escolherPrint, gravarATela, criarDoMaterial, preparandoMaterial,
 } from "./dialogos.js";
 import { abrirEditor, carregarFiguras, comMudanca, ligarEditor, semMudanca, textoAjusteComPrints, textoAjustePrints, type ModoEditor } from "./editor-print.js";
 import {
@@ -13,8 +13,10 @@ import {
   DICA_CAPTURA, ERRO_ATALHOS_IGUAIS, type RespostaSaida, type ChaveAtalho, type Execucao,
 } from "./configuracao.js";
 import { agruparPorPop, grupoDe, htmlLista } from "./lista.js";
-import { htmlPainel, htmlPrimeiroUso, htmlFalhaCarga, recadoDoFim, rotuloPop } from "./painel.js";
-import { htmlRegistro, abrirPrint, ligarPrint } from "./registro.js";
+import { acaoDoRepetir, htmlPainel, htmlPrimeiroUso, htmlFalhaCarga, recadoDoFim, rotuloPop, temRascunho } from "./painel.js";
+import { htmlRegistro, abrirImagem, abrirPrint, ligarPrint } from "./registro.js";
+import { htmlMaterial, carregarMiniaturas } from "./material.js";
+import { textosDe } from "./textos.js";
 
 const invoke = __TAURI__.core.invoke;
 
@@ -275,7 +277,6 @@ async function tentar(f: () => Promise<unknown>): Promise<void> {
 }
 
 const GASTAM_PERGUNTAS = ["responder", "pular"];
-const temRascunho = (d: Detalhe): boolean => d.pop?.fase === "rascunho" || d.pop?.fase === "edicao-pronta";
 const publicado = (d: Detalhe): boolean => d.pop?.fase === "publicado" || d.pop?.fase === "aplicado";
 
 /**
@@ -304,8 +305,7 @@ function disparar(id: string, cmd: string, args: Record<string, unknown> = { id 
 function repetir(d: Detalhe): void {
   const ultima = st.ultima[d.id];
   if (ultima) return ultima();
-  if (d.candidatos === null) return disparar(d.id, "processar");
-  disparar(d.id, temRascunho(d) ? "gerar" : "refazer");
+  disparar(d.id, acaoDoRepetir(d));
 }
 
 // ---------- render ----------
@@ -347,7 +347,13 @@ function render(): void {
   renderFaixa();
   devolverCodigo();
   renderPainel();
-  trocar($("#registro"), htmlRegistro(st.tela === "sessao" ? st.det : null, st.tela === "sessao" ? st.registro : [], st.registroRecolhido));
+  const sessao = st.tela === "sessao" ? st.det : null;
+  if (sessao?.origem === "material") {
+    trocar($("#registro"), htmlMaterial(sessao, st.registroRecolhido));
+    carregarMiniaturas(sessao.id, $("#registro"));
+  } else {
+    trocar($("#registro"), htmlRegistro(sessao, sessao ? st.registro : [], st.registroRecolhido));
+  }
 }
 
 /** O campo do código sai vazio do HTML: um redesenho devolve o que a pessoa já tinha digitado. */
@@ -361,7 +367,7 @@ function renderTrilho(): void {
   const gravando = i && i.gravacao !== "parado";
   const titulo = st.sessoes.find((s) => s.id === i?.gravando)?.title ?? "";
   trocar($("#acoes-gravacao"), !gravando
-    ? `<button type="button" class="btn gravar" data-acao="nova">Gravar novo POP</button>
+    ? `<button type="button" class="btn gravar" data-acao="nova">Novo POP</button>
        <button type="button" class="btn atualizar" data-acao="atualizar">Atualizar um POP publicado</button>`
     : `<p class="ao-vivo${i.gravacao === "pausado" ? " pausado" : ""}"><span>${i.gravacao === "pausado" ? "Pausado" : "Gravando"}</span>${esc(titulo)}</p>
        <div class="controles">
@@ -642,6 +648,9 @@ document.addEventListener("click", async (ev) => {
   const linha = alvo.closest<HTMLElement>("#registro [data-print]");
   if (linha && st.det) return abrirPrint(st.det.id, st.registro[Number(linha.dataset.print)]);
 
+  const mini = alvo.closest<HTMLElement>("#registro [data-print-material]");
+  if (mini && st.det) return abrirImagem(st.det.id, mini.dataset.printMaterial!, `Print de ${esc(mini.dataset.nome ?? "")}`);
+
   const b = alvo.closest<HTMLElement>("[data-acao]");
   if (!b || (b as HTMLButtonElement).disabled || ocupadoNoAssistente(b)) return;
   const d = st.det;
@@ -650,6 +659,7 @@ document.addEventListener("click", async (ev) => {
     case "nova": return abrirNovaGravacao("criar");
     case "atualizar": return abrirNovaGravacao("editar");
     case "atualizar-este": return d && abrirNovaGravacao("editar", rotuloPop(d), d.pop?.doc_id);
+    case "abrir-material": return d && tentar(() => invoke("abrir_material", { id, nome: b.dataset.nome }));
     case "registro":
       st.registroRecolhido = !st.registroRecolhido;
       guardarRegistroRecolhido(st.registroRecolhido);
@@ -710,11 +720,11 @@ document.addEventListener("click", async (ev) => {
       return;
     case "refazer":
       fecharMenu();
-      if (await perguntar("Isto descarta o texto do POP e a IA escreve de novo a partir da gravação. Continuar?", "Refazer do zero", true)) disparar(id, "refazer");
+      if (await perguntar(textosDe(d?.origem).refazer, "Refazer do zero", true)) disparar(id, "refazer");
       return;
     case "excluir":
       fecharMenu();
-      if (!(await perguntar("A gravação será apagada deste computador. O rascunho na wiki continua lá, visível só para você.", "Excluir", true))) return;
+      if (!(await perguntar(textosDe(d?.origem).excluir, "Excluir", true))) return;
       return tentar(async () => {
         await invoke("excluir", { id });
         if (st.sel === id) st.sel = null;
@@ -808,6 +818,14 @@ document.addEventListener("submit", async (ev) => {
   const id = st.det?.id ?? "";
   switch (f.dataset.form) {
     case "nova": {
+      // "Preparando…": nem o switch religado começa uma gravação no meio
+      if (preparandoMaterial()) return;
+      if (!gravarATela(f)) {
+        const sid = await criarDoMaterial(f, agoraLocal());
+        if (!sid) return;
+        disparar(sid, "gerar");
+        return selecionar(sid);
+      }
       const nova = lerNova(f);
       if (!nova) return;
       $<HTMLDialogElement>("#nova").close();

@@ -36,6 +36,8 @@ pub struct SessionFacts {
     pub error: Option<String>,
     /// perguntas.json presente e respostas.json ausente.
     pub perguntas_pendentes: bool,
+    /// Sessão de material enviado: não há gravação, mas há o que gerar.
+    pub material: bool,
 }
 
 pub fn derive_status(f: &SessionFacts, activity: Option<Activity>) -> SessionStatus {
@@ -60,7 +62,7 @@ pub fn derive_status(f: &SessionFacts, activity: Option<Activity>) -> SessionSta
             PopFase::ErroAmbiente | PopFase::Erro => {}
         }
     }
-    if f.has_candidates {
+    if f.has_candidates || f.material {
         SessionStatus::Ready
     } else if f.ended {
         SessionStatus::Stopped
@@ -109,6 +111,11 @@ mod tests {
             derive_status(&f, Some(Activity::Generating)),
             SessionStatus::Generating
         );
+        let f = SessionFacts {
+            material: true,
+            ..Default::default()
+        };
+        assert_eq!(derive_status(&f, None), SessionStatus::Ready);
         let f = SessionFacts {
             has_candidates: true,
             error: Some("x".into()),

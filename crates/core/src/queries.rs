@@ -1,7 +1,7 @@
 use serde::Serialize;
 
 use crate::commands::CommandResult;
-use crate::domain::{derive_status, Activity, PopTipo, SessionStatus};
+use crate::domain::{derive_status, Activity, Origem, PopTipo, SessionStatus};
 use crate::ports::SessionStore;
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -21,6 +21,8 @@ pub struct SessionSummary {
     pub doc_id: Option<String>,
     /// Nome do POP sem código; numa edição ainda sem resultado, vem da `alvo` ("CÓD · Nome").
     pub nome_pop: Option<String>,
+    /// Gravação ou material: muda as frases da sessão na tela.
+    pub origem: Origem,
 }
 
 /// "TI-03 · Nome" → (Some("TI-03"), "Nome"); sem o separador, só o nome.
@@ -58,6 +60,7 @@ pub fn get_session<S: SessionStore>(
         codigo: facts.pop.and_then(|p| p.codigo).or(cod_alvo),
         tipo: meta.tipo,
         error: facts.error,
+        origem: meta.origem,
     })
 }
 
@@ -83,6 +86,7 @@ pub fn list_sessions<S: SessionStore>(
                 error: Some(e.to_string()),
                 doc_id: None,
                 nome_pop: None,
+                origem: Origem::default(),
             },
         })
         .collect::<Vec<_>>();

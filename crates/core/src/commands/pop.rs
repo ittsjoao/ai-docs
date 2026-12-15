@@ -45,7 +45,7 @@ fn fase<S: SessionStore>(store: &S, id: &str) -> CommandResult<Option<PopFase>> 
 /// reescreveria a página sem o "ok").
 fn pode_gerar<S: SessionStore>(store: &S, id: &str) -> CommandResult<()> {
     let facts = store.facts(id)?;
-    if !facts.has_candidates {
+    if !facts.has_candidates && !facts.material {
         return Err(CommandError::InvalidState(
             "processe a gravação antes de gerar o POP",
         ));

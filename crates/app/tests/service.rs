@@ -10,8 +10,8 @@ use fakes::*;
 use screenmanual_app::*;
 use screenmanual_core::commands::CommandError;
 use screenmanual_core::domain::{
-    Atalho, Atalhos, EdicaoPrint, Escopo, NovaGravacao, PopAcao, PopFase, PopResult, PopTipo,
-    Respostas, SessionStatus, SkillStatus,
+    Atalho, Atalhos, EdicaoPrint, Escopo, NovaGravacao, NovoMaterial, Origem, PopAcao, PopFase,
+    PopResult, PopTipo, Respostas, SessionStatus, SkillStatus, TipoMaterial,
 };
 use screenmanual_core::ports::{AgentOutcome, SessionStore};
 use screenmanual_settings::AppConfig;
@@ -30,7 +30,12 @@ fn temp(nome: &str) -> PathBuf {
 
 /// App sobre fakes; os eventos caem no `Receiver`.
 fn app(nome: &str) -> (Arc<App<FakeDeps>>, Receiver<Evento>) {
-    let root = temp(nome);
+    app_em(&temp(nome))
+}
+
+/// App sobre fakes em `root` (`config.json` e `sessions/` ficam nela); o teste pode preparar a
+/// pasta antes.
+fn app_em(root: &std::path::Path) -> (Arc<App<FakeDeps>>, Receiver<Evento>) {
     let config_file = root.join("config.json");
     AppConfig::default().save(&config_file).unwrap();
     let (tx, rx) = channel();
@@ -1329,4 +1334,773 @@ fn notificacao_de_inicio_lembra_os_atalhos() {
             "Ctrl+Alt+P pausa ou retoma · Ctrl+Alt+M marca um passo".into()
         )
     );
+}
+
+// ---- material enviado no lugar de uma gravação ----
+
+const SEM_PRINTS: &str = "Não deu para tirar os prints deste arquivo.";
+/// Começo de todo .docx (é um zip).
+const DOCX: &[u8] = b"PK\x03\x04";
+
+/// Pasta dos envios: ao lado do `config.json`.
+fn pasta_envios(app: &App<FakeDeps>) -> PathBuf {
+    let sessions = app.deps().store.dir("x");
+    sessions.parent().unwrap().parent().unwrap().join("envios")
+}
+
+fn envios_restantes(app: &App<FakeDeps>) -> usize {
+    std::fs::read_dir(pasta_envios(app)).map_or(0, |d| d.count())
+}
+
+fn envio_valido(e: &str) -> bool {
+    (1..=32).contains(&e.len())
+        && e.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+}
+
+fn criar_material(texto: Option<&str>) -> NovoMaterial {
+    NovoMaterial {
+        titulo: "Emitir NFS-e".into(),
+        tipo: PopTipo::Criar,
+        alvo: None,
+        alvo_id: None,
+        texto: texto.map(Into::into),
+    }
+}
+
+/// PDF de `paginas` páginas; a primeira leva uma imagem RGB 200×150 sem compressão.
+fn pdf_de_teste(paginas: usize) -> Vec<u8> {
+    use lopdf::{dictionary, Document, Object, Stream};
+    let mut doc = Document::with_version("1.5");
+    let pages_id = doc.new_object_id();
+    let pixels: Vec<u8> = (0..200u32 * 150)
+        .flat_map(|i| [(i % 251) as u8, (i / 200) as u8, 90])
+        .collect();
+    let imagem = doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Image", "Width" => 200, "Height" => 150,
+            "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8,
+        },
+        pixels,
+    ));
+    let mut kids = Vec::new();
+    for i in 0..paginas {
+        let content = doc.add_object(Stream::new(
+            dictionary! {},
+            b"q 200 0 0 150 0 0 cm /Im0 Do Q".to_vec(),
+        ));
+        let recursos = if i == 0 {
+            dictionary! { "XObject" => dictionary! { "Im0" => imagem } }
+        } else {
+            dictionary! {}
+        };
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => pages_id,
+            "MediaBox" => vec![0.into(), 0.into(), 595.into(), 842.into()],
+            "Contents" => content, "Resources" => recursos,
+        });
+        kids.push(page.into());
+    }
+    let count = kids.len() as i64;
+    doc.objects.insert(
+        pages_id,
+        Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => kids, "Count" => count }),
+    );
+    let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => pages_id });
+    doc.trailer.set("Root", catalog);
+    let mut bytes = Vec::new();
+    doc.save_to(&mut bytes).unwrap();
+    bytes
+}
+
+#[test]
+fn material_enviar_recusa_formato_tamanho_e_pdf_ilegivel() {
+    let (app, _rx) = app("material-enviar-recusa");
+    let recusa = |nome: &str, bytes: &[u8]| {
+        let e = app.material_enviar(nome, bytes).unwrap_err();
+        assert_eq!(e.kind, "estado_invalido", "{nome}");
+        e.mensagem
+    };
+    assert_eq!(
+        recusa("x.xlsx", b"planilha"),
+        "Envie PDF, Word (.docx) ou texto (.txt, .md)."
+    );
+    assert_eq!(
+        recusa("velho.doc", b"word"),
+        "Este Word é do formato antigo. Salve como .docx ou PDF e envie de novo."
+    );
+    let grande = vec![b'a'; 50 * 1024 * 1024 + 1];
+    assert_eq!(
+        recusa("grande.txt", &grande),
+        "Este arquivo passa de 50 MB."
+    );
+    assert_eq!(
+        recusa("ruim.pdf", b"nao e pdf"),
+        "Não consegui abrir este PDF. Salve sem senha e tente de novo."
+    );
+    for ruim in [&b"PK"[..], b"", b"texto qualquer"] {
+        assert_eq!(
+            recusa("ruim.DOCX", ruim),
+            "Não consegui abrir este Word. Salve de novo como .docx ou PDF e envie outra vez."
+        );
+    }
+    assert_eq!(envios_restantes(&app), 0, "nada recusado fica guardado");
+}
+
+#[test]
+fn material_enviar_guarda_com_nome_seguro() {
+    let (app, _rx) = app("material-enviar");
+    let a = app.material_enviar("..\\..\\notas.txt", b"x").unwrap();
+    let b = app.material_enviar("CON.md", b"y").unwrap();
+    assert!(envio_valido(&a) && envio_valido(&b), "{a} {b}");
+    assert_ne!(a, b);
+    let pasta = pasta_envios(&app);
+    assert_eq!(
+        std::fs::read(pasta.join(&a).join("notas.txt")).unwrap(),
+        b"x"
+    );
+    assert_eq!(std::fs::read(pasta.join(&b).join("_CON.md")).unwrap(), b"y");
+    assert_eq!(envios_restantes(&app), 2);
+}
+
+#[test]
+fn material_criar_com_pdf_txt_e_procedimento() {
+    let (app, rx) = app("material-criar");
+    let pdf = app
+        .material_enviar("Manual NFS-e.pdf", &pdf_de_teste(1))
+        .unwrap();
+    let txt = app.material_enviar("notas.txt", b"anotacoes").unwrap();
+    let id = app
+        .material_criar(
+            &criar_material(Some("  1. Abra o portal.\n")),
+            QUANDO,
+            &[pdf, txt],
+        )
+        .unwrap();
+    let store = &app.deps().store;
+    let dir = store.dir(&id);
+    assert_eq!(store.meta(&id).unwrap().origem, Origem::Material);
+    let m = store.material(&id).unwrap().unwrap();
+    assert_eq!(m.texto.as_deref(), Some("1. Abra o portal."));
+    assert_eq!(m.arquivos.len(), 2);
+    let a = &m.arquivos[0];
+    assert_eq!(
+        (a.nome.as_str(), a.tipo, a.paginas, a.falha.as_deref()),
+        ("Manual NFS-e.pdf", TipoMaterial::Pdf, Some(1), None)
+    );
+    assert_eq!(a.prints, ["crops/m001.png"]);
+    assert!(a.partes.is_empty());
+    assert!(dir.join("crops/m001.png").is_file());
+    assert!(dir.join("material/enviado/Manual NFS-e.pdf").is_file());
+    let b = &m.arquivos[1];
+    assert_eq!(
+        (
+            b.nome.as_str(),
+            b.tipo,
+            b.bytes,
+            b.paginas,
+            b.falha.as_deref()
+        ),
+        ("notas.txt", TipoMaterial::Texto, 9, None, None)
+    );
+    assert!(b.prints.is_empty());
+    assert_eq!(
+        std::fs::read_to_string(dir.join("material/enviado/notas.txt")).unwrap(),
+        "anotacoes"
+    );
+    assert_eq!(
+        std::fs::read_to_string(dir.join("material/enviado/texto.md")).unwrap(),
+        "1. Abra o portal."
+    );
+    assert_eq!(envios_restantes(&app), 0);
+    let d = app.detalhe(&id).unwrap();
+    assert_eq!(d.resumo.status, SessionStatus::Ready);
+    assert_eq!(d.resumo.origem, Origem::Material);
+    assert_eq!(d.material, Some(m));
+    let json = serde_json::to_value(&d).unwrap();
+    assert_eq!(json["origem"], "material", "uma chave só, vinda do resumo");
+    let na_lista = app.sessoes().unwrap();
+    assert_eq!(na_lista[0].origem, Origem::Material);
+    assert!(eventos(&rx).contains(&Evento::Sessao { id: id.clone() }));
+    assert!(!app.ocupado());
+    assert!(app.deps().acoes().is_empty(), "a IA só roda no gerar");
+}
+
+#[test]
+fn material_editar_sem_arquivos_guarda_o_que_mudou() {
+    let (app, _rx) = app("material-editar");
+    let nova = NovoMaterial {
+        tipo: PopTipo::Editar,
+        alvo: Some("FIS-33 · Emitir NFS-e".into()),
+        alvo_id: Some("doc-FIS-33".into()),
+        texto: Some("o prazo passou para 10 dias".into()),
+        ..criar_material(None)
+    };
+    let id = app.material_criar(&nova, QUANDO, &[]).unwrap();
+    let dir = app.deps().store.dir(&id);
+    let meta: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(dir.join("session.json")).unwrap()).unwrap();
+    assert_eq!(meta["o_que_mudou"], "o prazo passou para 10 dias");
+    assert_eq!(meta["escopo"], serde_json::Value::Null);
+    assert_eq!(meta["tipo"], "editar");
+    assert!(!dir.join("material/enviado/texto.md").exists());
+    let m = app.deps().store.material(&id).unwrap().unwrap();
+    assert!(m.arquivos.is_empty());
+    assert_eq!(m.texto, None);
+    assert_eq!(status(&app, &id), SessionStatus::Ready);
+}
+
+#[test]
+fn material_nome_repetido_ganha_numero() {
+    let (app, _rx) = app("material-repetido");
+    let a = app.material_enviar("a.pdf", &pdf_de_teste(1)).unwrap();
+    let b = app.material_enviar("A.pdf", &pdf_de_teste(1)).unwrap();
+    let t = app
+        .material_enviar("texto.md", b"arquivo da pessoa")
+        .unwrap();
+    let id = app
+        .material_criar(&criar_material(Some("digitado")), QUANDO, &[a, b, t])
+        .unwrap();
+    let dir = app.deps().store.dir(&id).join("material/enviado");
+    let m = app.deps().store.material(&id).unwrap().unwrap();
+    let nomes: Vec<&str> = m.arquivos.iter().map(|a| a.nome.as_str()).collect();
+    assert_eq!(nomes, ["a.pdf", "A (2).pdf", "texto (2).md"]);
+    for n in nomes {
+        assert!(dir.join(n).is_file(), "{n}");
+    }
+    assert_eq!(
+        std::fs::read_to_string(dir.join("texto.md")).unwrap(),
+        "digitado"
+    );
+    // a mesma imagem em dois arquivos vira dois prints
+    assert_eq!(m.arquivos[0].prints, ["crops/m001.png"]);
+    assert_eq!(m.arquivos[1].prints, ["crops/m002.png"]);
+}
+
+#[test]
+fn material_word_vira_texto_e_prints() {
+    let (app, _rx) = app("material-word");
+    let t = app.material_enviar("notas.txt", b"x").unwrap();
+    let e = app.material_enviar("Passo a passo.docx", DOCX).unwrap();
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[t, e])
+        .unwrap();
+    let dir = app.deps().store.dir(&id);
+    let a = &app.deps().store.material(&id).unwrap().unwrap().arquivos[1];
+    assert_eq!(a.tipo, TipoMaterial::Docx);
+    assert_eq!(a.falha, None);
+    // a pasta leva a posição do arquivo no material (o Word é o segundo)
+    assert_eq!(a.texto.as_deref(), Some("material/docx-2/texto.txt"));
+    assert_eq!(
+        std::fs::read_to_string(dir.join("material/docx-2/texto.txt")).unwrap(),
+        TEXTO_DOCX
+    );
+    assert_eq!(a.prints, ["crops/m001.png"]);
+    assert!(dir.join("crops/m001.png").is_file());
+}
+
+#[test]
+fn material_word_que_falha_nao_impede_a_sessao() {
+    for plano in [Docx::Falha, Docx::Panico] {
+        let (app, _rx) = app("material-word-falha");
+        *app.deps().docx.lock().unwrap() = plano;
+        let w = app.material_enviar("Passo a passo.docx", DOCX).unwrap();
+        let t = app.material_enviar("notas.txt", b"x").unwrap();
+        let id = app
+            .material_criar(&criar_material(None), QUANDO, &[w, t])
+            .unwrap();
+        let m = app.deps().store.material(&id).unwrap().unwrap();
+        let a = &m.arquivos[0];
+        assert_eq!(
+            a.falha.as_deref(),
+            Some("Não deu para ler o texto e os prints deste Word."),
+            "{plano:?}"
+        );
+        assert_eq!(a.texto, None);
+        assert!(a.prints.is_empty());
+        assert_eq!(m.arquivos[1].falha, None, "o outro arquivo segue");
+        assert_eq!(status(&app, &id), SessionStatus::Ready);
+        assert!(!app.ocupado());
+        // o app segue usável depois do pânico
+        assert!(app.sessoes().unwrap().iter().any(|s| s.id == id));
+    }
+}
+
+#[test]
+fn material_word_so_com_emf_fica_com_o_texto_e_avisa_dos_prints() {
+    let (app, _rx) = app("material-word-emf");
+    *app.deps().docx.lock().unwrap() = Docx::SoEmf;
+    let w = app.material_enviar("Passo a passo.docx", DOCX).unwrap();
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[w])
+        .unwrap();
+    let a = &app.deps().store.material(&id).unwrap().unwrap().arquivos[0];
+    assert_eq!(a.texto.as_deref(), Some("material/docx-1/texto.txt"));
+    assert!(a.prints.is_empty());
+    assert_eq!(a.falha.as_deref(), Some(SEM_PRINTS));
+}
+
+#[test]
+fn material_word_para_em_60_prints() {
+    let (app, _rx) = app("material-word-60");
+    *app.deps().docx.lock().unwrap() = Docx::Muitas;
+    let w = app.material_enviar("Passo a passo.docx", DOCX).unwrap();
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[w])
+        .unwrap();
+    let a = &app.deps().store.material(&id).unwrap().unwrap().arquivos[0];
+    assert_eq!(a.prints.len(), 60);
+    assert_eq!(a.falha, None, "o limite não é falha");
+    let crops = app.deps().store.dir(&id).join("crops");
+    assert_eq!(std::fs::read_dir(crops).unwrap().count(), 60);
+}
+
+#[test]
+fn material_nome_longo_repetido_continua_abrindo() {
+    let (app, _rx) = app("material-nome-longo");
+    let nome = format!("{}.txt", "a".repeat(130));
+    let a = app.material_enviar(&nome, b"1").unwrap();
+    let b = app.material_enviar(&nome, b"2").unwrap();
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[a, b])
+        .unwrap();
+    let m = app.deps().store.material(&id).unwrap().unwrap();
+    let nomes: Vec<&str> = m.arquivos.iter().map(|a| a.nome.as_str()).collect();
+    assert_eq!(
+        nomes,
+        [
+            format!("{}.txt", "a".repeat(100)),
+            format!("{} (2).txt", "a".repeat(96))
+        ]
+    );
+    for (n, conteudo) in nomes.iter().zip(["1", "2"]) {
+        let caminho = app.arquivo_material(&id, n).unwrap();
+        assert_eq!(std::fs::read_to_string(caminho).unwrap(), conteudo);
+    }
+}
+
+/// PDF de 2 páginas com `bytes` de dados soltos (sem compressão) para pesar.
+fn pdf_pesado(bytes: usize) -> Vec<u8> {
+    let mut doc = lopdf::Document::load_mem(&pdf_de_teste(2)).unwrap();
+    let mut x: u32 = 1;
+    let ruido: Vec<u8> = (0..bytes)
+        .map(|_| {
+            x = x.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (x >> 24) as u8
+        })
+        .collect();
+    doc.add_object(lopdf::Stream::new(lopdf::dictionary! {}, ruido));
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn material_pdf_acima_de_12_mb_sai_em_partes() {
+    let (app, _rx) = app("material-12mb");
+    let leve = app
+        .material_enviar("leve.pdf", &pdf_pesado(11 * 1024 * 1024))
+        .unwrap();
+    let pesado = app
+        .material_enviar("pesado.pdf", &pdf_pesado(13 * 1024 * 1024))
+        .unwrap();
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[leve, pesado])
+        .unwrap();
+    let m = app.deps().store.material(&id).unwrap().unwrap();
+    assert!(m.arquivos[0].partes.is_empty());
+    assert_eq!(m.arquivos[1].partes.len(), 2, "uma página por parte");
+}
+
+fn paginas_do_pdf(caminho: &std::path::Path) -> usize {
+    lopdf::Document::load(caminho).unwrap().get_pages().len()
+}
+
+#[test]
+fn material_pdf_grande_sai_em_partes() {
+    let (app, _rx) = app("material-partes");
+    let t = app.material_enviar("notas.txt", b"x").unwrap();
+    let e = app
+        .material_enviar("grande.pdf", &pdf_de_teste(91))
+        .unwrap();
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[t, e])
+        .unwrap();
+    let a = &app.deps().store.material(&id).unwrap().unwrap().arquivos[1];
+    assert_eq!(a.paginas, Some(91));
+    // a pasta leva a posição do arquivo no material (o PDF é o segundo)
+    assert_eq!(
+        a.partes,
+        [
+            "material/partes-2/grande-parte-1.pdf",
+            "material/partes-2/grande-parte-2.pdf"
+        ]
+    );
+    let dir = app.deps().store.dir(&id);
+    let parte = dir
+        .join("material")
+        .join("partes-2")
+        .join("grande-parte-2.pdf");
+    assert_eq!(paginas_do_pdf(&parte), 1);
+    // a UI só abre o que a pessoa enviou; as partes são da IA
+    for nome in [
+        "material/partes-2/grande-parte-2.pdf",
+        "grande-parte-2.pdf",
+        "partes-2/grande-parte-2.pdf",
+        "material/partes-2/../session.json",
+        "material/partes-2/grande-parte-3.pdf",
+        "material/enviado/grande.pdf",
+    ] {
+        assert_eq!(
+            app.arquivo_material(&id, nome).unwrap_err().kind,
+            "estado_invalido",
+            "{nome}"
+        );
+    }
+}
+
+#[test]
+fn material_partes_nao_sobrescrevem_arquivo_enviado() {
+    let (app, _rx) = app("material-partes-colisao");
+    let grande = app.material_enviar("a.pdf", &pdf_de_teste(91)).unwrap();
+    let bytes_soltos = pdf_de_teste(1);
+    let solto = app.material_enviar("a-parte-1.pdf", &bytes_soltos).unwrap();
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[grande, solto])
+        .unwrap();
+    let dir = app.deps().store.dir(&id);
+    let m = app.deps().store.material(&id).unwrap().unwrap();
+    assert_eq!(
+        m.arquivos[0].partes,
+        [
+            "material/partes-1/a-parte-1.pdf",
+            "material/partes-1/a-parte-2.pdf"
+        ]
+    );
+    assert_eq!(m.arquivos[1].nome, "a-parte-1.pdf");
+    assert!(m.arquivos[1].partes.is_empty());
+    let enviado = app.arquivo_material(&id, "a-parte-1.pdf").unwrap();
+    assert_eq!(
+        enviado,
+        dir.join("material").join("enviado").join("a-parte-1.pdf")
+    );
+    assert_eq!(std::fs::read(&enviado).unwrap(), bytes_soltos);
+    let parte = dir.join("material").join("partes-1").join("a-parte-1.pdf");
+    assert_eq!(paginas_do_pdf(&parte), 90);
+    assert_eq!(
+        app.arquivo_material(&id, "material/partes-1/a-parte-1.pdf")
+            .unwrap_err()
+            .kind,
+        "estado_invalido"
+    );
+}
+
+#[test]
+fn material_criar_confere_os_envios_antes_de_criar() {
+    let (app, _rx) = app("material-envios-ruins");
+    let ok = app.material_enviar("a.txt", b"x").unwrap();
+    let recusa = |envios: &[String]| {
+        app.material_criar(&criar_material(None), QUANDO, envios)
+            .unwrap_err()
+            .kind
+    };
+    assert_eq!(recusa(&["../x".into()]), "estado_invalido");
+    assert_eq!(recusa(&["A1".into()]), "estado_invalido");
+    assert_eq!(recusa(&["a".repeat(33)]), "estado_invalido");
+    assert_eq!(recusa(&["naoexiste".into()]), "estado_invalido");
+    assert_eq!(recusa(&[ok.clone(), ok.clone()]), "estado_invalido");
+    // uma pasta de envio com mais de um arquivo não veio do material_enviar
+    let outro = app.material_enviar("b.txt", b"y").unwrap();
+    std::fs::write(pasta_envios(&app).join(&outro).join("extra.txt"), "z").unwrap();
+    assert_eq!(recusa(&[ok.clone(), outro]), "estado_invalido");
+    let mut sem_titulo = criar_material(None);
+    sem_titulo.titulo = " ".into();
+    let e = app
+        .material_criar(&sem_titulo, QUANDO, std::slice::from_ref(&ok))
+        .unwrap_err();
+    assert_eq!(e.mensagem, "Escreva o que você vai documentar.");
+    assert!(app.sessoes().unwrap().is_empty(), "nenhuma sessão criada");
+    assert!(pasta_envios(&app).join(&ok).join("a.txt").is_file());
+}
+
+#[test]
+fn material_descartar_valida_e_apaga() {
+    let (app, _rx) = app("material-descartar");
+    let vizinha = pasta_envios(&app).parent().unwrap().join("x");
+    std::fs::create_dir_all(&vizinha).unwrap();
+    assert_eq!(
+        app.material_descartar(&["../x".into()]).unwrap_err().kind,
+        "estado_invalido"
+    );
+    assert!(vizinha.is_dir(), "nada fora de envios/ é apagado");
+    let e = app.material_enviar("a.txt", b"x").unwrap();
+    let f = app.material_enviar("b.txt", b"y").unwrap();
+    app.material_descartar(&[e.clone(), "naoexiste".into()])
+        .unwrap();
+    assert!(!pasta_envios(&app).join(&e).exists());
+    assert!(pasta_envios(&app).join(&f).is_dir());
+}
+
+#[test]
+fn material_arquivo_so_abre_o_que_esta_no_material() {
+    let (app, _rx) = app("material-arquivo");
+    let e = app.material_enviar("a.pdf", &pdf_de_teste(1)).unwrap();
+    let id = app
+        .material_criar(&criar_material(Some("texto")), QUANDO, &[e])
+        .unwrap();
+    let enviado = app.deps().store.dir(&id).join("material").join("enviado");
+    let p = app.arquivo_material(&id, "a.pdf").unwrap();
+    assert_eq!(p, enviado.join("a.pdf"));
+    assert!(p.is_file());
+    for nome in ["../session.json", "texto.md", "..", "", "material.json"] {
+        assert_eq!(
+            app.arquivo_material(&id, nome).unwrap_err().kind,
+            "estado_invalido",
+            "{nome}"
+        );
+    }
+    assert!(app.arquivo_material("../x", "a.pdf").is_err());
+    let gravada = rascunho(&app, "Gravada");
+    assert_eq!(
+        app.arquivo_material(&gravada, "a.pdf").unwrap_err().kind,
+        "estado_invalido"
+    );
+}
+
+#[test]
+fn material_app_new_apaga_envios_antigos() {
+    let root = temp("material-envios-antigos");
+    std::fs::create_dir_all(root.join("envios/antigo")).unwrap();
+    std::fs::write(root.join("envios/antigo/a.txt"), "x").unwrap();
+    let (_app, _rx) = app_em(&root);
+    assert!(!root.join("envios/antigo").exists());
+}
+
+#[test]
+fn material_refazer_mantem_material_e_prints() {
+    let (app, _rx) = app("material-refazer");
+    let e = app.material_enviar("a.pdf", &pdf_de_teste(1)).unwrap();
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[e])
+        .unwrap();
+    app.gerar(&id).unwrap();
+    assert_eq!(status(&app, &id), SessionStatus::Draft);
+    app.refazer(&id).unwrap();
+    let dir = app.deps().store.dir(&id);
+    assert!(dir.join("material.json").is_file());
+    assert!(dir.join("crops/m001.png").is_file());
+    assert!(dir.join("material/enviado/a.pdf").is_file());
+    assert_eq!(status(&app, &id), SessionStatus::Draft);
+}
+
+/// O id que a próxima sessão de `criar_material` recebe: cria uma e exclui (a pasta sai).
+fn proximo_id_de_material(app: &App<FakeDeps>) -> String {
+    let id = app
+        .material_criar(&criar_material(Some("x")), QUANDO, &[])
+        .unwrap();
+    app.excluir(&id).unwrap();
+    id
+}
+
+#[test]
+fn material_criar_que_falha_devolve_os_envios() {
+    let (app, _rx) = app("material-falha-devolve");
+    let pdf = app.material_enviar("Manual.pdf", &pdf_de_teste(1)).unwrap();
+    let txt = app.material_enviar("notas.txt", b"anotacoes").unwrap();
+    // uma pasta no lugar do material.json: a gravação dele falha depois dos dois arquivos movidos
+    let id = proximo_id_de_material(&app);
+    let sessao = app.deps().store.dir(&id);
+    std::fs::create_dir_all(sessao.join("material.json")).unwrap();
+    let envios = [pdf.clone(), txt.clone()];
+    let e = app
+        .material_criar(&criar_material(None), QUANDO, &envios)
+        .unwrap_err();
+    assert_eq!(
+        e.mensagem,
+        "Não consegui preparar o material. Tente de novo."
+    );
+    assert!(!sessao.exists(), "a sessão incompleta sai");
+    assert!(app.sessoes().unwrap().is_empty());
+    assert!(!app.ocupado());
+    let envios_dir = pasta_envios(&app);
+    assert!(envios_dir.join(&pdf).join("Manual.pdf").is_file());
+    assert_eq!(
+        std::fs::read(envios_dir.join(&txt).join("notas.txt")).unwrap(),
+        b"anotacoes"
+    );
+    // o "Tente de novo" da UI manda os mesmos envios
+    assert_eq!(
+        app.material_criar(&criar_material(None), QUANDO, &envios)
+            .unwrap(),
+        id
+    );
+    let m = app.deps().store.material(&id).unwrap().unwrap();
+    let nomes: Vec<&str> = m.arquivos.iter().map(|a| a.nome.as_str()).collect();
+    assert_eq!(nomes, ["Manual.pdf", "notas.txt"]);
+    assert_eq!(m.arquivos[0].prints, ["crops/m001.png"]);
+    assert_eq!(envios_restantes(&app), 0);
+}
+
+/// `pdf_de_teste(1)` cifrado só com senha de dono (abre sem pedir senha).
+fn pdf_so_com_senha_de_dono() -> Vec<u8> {
+    use lopdf::{EncryptionState, EncryptionVersion, Object, Permissions};
+    let mut doc = lopdf::Document::load_mem(&pdf_de_teste(1)).unwrap();
+    let id = Object::string_literal(vec![7u8; 16]);
+    doc.trailer.set("ID", vec![id.clone(), id]);
+    let estado = EncryptionState::try_from(EncryptionVersion::V2 {
+        document: &doc,
+        owner_password: "dono",
+        user_password: "",
+        key_length: 128,
+        permissions: Permissions::PRINTABLE,
+    })
+    .unwrap();
+    doc.encrypt(&estado).unwrap();
+    let mut out = Vec::new();
+    doc.save_to(&mut out).unwrap();
+    out
+}
+
+#[test]
+fn material_pdf_que_nao_regrava_segue_com_prints() {
+    let (app, _rx) = app("material-regravar-falha");
+    let e = app
+        .material_enviar("banco.pdf", &pdf_so_com_senha_de_dono())
+        .unwrap();
+    // uma pasta no lugar do .tmp da regravação: regravar o PDF falha
+    let id = proximo_id_de_material(&app);
+    let enviado = app.deps().store.dir(&id).join("material/enviado");
+    std::fs::create_dir_all(enviado.join("banco.tmp")).unwrap();
+    assert_eq!(
+        app.material_criar(&criar_material(None), QUANDO, &[e])
+            .unwrap(),
+        id
+    );
+    let a = &app.deps().store.material(&id).unwrap().unwrap().arquivos[0];
+    assert_eq!(
+        a.falha.as_deref(),
+        Some("Não deu para preparar este PDF para a IA.")
+    );
+    assert_eq!(a.paginas, Some(1));
+    assert_eq!(a.prints, ["crops/m001.png"], "os prints saem mesmo assim");
+    assert_eq!(status(&app, &id), SessionStatus::Ready);
+}
+
+#[test]
+fn material_pdf_com_senha_de_dono_e_regravado_sem_protecao() {
+    let (app, _rx) = app("material-regravar");
+    let e = app
+        .material_enviar("banco.pdf", &pdf_so_com_senha_de_dono())
+        .unwrap();
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[e])
+        .unwrap();
+    let a = &app.deps().store.material(&id).unwrap().unwrap().arquivos[0];
+    assert_eq!((a.paginas, a.falha.as_deref()), (Some(1), None));
+    let banco = app.deps().store.dir(&id).join("material/enviado/banco.pdf");
+    assert!(!std::fs::read(banco)
+        .unwrap()
+        .windows(8)
+        .any(|w| w == b"/Encrypt"));
+}
+
+#[cfg(windows)]
+#[test]
+fn material_enviado_leva_a_marca_da_internet() {
+    const MARCA: &str = "[ZoneTransfer]\r\nZoneId=3\r\n";
+    let zona = |p: &std::path::Path| {
+        std::fs::read_to_string(format!("{}:Zone.Identifier", p.display())).ok()
+    };
+    let (app, _rx) = app("material-marca");
+    let t = app.material_enviar("notas.txt", b"x").unwrap();
+    let b = app
+        .material_enviar("banco.pdf", &pdf_so_com_senha_de_dono())
+        .unwrap();
+    let envio = pasta_envios(&app).join(&t).join("notas.txt");
+    assert_eq!(zona(&envio).as_deref(), Some(MARCA));
+    let id = app
+        .material_criar(&criar_material(None), QUANDO, &[t, b])
+        .unwrap();
+    let enviado = app.deps().store.dir(&id).join("material/enviado");
+    assert_eq!(
+        zona(&enviado.join("notas.txt")).as_deref(),
+        Some(MARCA),
+        "mover para a sessão mantém a marca"
+    );
+    let banco = enviado.join("banco.pdf");
+    assert!(!std::fs::read(&banco)
+        .unwrap()
+        .windows(8)
+        .any(|w| w == b"/Encrypt"));
+    assert_eq!(
+        zona(&banco).as_deref(),
+        Some(MARCA),
+        "o PDF regravado ganha a marca de novo"
+    );
+}
+
+#[test]
+fn material_criar_antes_da_configuracao_e_recusado() {
+    let (app, _rx) = app("material-sem-config");
+    let e = app.material_enviar("notas.txt", b"x").unwrap();
+    app.deps().passos.lock().unwrap().insert(
+        PassoId::Wiki,
+        EstadoPasso::Falta {
+            detalhe: "x".into(),
+            acao: AcaoPasso::Conectar,
+        },
+    );
+    let err = app
+        .material_criar(&criar_material(None), QUANDO, std::slice::from_ref(&e))
+        .unwrap_err();
+    assert_eq!(err.kind, "configuracao");
+    assert_eq!(
+        err.mensagem,
+        "Termine a configuração inicial antes de gravar."
+    );
+    assert!(app.sessoes().unwrap().is_empty());
+    assert!(pasta_envios(&app).join(&e).join("notas.txt").is_file());
+}
+
+#[test]
+fn precisa_processar_so_a_gravacao_sem_passos() {
+    let (app, _rx) = app("precisa-processar");
+    let id = app.gravar(&nova("Manual"), QUANDO).unwrap();
+    app.encerrar().unwrap();
+    assert!(app.detalhe(&id).unwrap().precisa_processar);
+    app.processar(&id).unwrap();
+    assert!(!app.detalhe(&id).unwrap().precisa_processar);
+    let m = app
+        .material_criar(&criar_material(Some("passos")), QUANDO, &[])
+        .unwrap();
+    let d = app.detalhe(&m).unwrap();
+    assert_eq!(d.candidatos, None);
+    assert!(
+        !d.precisa_processar,
+        "material não tem gravação para processar"
+    );
+    assert_eq!(
+        serde_json::to_value(&d).unwrap()["precisa_processar"],
+        false
+    );
+}
+
+#[test]
+fn processar_sessao_de_material_e_recusado() {
+    let (app, rx) = app("processar-material");
+    let id = app
+        .material_criar(&criar_material(Some("passos")), QUANDO, &[])
+        .unwrap();
+    let _ = eventos(&rx);
+    let e = app.processar(&id).unwrap_err();
+    assert_eq!(
+        (e.kind, e.mensagem.as_str()),
+        (
+            "estado_invalido",
+            "Esta sessão não tem gravação para processar."
+        )
+    );
+    assert!(eventos(&rx).is_empty(), "a sessão nem chega a ser ocupada");
+    assert!(!app.deps().store.dir(&id).join("candidates.json").exists());
+    assert_eq!(status(&app, &id), SessionStatus::Ready);
 }

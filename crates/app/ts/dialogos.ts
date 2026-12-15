@@ -1,5 +1,5 @@
-// Diálogos do POP: nova gravação, perguntas da IA, pedir ajuste e as confirmações.
-import type { Escopo, NovaGravacao, Pergunta, Perguntas, PopTipo } from "./tipos.js";
+// Diálogos do POP: novo POP (gravação ou material), perguntas da IA, pedir ajuste e as confirmações.
+import type { ApiError, Escopo, NovaGravacao, NovoMaterial, Pergunta, Perguntas, PopTipo } from "./tipos.js";
 import { esc } from "./texto.js";
 import type { RespostaSaida } from "./configuracao.js";
 import { abrirImagem, urlDoPrint } from "./registro.js";
@@ -9,6 +9,9 @@ import { ligarCampoPop, listaExigida, prepararCampoPop } from "./lista-pops.js";
 export interface EscolhaPrint { n: number; imagem: string | null; }
 export interface Resposta { id: string; escolhas: string[]; outro: string | null; prints?: EscolhaPrint[]; }
 export type CampoNova = "titulo" | "alvo" | "o_que_mudou";
+/** Arquivo escolhido no diálogo: sem `envio` nem `erro`, ainda está subindo. */
+export interface Envio { chave: string; nome: string; envio?: string; erro?: string; }
+export type CampoMaterial = "titulo" | "alvo" | "texto" | "material";
 
 const $ = <T extends HTMLElement = HTMLElement>(sel: string) => document.querySelector(sel) as T;
 
@@ -61,14 +64,34 @@ function limparFaltas(f: HTMLFormElement): void {
   marcarFaltando(f, []);
 }
 
-function mostrarEscopo(dlg: HTMLElement): void {
-  const parte = dlg.querySelector<HTMLInputElement>('input[name="escopo"][value="parte"]')!.checked;
-  dlg.querySelector<HTMLElement>('[data-so="parte"]')!.hidden = !parte;
+/** O switch "Gravar a tela" está ligado: o diálogo grava; desligado, o POP sai do material. */
+export const gravarATela = (f: HTMLFormElement) => (f.elements.namedItem("gravar") as HTMLInputElement).checked;
+
+/**
+ * Mostra o que vale para o tipo do diálogo e para o switch, e troca o texto do botão.
+ * Na edição o "O que muda?" vem antes do arquivo; na criação o texto é a alternativa ao arquivo.
+ */
+function mostrarModo(dlg: HTMLElement): void {
+  const editar = dlg.dataset.tipo === "editar";
+  const gravar = gravarATela(dlg.querySelector("form")!);
+  const so = (nome: string, ver: boolean) => { dlg.querySelector<HTMLElement>(`[data-so="${nome}"]`)!.hidden = !ver; };
+  so("editar", editar);
+  so("gravar-editar", editar && gravar);
+  so("parte", dlg.querySelector<HTMLInputElement>('input[name="escopo"][value="parte"]')!.checked);
+  so("material", !gravar);
+  $("#nova-gravar-dica").textContent = gravar ? "O Pops grava seus cliques e prints até você parar." : "O POP sai do arquivo ou do texto.";
+  $("#nova-material-rot").textContent = editar ? "Arquivo de referência (opcional)" : "Material que você já tem";
+  $("#nova-material-dica").textContent = editar ? "PDF, Word ou texto." : "PDF, Word ou texto. Precisa de pelo menos um arquivo ou um texto.";
+  $("#nova-texto-rot").textContent = editar ? "O que muda?" : "Ou escreva o procedimento aqui";
+  const arquivos = $("#nova-bloco-arquivos");
+  if (editar) arquivos.before($("#nova-bloco-texto"));
+  else arquivos.after($("#nova-bloco-texto"));
+  if (!preparando) $("#nova-enviar").textContent = gravar ? "Começar a gravar" : editar ? "Gerar atualização" : "Gerar POP";
 }
 
 /**
  * `alvo`/`alvoId`: o POP já escolhido (atualizar a partir do publicado); o escopo começa em
- * "O processo inteiro".
+ * "O processo inteiro". O switch começa ligado (gravar), como pela bandeja.
  */
 export function abrirNova(tipo: PopTipo, alvo?: string, alvoId?: string | null): void {
   const dlg = $<HTMLDialogElement>("#nova");
@@ -76,9 +99,10 @@ export function abrirNova(tipo: PopTipo, alvo?: string, alvoId?: string | null):
   dlg.dataset.tipo = tipo;
   limparFaltas(dlg.querySelector("form")!);
   if (tipo === "editar") prepararCampoPop(alvo, alvoId);
-  $("#nova-cab").textContent = tipo === "editar" ? "Atualizar um POP publicado" : "Gravar novo POP";
-  dlg.querySelector<HTMLElement>('[data-so="editar"]')!.hidden = tipo !== "editar";
-  mostrarEscopo(dlg);
+  $("#nova-cab").textContent = tipo === "editar" ? "Atualizar um POP publicado" : "Novo POP";
+  $("#nova-aviso").textContent = "";
+  $("#nova-material-aviso").textContent = "";
+  mostrarModo(dlg);
   dlg.showModal();
   $("#nova-titulo").focus();
 }
@@ -90,6 +114,256 @@ export function lerNova(f: HTMLFormElement): NovaGravacao | null {
   const tipo = ($("#nova").dataset.tipo ?? "criar") as PopTipo;
   const nova = novaGravacao(tipo, { titulo: s("titulo"), alvo: s("alvo"), alvo_id: s("alvo_id"), escopo: s("escopo"), o_que_mudou: s("o_que_mudou") });
   return marcarFaltando(f, faltandoNaNova(nova, listaExigida())) ? nova : null;
+}
+
+// ---------- novo POP a partir de material ----------
+
+/** Monta o pedido do material; texto em branco vai como null e criar não leva alvo. */
+export function novoMaterial(tipo: PopTipo, campos: { titulo: string; alvo?: string; alvo_id?: string; texto?: string }): NovoMaterial {
+  const editar = tipo === "editar";
+  return {
+    titulo: campos.titulo.trim(),
+    tipo,
+    alvo: editar ? (campos.alvo ?? "").trim() : null,
+    alvo_id: editar ? campos.alvo_id || null : null,
+    texto: (campos.texto ?? "").trim() || null,
+  };
+}
+
+/**
+ * Campos em branco, na ordem do diálogo (o serviço recusa os mesmos casos). Criar precisa de um
+ * arquivo ou de um texto: envio com erro não conta, o que ainda está subindo conta.
+ */
+export function faltandoNoMaterial(n: NovoMaterial, envios: Envio[], escolherNaLista = false): CampoMaterial[] {
+  const falta: CampoMaterial[] = [];
+  if (!n.titulo) falta.push("titulo");
+  if (n.tipo === "editar") {
+    if (!n.alvo || (escolherNaLista && !n.alvo_id)) falta.push("alvo");
+    if (!n.texto) falta.push("texto");
+  } else if (!n.texto && !envios.some((e) => !e.erro)) {
+    falta.push("material");
+  }
+  return falta;
+}
+
+const MAX_ARQUIVOS = 10;
+const MAX_BYTES = 50 * 1024 * 1024;
+
+/** Recusa antes de subir, com as frases do serviço (que continua decidindo): a pessoa ouve uma voz só. */
+export function recusaDoArquivo(nome: string, bytes: number): string | null {
+  const ponto = nome.lastIndexOf(".");
+  const ext = ponto < 0 ? "" : nome.slice(ponto + 1).toLowerCase();
+  if (ext === "doc") return "Este Word é do formato antigo. Salve como .docx ou PDF e envie de novo.";
+  if (!["pdf", "docx", "txt", "md"].includes(ext)) return "Envie PDF, Word (.docx) ou texto (.txt, .md).";
+  if (bytes > MAX_BYTES) return "Este arquivo passa de 50 MB.";
+  return null;
+}
+
+/** Um item por envio, sem espaço entre eles: a lista vazia some pelo CSS. */
+export function htmlEnvios(envios: Envio[]): string {
+  return envios.map((e) => {
+    const estado = e.erro
+      ? `<span class="envio-erro" role="alert">${esc(e.erro)}</span>`
+      : e.envio ? "" : `<span class="envio-estado">Enviando…</span>`;
+    return `<li data-chave="${esc(e.chave)}"><span class="envio-nome">${esc(e.nome)}</span>${estado}` +
+      `<button type="button" class="btn sec mini" data-remover="${esc(e.chave)}" aria-label="Remover ${esc(e.nome)}">Remover</button></li>`;
+  }).join("");
+}
+
+const mat = {
+  envios: [] as Envio[],
+  /** Muda quando o diálogo fecha: o envio que voltar depois disso é descartado. */
+  rodada: 0,
+  /** Um arquivo sobe por vez (até 10 de 50 MB). Nunca rejeita: `subir` trata os erros. */
+  fila: Promise.resolve(),
+  chave: 0,
+};
+/** "Preparando…": esperando os envios ou o `material_criar`. */
+let preparando = false;
+export const preparandoMaterial = () => preparando;
+
+/** O que sobrar no disco o próximo início do app apaga: a falha aqui não interessa à pessoa. */
+function descartar(envios: string[]): void {
+  if (envios.length) __TAURI__.core.invoke("material_descartar", { envios }).catch(() => {});
+}
+
+const idsDosEnvios = (envios: Envio[]) => envios.flatMap((e) => e.envio ? [e.envio] : []);
+
+/** A frase "Envie um arquivo ou escreva o procedimento." sai quando a pessoa resolve. */
+function limparFaltaDoMaterial(): void {
+  $("#nova-material").setAttribute("aria-invalid", "false");
+  $("#nova-material-erro").textContent = "";
+}
+
+function redesenharEnvio(e: Envio): void {
+  const lista = $("#nova-envios");
+  const li = lista.querySelector(`li[data-chave="${e.chave}"]`);
+  if (!li) return;
+  const tinhaFoco = li.contains(document.activeElement);
+  li.outerHTML = htmlEnvios([e]);
+  if (tinhaFoco) lista.querySelector<HTMLElement>(`[data-remover="${e.chave}"]`)?.focus();
+}
+
+async function subir(arquivo: File, e: Envio, rodada: number): Promise<void> {
+  const valendo = () => rodada === mat.rodada && mat.envios.includes(e);
+  if (!valendo()) return; // removido, ou o diálogo fechou, antes da vez dele
+  try {
+    const bytes = new Uint8Array(await arquivo.arrayBuffer());
+    const envio = await __TAURI__.core.invoke<string>("material_enviar", bytes, { headers: { "x-nome": encodeURIComponent(arquivo.name) } });
+    if (!valendo()) return descartar([envio]);
+    e.envio = envio;
+  } catch (err) {
+    if (!valendo()) return;
+    e.erro = (err as ApiError)?.mensagem ?? "Não consegui ler este arquivo. Tente de novo.";
+  }
+  redesenharEnvio(e);
+}
+
+/** Arquivos escolhidos ou soltos: o que o serviço recusaria aparece já com o erro, o resto sobe. */
+function enviarArquivos(arquivos: File[]): void {
+  // "Preparando…": a lista já foi entregue à criação (o bloco também fica `inert`)
+  if (preparando) return;
+  const aviso = $("#nova-material-aviso");
+  aviso.textContent = "";
+  if (!arquivos.length) return;
+  const novos = arquivos.map((arquivo) => ({
+    arquivo,
+    envio: { chave: String(++mat.chave), nome: arquivo.name, erro: recusaDoArquivo(arquivo.name, arquivo.size) ?? undefined } as Envio,
+  }));
+  const contam = [...mat.envios, ...novos.map((n) => n.envio)].filter((e) => !e.erro).length;
+  if (contam > MAX_ARQUIVOS) {
+    aviso.textContent = "Envie no máximo 10 arquivos.";
+    return;
+  }
+  mat.envios.push(...novos.map((n) => n.envio));
+  $("#nova-envios").insertAdjacentHTML("beforeend", htmlEnvios(novos.map((n) => n.envio)));
+  if (novos.some((n) => !n.envio.erro)) limparFaltaDoMaterial();
+  const rodada = mat.rodada;
+  for (const n of novos) {
+    if (!n.envio.erro) mat.fila = mat.fila.then(() => subir(n.arquivo, n.envio, rodada));
+  }
+}
+
+/** "Remover": o arquivo sai da lista e do disco; o foco vai para o vizinho, ou para a área. */
+function removerEnvio(chave: string): void {
+  if (preparando) return;
+  const i = mat.envios.findIndex((e) => e.chave === chave);
+  if (i < 0) return;
+  const [e] = mat.envios.splice(i, 1);
+  if (e.envio) descartar([e.envio]);
+  const li = $("#nova-envios").querySelector(`li[data-chave="${chave}"]`);
+  const vizinho = (li?.nextElementSibling ?? li?.previousElementSibling)?.querySelector<HTMLElement>("[data-remover]");
+  li?.remove();
+  $("#nova-material-aviso").textContent = "";
+  (vizinho ?? $("#nova-material")).focus();
+}
+
+/** Lê o diálogo no modo material; `null` se falta algo (os campos ficam marcados). */
+function lerMaterial(f: HTMLFormElement): NovoMaterial | null {
+  const v = new FormData(f);
+  const s = (k: string) => String(v.get(k) ?? "");
+  const tipo = ($("#nova").dataset.tipo ?? "criar") as PopTipo;
+  const nova = novoMaterial(tipo, { titulo: s("titulo"), alvo: s("alvo"), alvo_id: s("alvo_id"), texto: s("texto") });
+  return marcarFaltando(f, faltandoNoMaterial(nova, mat.envios, listaExigida())) ? nova : null;
+}
+
+function marcarPreparando(sim: boolean): void {
+  preparando = sim;
+  // arquivos, Remover e texto param enquanto prepara: o que mudasse aqui ficaria fora da sessão
+  $('#nova [data-so="material"]').inert = sim;
+  const b = $("#nova-enviar");
+  if (sim) {
+    b.setAttribute("aria-disabled", "true");
+    b.textContent = "Preparando…";
+  } else {
+    b.removeAttribute("aria-disabled");
+    mostrarModo($("#nova"));
+  }
+}
+
+/**
+ * "Gerar POP" / "Gerar atualização": espera os envios que ainda sobem, cria a sessão com eles e
+ * fecha o diálogo. Devolve o id da sessão; `null` se falta algo, se o diálogo fechou enquanto os
+ * envios subiam ou se o serviço recusou (a frase fica no diálogo). Fechado depois de pedir a
+ * criação, a sessão já existe: o id volta do mesmo jeito.
+ */
+export async function criarDoMaterial(f: HTMLFormElement, quando: string): Promise<string | null> {
+  if (preparando || !lerMaterial(f)) return null;
+  const dlg = $<HTMLDialogElement>("#nova");
+  const rodada = mat.rodada;
+  $("#nova-aviso").textContent = "";
+  marcarPreparando(true);
+  try {
+    await mat.fila;
+    if (rodada !== mat.rodada) return null;
+    // um envio pode ter falhado na espera e deixado a criação sem material
+    const nova = lerMaterial(f);
+    if (!nova) return null;
+    // daqui em diante os envios são da sessão: fechar o diálogo não os descarta
+    const enviados = mat.envios;
+    mat.envios = [];
+    try {
+      const id = await __TAURI__.core.invoke<string>("material_criar", { nova, quando, envios: idsDosEnvios(enviados) });
+      if (rodada === mat.rodada) dlg.close();
+      return id;
+    } catch (e) {
+      if (rodada !== mat.rodada) {
+        descartar(idsDosEnvios(enviados));
+        return null;
+      }
+      // junta, sem sobrescrever: nada que tenha entrado no meio se perde
+      mat.envios = [...enviados, ...mat.envios];
+      $("#nova-aviso").textContent = (e as ApiError)?.mensagem ?? String(e);
+      return null;
+    }
+  } finally {
+    marcarPreparando(false);
+  }
+}
+
+/** Área de soltar, lista dos envios e o descarte ao fechar o diálogo. */
+function ligarMaterial(): void {
+  const zona = $("#nova-soltar");
+  const campo = $<HTMLInputElement>("#nova-material");
+  campo.addEventListener("change", () => {
+    enviarArquivos([...(campo.files ?? [])]);
+    campo.value = ""; // escolher o mesmo arquivo de novo dispara outra vez
+  });
+  zona.addEventListener("dragover", (ev) => {
+    ev.preventDefault();
+    if (ev.dataTransfer) ev.dataTransfer.dropEffect = "copy";
+    zona.classList.add("sobre");
+  });
+  zona.addEventListener("dragleave", (ev) => {
+    if (!zona.contains(ev.relatedTarget as Node | null)) zona.classList.remove("sobre");
+  });
+  zona.addEventListener("drop", (ev) => {
+    ev.preventDefault();
+    zona.classList.remove("sobre");
+    enviarArquivos([...(ev.dataTransfer?.files ?? [])]);
+  });
+  // fora da área, soltar um arquivo não faz nada (o WebView abriria o arquivo no lugar do app)
+  for (const tipo of ["dragover", "drop"] as const) {
+    document.addEventListener(tipo, (ev) => {
+      if (zona.contains(ev.target as Node)) return;
+      ev.preventDefault();
+      if (ev.dataTransfer) ev.dataTransfer.dropEffect = "none";
+    });
+  }
+  $("#nova-envios").addEventListener("click", (ev) => {
+    const b = (ev.target as HTMLElement).closest<HTMLElement>("[data-remover]");
+    if (b) removerEnvio(b.dataset.remover!);
+  });
+  // escrever o procedimento também resolve a falta de material
+  $<HTMLTextAreaElement>("#nova-texto").addEventListener("input", (ev) => {
+    if ((ev.target as HTMLTextAreaElement).value.trim()) limparFaltaDoMaterial();
+  });
+  $<HTMLDialogElement>("#nova").addEventListener("close", () => {
+    mat.rodada++;
+    descartar(idsDosEnvios(mat.envios));
+    mat.envios = [];
+    $("#nova-envios").innerHTML = "";
+  });
 }
 
 // ---------- perguntas da IA ----------
@@ -360,6 +634,7 @@ export function perguntarSaida(): Promise<RespostaSaida> {
 /** Liga os comportamentos dos diálogos por delegação; chamar uma vez. */
 export function ligarDialogos(): void {
   ligarCampoPop();
+  ligarMaterial();
   const duvidas = $<HTMLDialogElement>("#duvidas");
   duvidas.addEventListener("close", miniDuvidas.liberar);
   $<HTMLDialogElement>("#galeria").addEventListener("close", miniGaleria.liberar);
@@ -370,7 +645,7 @@ export function ligarDialogos(): void {
   });
   document.addEventListener("change", (ev) => {
     const alvo = ev.target as HTMLInputElement;
-    if (alvo.name === "escopo") mostrarEscopo(alvo.closest("dialog")!);
+    if (alvo.name === "escopo" || alvo.name === "gravar") mostrarModo(alvo.closest("dialog")!);
   });
   // a marca de campo em branco sai assim que a pessoa escreve
   document.addEventListener("input", (ev) => {

@@ -30,7 +30,7 @@ pub struct NovaGravacao {
     pub o_que_mudou: Option<String>,
 }
 
-fn vazio(s: &Option<String>) -> bool {
+pub(super) fn vazio(s: &Option<String>) -> bool {
     s.as_deref().is_none_or(|s| s.trim().is_empty())
 }
 

@@ -41,8 +41,12 @@ pub trait SessionStore {
     fn save_respostas(&self, id: &str, respostas: &Respostas) -> PortResult<()>;
     /// Apaga perguntas.json e respostas.json.
     fn clear_perguntas(&self, id: &str) -> PortResult<()>;
+    /// `material.json`: o que a pessoa enviou no lugar de uma gravação. Ausente é `None`.
+    fn material(&self, id: &str) -> PortResult<Option<MaterialInfo>>;
+    fn save_material(&self, id: &str, m: &MaterialInfo) -> PortResult<()>;
     /// Apaga tudo o que a IA produziu (pop.md, perguntas, respostas, conversa, ajustes,
-    /// result.json, pop.json); `estado.json` fica.
+    /// result.json, pop.json); `estado.json` e o material (`material.json`, `material/`, `crops/m###.png`)
+    /// ficam.
     fn clear_ia(&self, id: &str) -> PortResult<()>;
     /// Apaga o `estado.json` da skill (a sessão passa de criação a edição). Ausente conta como ok.
     fn clear_estado(&self, id: &str) -> PortResult<()>;

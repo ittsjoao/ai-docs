@@ -14,8 +14,8 @@ use screenmanual_agent::{
     CustomSkill, Saida,
 };
 use screenmanual_app::{
-    ler_mcp_get, python_valido, url_de_autorizacao, wiki_sem_rede, AcaoPasso, Deps, EstadoPasso,
-    PassoId,
+    ler_mcp_get, python_valido, url_de_autorizacao, wiki_sem_rede, AcaoPasso, Deps, DocxExtraido,
+    EstadoPasso, PassoId,
 };
 use screenmanual_capture::WinRecorder;
 use screenmanual_core::domain::{PopWiki, SkillStatus};
@@ -271,6 +271,11 @@ impl RealDeps {
         Ok(deps)
     }
 
+    /// `~/.claude/skills/criar-pop`, onde a skill fica instalada (com os scripts dela).
+    fn skill_instalada(&self) -> PathBuf {
+        self.home.join(".claude").join("skills").join("criar-pop")
+    }
+
     fn claude_exe(&self) -> Option<PathBuf> {
         self.claude_exe
             .lock()
@@ -400,13 +405,7 @@ impl RealDeps {
         else {
             return EstadoPasso::Bloqueado;
         };
-        let script = self
-            .home
-            .join(".claude")
-            .join("skills")
-            .join("criar-pop")
-            .join("scripts")
-            .join("ambiente.py");
+        let script = self.skill_instalada().join("scripts").join("ambiente.py");
         let faltando = rodar(Command::new(py).arg(script), CONFERIR)
             .ok()
             .and_then(|o| serde_json::from_str::<serde_json::Value>(&o.stdout).ok())
@@ -471,7 +470,7 @@ impl Deps for RealDeps {
         }
         // ponytail: sem `python` na config cai no do PATH; a configuração inicial grava o caminho
         let python = cfg.python.as_deref().unwrap_or("python");
-        let skill_dir = self.home.join(".claude").join("skills").join("criar-pop");
+        let skill_dir = self.skill_instalada();
         let mut agent = ClaudeAgent::new(
             exe,
             self.cli_dir.clone(),
@@ -604,6 +603,24 @@ impl Deps for RealDeps {
             login_em_console(&exe, args)?;
         }
         Ok(())
+    }
+    /// `extrair_docx.py` da skill instalada, com o Python da configuração inicial.
+    fn extrair_docx(&self, docx: &Path, saida: &Path) -> Result<DocxExtraido> {
+        let python = AppConfig::load(&self.paths.config_file())?
+            .python
+            .unwrap_or_else(|| "python".into());
+        let script = self
+            .skill_instalada()
+            .join("scripts")
+            .join("extrair_docx.py");
+        let o = rodar(
+            Command::new(python).arg(script).arg(docx).arg(saida),
+            CONFERIR,
+        )?;
+        if o.code != 0 {
+            bail!("extrair_docx.py saiu com {}", o.code);
+        }
+        serde_json::from_str(o.stdout.trim()).context("saída do extrair_docx.py ilegível")
     }
 }
 
